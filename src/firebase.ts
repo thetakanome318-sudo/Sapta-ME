@@ -1,20 +1,34 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { 
-  getFirestore, 
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   doc, 
-  getDocFromServer, 
-  collection, 
-  onSnapshot, 
-  setDoc, 
-  deleteDoc, 
-  getDocs,
-  writeBatch
+  getDocFromServer,
+  type Firestore
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 export const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+let dbInstance: Firestore;
+try {
+  dbInstance = initializeFirestore(
+    app,
+    {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    },
+    firebaseConfig.firestoreDatabaseId
+  );
+} catch {
+  dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+}
+
+export const db = dbInstance;
 export const auth = getAuth(app);
 
 export enum OperationType {
@@ -40,8 +54,16 @@ export interface FirestoreErrorInfo {
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const message = error instanceof Error ? error.message : String(error);
+  const isOfflineOrNetwork =
+    !navigator.onLine ||
+    message.toLowerCase().includes('offline') ||
+    message.toLowerCase().includes('unavailable') ||
+    message.toLowerCase().includes('network') ||
+    message.toLowerCase().includes('failed to get document');
+
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: message,
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -52,12 +74,19 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     operationType,
     path,
   };
+
+  if (isOfflineOrNetwork) {
+    console.warn('Firestore Offline/Network Notice:', JSON.stringify(errInfo));
+    return;
+  }
+
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
 
 // Test Connection on Initial Boot
 export async function testFirestoreConnection(): Promise<boolean> {
+  if (!navigator.onLine) return false;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;

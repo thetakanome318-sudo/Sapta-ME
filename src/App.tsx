@@ -95,9 +95,48 @@ export default function App() {
   const [darkMode, setDarkMode] = useState<boolean>(false);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
 
-  // User Authentication & Management State
-  const [users, setUsers] = useState<UserAccount[]>(INITIAL_USERS);
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  // User Authentication & Management State (persisted locally for offline field resumption)
+  const [users, setUsers] = useState<UserAccount[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_users_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return INITIAL_USERS;
+  });
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
+    try {
+      const saved = localStorage.getItem('sm_active_user_v1');
+      if (saved) {
+        return JSON.parse(saved) as UserAccount;
+      }
+    } catch {
+      // Ignore session read error
+    }
+    return null;
+  });
+
+  const handleLoginSuccess = (user: UserAccount) => {
+    setCurrentUser(user);
+    try {
+      localStorage.setItem('sm_active_user_v1', JSON.stringify(user));
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleLogout = () => {
+    setCurrentUser(null);
+    try {
+      localStorage.removeItem('sm_active_user_v1');
+    } catch {
+      // Ignore storage error
+    }
+  };
 
   // Core Datasets
   const [projects, setProjects] = useState<Project[]>(INITIAL_PROJECTS);
@@ -106,7 +145,18 @@ export default function App() {
   const [equipment, setEquipment] = useState<Equipment[]>(INITIAL_EQUIPMENT);
   const [attendanceLog, setAttendanceLog] = useState<AttendanceRecord[]>(INITIAL_ATTENDANCE);
   const [mandors, setMandors] = useState<Mandor[]>(INITIAL_MANDORS);
-  const [spbjContracts, setSpbjContracts] = useState<SpbjContract[]>(INITIAL_SPBJ_CONTRACTS);
+  const [spbjContracts, setSpbjContracts] = useState<SpbjContract[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_spbj_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return INITIAL_SPBJ_CONTRACTS;
+  });
   const [mduMaterials, setMduMaterials] = useState<MaterialSummaryItem[]>(INITIAL_MDU_MATERIALS);
   const [nonMduMaterials, setNonMduMaterials] = useState<MaterialSummaryItem[]>(INITIAL_NON_MDU_MATERIALS);
   const [boqItems, setBoqItems] = useState<BoqItem[]>(INITIAL_BOQ_ITEMS);
@@ -148,7 +198,14 @@ export default function App() {
 
     // 2. Real-time subscriptions
     const unsubSpbj = subscribeSpbjContracts((data) => {
-      if (data && data.length > 0) setSpbjContracts(data);
+      if (data && data.length > 0) {
+        setSpbjContracts(data);
+        try {
+          localStorage.setItem('sm_spbj_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
     });
 
     const unsubBoq = subscribeBoqItems((data) => {
@@ -180,7 +237,14 @@ export default function App() {
     });
 
     const unsubUsers = subscribeUsers((data) => {
-      if (data && data.length > 0) setUsers(data);
+      if (data && data.length > 0) {
+        setUsers(data);
+        try {
+          localStorage.setItem('sm_users_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
     });
 
     const unsubWageAdvances = subscribeWageAdvances((data) => {
@@ -238,6 +302,10 @@ export default function App() {
   // Enforce user menu permissions on activeTab
   useEffect(() => {
     if (currentUser && currentUser.role !== 'Admin' && currentUser.allowedMenus && currentUser.allowedMenus.length > 0) {
+      // Map Maker is universally available to all logged-in users (matches Sidebar.tsx)
+      if (activeTab === 'map-maker') {
+        return;
+      }
       const allowed = currentUser.allowedMenus;
       const bopFamily = ['bop', 'bop-management', 'logistics-labor', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'vehicle-lease'];
       const isAllowed = allowed.some((menuId) => 
@@ -494,7 +562,7 @@ export default function App() {
   const totalWorkersOnSite = workers.filter((w) => w.status !== 'Belum Presensi').length;
   
   if (!currentUser) {
-    return <LoginView users={users} onLoginSuccess={(user) => setCurrentUser(user)} />;
+    return <LoginView users={users} onLoginSuccess={handleLoginSuccess} />;
   }
 
   return (
@@ -534,7 +602,7 @@ export default function App() {
         sidebarOpen={sidebarOpen}
         setSidebarOpen={setSidebarOpen}
         currentUser={currentUser}
-        onLogout={() => setCurrentUser(null)}
+        onLogout={handleLogout}
       />
 
       {/* Main Content Area */}
@@ -544,7 +612,7 @@ export default function App() {
           totalWorkersOnSite={totalWorkersOnSite}
           setSidebarOpen={setSidebarOpen}
           currentUser={currentUser}
-          onLogout={() => setCurrentUser(null)}
+          onLogout={handleLogout}
         />
 
         <main className="flex-1 w-full px-4 sm:px-6 pt-6 pb-16">
@@ -628,6 +696,17 @@ export default function App() {
               mduMaterials={mduMaterials}
               nonMduMaterials={nonMduMaterials}
               bongkarMaterials={materialBongkarItems}
+              manpowerList={manpowerRecords}
+              bopItems={bopItems}
+              logisticsLaborCosts={logisticsLaborCosts}
+              companyVehicles={companyVehicles}
+              leaseVehicles={leaseVehicles}
+              emergencyWorks={emergencyWorks}
+              equipment={equipment}
+              workers={workers}
+              attendanceLog={attendanceLog}
+              locationTags={locationTags}
+              projects={projects}
             />
           )}
 
@@ -874,7 +953,7 @@ export default function App() {
           )}
 
           {activeTab === 'map-maker' && (
-            <MapMakerView />
+            <MapMakerView spbjList={spbjContracts} locationTags={locationTags} />
           )}
 
           {activeTab === 'equipment' && (

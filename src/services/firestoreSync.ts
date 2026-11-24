@@ -23,7 +23,8 @@ import {
   WageAdvance,
   LogisticsLaborCost,
   ManpowerRecord,
-  MapPoint
+  MapPoint,
+  MapTrack
 } from '../types';
 import { 
   INITIAL_SPBJ_CONTRACTS, 
@@ -611,6 +612,38 @@ export async function upsertMapPoint(item: MapPoint) {
 
 export async function deleteMapPoint(id: string) {
   const path = 'mapPoints';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
+  }
+}
+
+// 16. Map Maker Tracks & Measured Routes
+export function subscribeMapTracks(callback: (data: MapTrack[]) => void) {
+  const path = 'mapTracks';
+  return onSnapshot(
+    collection(db, path),
+    (snapshot) => {
+      const items: MapTrack[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as MapTrack));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function upsertMapTrack(item: MapTrack) {
+  const path = 'mapTracks';
+  try {
+    await setDoc(doc(db, path, item.id), cleanData(item));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${item.id}`);
+  }
+}
+
+export async function deleteMapTrack(id: string) {
+  const path = 'mapTracks';
   try {
     await deleteDoc(doc(db, path, id));
   } catch (error) {

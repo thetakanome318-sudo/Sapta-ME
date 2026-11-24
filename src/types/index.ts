@@ -328,15 +328,36 @@ export interface LogisticsLaborCost {
   notes?: string;
 }
 
+export type MapPointCategory = 'Waypoint' | 'Tiang' | 'Gardu' | 'Trafo' | 'Kendala';
+
 export interface MapPoint {
   id: string;
+  spbjId?: string;
   name: string;
   lat: number;
   lng: number;
   timestamp: string;
   type: 'Waypoint' | 'TrackPoint';
+  category?: MapPointCategory;
+  altitude?: number;
+  accuracy?: number;
   description?: string;
 }
 
+export interface MapTrackPoint {
+  lat: number;
+  lng: number;
+  timestamp?: string;
+  altitude?: number;
+}
 
-
+export interface MapTrack {
+  id: string;
+  spbjId?: string;
+  name: string;
+  points: MapTrackPoint[];
+  distanceMeters: number;
+  timestamp: string;
+  type: 'Measurement' | 'Tracklog';
+  description?: string;
+}

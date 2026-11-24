@@ -252,6 +252,41 @@
         "notes": { "type": "string" }
       },
       "required": ["id", "name", "role", "status"]
+    },
+    "MapPoint": {
+      "title": "MapPoint",
+      "description": "Garmin-style GPS waypoint and field marker",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string" },
+        "category": { "type": "string" },
+        "altitude": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "description": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "name", "lat", "lng", "timestamp", "type"]
+    },
+    "MapTrack": {
+      "title": "MapTrack",
+      "description": "Measured distance route or recorded GPS tracklog",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "points": { "type": "array" },
+        "distanceMeters": { "type": "number" },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string" },
+        "description": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "name", "points", "distanceMeters", "timestamp", "type"]
     }
   },
   "firestore": {
@@ -310,6 +345,14 @@
     "/manpowerRecords/{manpowerId}": {
       "schema": "ManpowerRecord",
       "description": "Manpower workforce personnel and KTP identity records"
+    },
+    "/mapPoints/{pointId}": {
+      "schema": "MapPoint",
+      "description": "Map Maker GPS waypoints and tagged coordinates"
+    },
+    "/mapTracks/{trackId}": {
+      "schema": "MapTrack",
+      "description": "Map Maker measured routes and GPS tracklogs"
     }
   }
 }

@@ -36,6 +36,7 @@ import {
   Layers
 } from 'lucide-react';
 import { UserAccount } from '../types';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface SidebarProps {
   activeTab: string;
@@ -61,6 +62,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onLogout,
 }) => {
   const [expandedMenus, setExpandedMenus] = useState<Record<string, boolean>>({});
+  const isOnline = useOnlineStatus();
 
   const toggleMenu = (menuId: string) => {
     setExpandedMenus(prev => ({
@@ -313,9 +315,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Bottom Actions (Online Sync Cloud & Theme Toggle) */}
         <div className="p-4 border-t border-slate-800 bg-slate-950/40">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-[11px] font-semibold">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Online Sync Cloud</span>
+            <div
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold ${
+                isOnline
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                  : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'
+                }`}
+              />
+              <span>{isOnline ? 'Online Sync Cloud' : 'Offline Mode (Lokal)'}</span>
             </div>
 
             <button

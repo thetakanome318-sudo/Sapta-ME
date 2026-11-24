@@ -77,6 +77,47 @@ service cloud.firestore {
       allow create, update, delete: if isValidId(manpowerId);
     }
 
+    function isValidMapPoint(data) {
+      return data.keys().hasAll(['id', 'name', 'lat', 'lng', 'timestamp', 'type'])
+        && data.keys().hasOnly(['id', 'spbjId', 'name', 'lat', 'lng', 'timestamp', 'type', 'category', 'altitude', 'accuracy', 'description'])
+        && data.id is string && data.id.size() <= 128
+        && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.timestamp is string && data.timestamp.size() <= 64
+        && data.type in ['Waypoint', 'TrackPoint']
+        && (!('category' in data) || data.category in ['Waypoint', 'Tiang', 'Gardu', 'Trafo', 'Kendala'])
+        && (!('altitude' in data) || data.altitude is number)
+        && (!('accuracy' in data) || data.accuracy is number)
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000));
+    }
+
+    function isValidMapTrack(data) {
+      return data.keys().hasAll(['id', 'name', 'points', 'distanceMeters', 'timestamp', 'type'])
+        && data.keys().hasOnly(['id', 'spbjId', 'name', 'points', 'distanceMeters', 'timestamp', 'type', 'description'])
+        && data.id is string && data.id.size() <= 128
+        && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.points is list && data.points.size() >= 2 && data.points.size() <= 2500
+        && data.distanceMeters is number && data.distanceMeters >= 0
+        && data.timestamp is string && data.timestamp.size() <= 64
+        && data.type in ['Measurement', 'Tracklog']
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000));
+    }
+
+    match /mapPoints/{pointId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(pointId) && isValidMapPoint(request.resource.data);
+      allow delete: if isValidId(pointId);
+    }
+
+    match /mapTracks/{trackId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(trackId) && isValidMapTrack(request.resource.data);
+      allow delete: if isValidId(trackId);
+    }
+
     match /test/{docId} {
       allow read, write: if true;
     }

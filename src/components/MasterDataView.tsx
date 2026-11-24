@@ -48,6 +48,7 @@ export const APP_MENUS: AppMenuOption[] = [
   { id: 'rehap-work', label: 'Pekerjaan Rehap', category: 'Operasional Lapangan', description: 'Pemeliharaan dan rehabilitasi jaringan distribusi' },
   { id: 'pohon-tumbang', label: 'Pohon Tumbang', category: 'Operasional Lapangan', description: 'Penanganan insiden pohon tumbang menimpa jaringan PLN' },
   { id: 'other-work', label: 'Pekerjaan Lain', category: 'Operasional Lapangan', description: 'Pekerjaan khusus dan insiden lapangan lainnya' },
+  { id: 'map-maker', label: 'Map Maker (Online & Offline)', category: 'Operasional Lapangan', description: 'Pemetaan GPS Garmin, tagging aset tiang/gardu, ukur jarak, layer sirkuit & ekspor KML/KMZ' },
   { id: 'warehouse', label: 'Gudang / Stock', category: 'Logistik & Armada', description: 'Manajemen persediaan barang gudang Ambon & Tual' },
   { id: 'presentation', label: 'Presentasi Deck', category: 'Laporan & Eksekutif', description: 'Slide presentasi laporan eksekutif dan progres kerja' },
   { id: 'whatsapp-report', label: 'Pelaporan WhatsApp', category: 'Laporan & Eksekutif', description: 'Generator format pelaporan cepat ke grup WhatsApp pengawas' },
@@ -56,9 +57,9 @@ export const APP_MENUS: AppMenuOption[] = [
 
 export const ROLE_PRESETS: Record<string, string[]> = {
   'Admin': APP_MENUS.map(m => m.id),
-  'Project Manager': ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'monitoring-pekerjaan', 'emergency-work', 'rehap-work', 'pohon-tumbang', 'other-work', 'presentation', 'whatsapp-report'],
-  'Supervisor ME': ['spbj', 'spbj-list', 'spbj-summary', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'monitoring-pekerjaan', 'emergency-work', 'rehap-work', 'pohon-tumbang', 'other-work', 'whatsapp-report'],
-  'Teknisi': ['mandor', 'monitoring-pekerjaan', 'emergency-work', 'rehap-work', 'pohon-tumbang', 'other-work', 'whatsapp-report'],
+  'Project Manager': ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'monitoring-pekerjaan', 'emergency-work', 'rehap-work', 'pohon-tumbang', 'other-work', 'map-maker', 'presentation', 'whatsapp-report'],
+  'Supervisor ME': ['spbj', 'spbj-list', 'spbj-summary', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'monitoring-pekerjaan', 'emergency-work', 'rehap-work', 'pohon-tumbang', 'other-work', 'map-maker', 'whatsapp-report'],
+  'Teknisi': ['mandor', 'monitoring-pekerjaan', 'emergency-work', 'rehap-work', 'pohon-tumbang', 'other-work', 'map-maker', 'whatsapp-report'],
   'Gudang': ['bop', 'bop-angkutan', 'bop-buruh', 'bop-sewa-mobil', 'warehouse', 'whatsapp-report'],
   'Finance & BOP': ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'presentation'],
 };
