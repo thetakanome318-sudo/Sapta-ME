@@ -877,14 +877,22 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
     });
   };
 
-  const applyPreset = (preset: 'all' | 'executive' | 'finance' | 'field') => {
+  const applyPreset = (preset: 'all' | 'executive' | 'progress' | 'material' | 'finance' | 'field') => {
     const customIds = customSlides.map((c) => c.id);
     if (preset === 'all') {
       setSelectedSlides([...ALL_MENU_IDS, ...customIds]);
     } else if (preset === 'executive') {
       setSelectedSlides(['cover', 'spbj', 'boq', 'monitoring', 'map_maker']);
+      showToast('Template Aktif: Ringkasan Eksekutif (Executive Summary)');
+    } else if (preset === 'progress') {
+      setSelectedSlides(['cover', 'monitoring', 'mandor', 'emergency', 'alat_k3']);
+      showToast('Template Aktif: Laporan Progres Pekerjaan (Progress Update)');
+    } else if (preset === 'material') {
+      setSelectedSlides(['cover', 'boq', 'material', 'alat_k3']);
+      showToast('Template Aktif: Laporan Material & Logistik (Material Report)');
     } else if (preset === 'finance') {
       setSelectedSlides(['cover', 'spbj', 'boq', 'bop', 'kendaraan']);
+      showToast('Template Aktif: Ringkasan Keuangan & Kontrak (Financial Summary)');
     } else {
       setSelectedSlides([
         'cover',
@@ -895,6 +903,7 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
         'emergency',
         'map_maker',
       ]);
+      showToast('Template Aktif: Lapangan & Peta GIS');
     }
     setCurrentSlide(0);
   };
@@ -2282,13 +2291,31 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
                 type="button"
                 onClick={() => applyPreset('executive')}
                 className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                title="Executive Summary"
               >
-                Ringkas Eksekutif
+                Ringkasan Eksekutif
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPreset('progress')}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                title="Progress Update"
+              >
+                Laporan Progres
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPreset('material')}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                title="Material Report"
+              >
+                Laporan Material
               </button>
               <button
                 type="button"
                 onClick={() => applyPreset('finance')}
                 className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                title="Financial Summary"
               >
                 Keuangan &amp; BOQ
               </button>
@@ -2296,6 +2323,7 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
                 type="button"
                 onClick={() => applyPreset('field')}
                 className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                title="Field & Map GIS"
               >
                 Lapangan &amp; Peta
               </button>
@@ -3236,6 +3264,79 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
                     placeholder="Tulis poin ringkasan, catatan rapat, atau keterangan khusus yang ingin tampil di slide ini..."
                     className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-amber-400"
                   />
+                </div>
+              </div>
+            )}
+
+            {/* Horizontal Slide Preview Carousel (Pratinjau Tata Letak Slide Deck) */}
+            {!isFullscreen && (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <LayoutGrid className="w-4 h-4 text-amber-500" />
+                    <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                      Pratinjau Tata Letak Slide Deck ({selectedSlides.length} Slide)
+                    </h4>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    Klik kartu untuk lompat ke slide
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-3 overflow-x-auto pb-2 scrollbar-thin">
+                  {selectedSlides.map((sId, idx) => {
+                    const meta = getSlideMeta(sId);
+                    const isSelected = idx === currentSlide;
+                    const SlideIcon = meta.icon;
+                    return (
+                      <div
+                        key={sId}
+                        onClick={() => setCurrentSlide(idx)}
+                        className={`shrink-0 w-44 rounded-xl border p-2 cursor-pointer transition-all ${
+                          isSelected
+                            ? 'bg-amber-400/10 border-amber-400 ring-2 ring-amber-400/50 shadow-md'
+                            : 'bg-slate-50 dark:bg-slate-950/70 border-slate-200 dark:border-slate-800 hover:border-slate-400'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-[10px] font-mono mb-1">
+                          <span className="font-bold text-amber-500">Slide {idx + 1}</span>
+                          <span className="opacity-70 truncate max-w-[80px]">{meta.label}</span>
+                        </div>
+                        <div
+                          className={`rounded-lg border aspect-[16/9] flex flex-col justify-between overflow-hidden p-1.5 ${
+                            isLight
+                              ? 'bg-white border-slate-300 text-slate-900'
+                              : 'bg-slate-950 border-slate-800 text-white'
+                          }`}
+                        >
+                          <div
+                            className="flex items-center gap-1 px-1.5 py-0.5 rounded-xs"
+                            style={{
+                              backgroundColor: brandPrimary,
+                              color: brandHeaderText,
+                            }}
+                          >
+                            {logoDataUrl ? (
+                              <img src={logoDataUrl} alt="" className="w-2.5 h-2.5 object-contain bg-white rounded-2xs" />
+                            ) : (
+                              <SlideIcon className="w-2.5 h-2.5" />
+                            )}
+                            <span className="text-[9px] font-bold truncate">{meta.title}</span>
+                          </div>
+                          <p className={`text-[8px] line-clamp-2 px-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                            {meta.bodyNotes.trim() || meta.subtitle}
+                          </p>
+                          <div
+                            className="text-[7px] font-mono px-0.5 flex items-center justify-between"
+                            style={{ color: brandAccent }}
+                          >
+                            <span>{meta.hideDataVisuals ? 'Narasi' : 'Chart & Data'}</span>
+                            <span>✓ Aktif</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
