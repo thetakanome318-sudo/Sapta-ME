@@ -17,9 +17,10 @@ import {
   INITIAL_EMERGENCY_WORKS,
   INITIAL_BOP_ITEMS,
   INITIAL_LOGISTICS_LABOR_COSTS,
-  INITIAL_MANPOWER_RECORDS
+  INITIAL_MANPOWER_RECORDS,
+  INITIAL_OPERATIONAL_PM_ITEMS
 } from './data/mockData';
-import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag } from './types';
+import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem } from './types';
 import { testFirestoreConnection } from './firebase';
 import {
   subscribeSpbjContracts,
@@ -50,7 +51,11 @@ import {
   subscribeManpowerRecords,
   upsertManpowerRecord,
   deleteManpowerRecord,
-  subscribeLocationTags
+  subscribeLocationTags,
+  subscribeOperationalPmItems,
+  upsertOperationalPmItem,
+  deleteOperationalPmItem,
+  deleteOperationalPmItemsBatch
 } from './services/firestoreSync';
 
 import { Sidebar } from './components/Sidebar';
@@ -65,7 +70,6 @@ import { PresentationView } from './components/PresentationView';
 import { WhatsAppReportView } from './components/WhatsAppReportView';
 import { MasterDataView } from './components/MasterDataView';
 import { WorkMonitoringView } from './components/WorkMonitoringView';
-import { EmergencyWorkView } from './components/EmergencyWorkView';
 import { WorkRealizationView } from './components/WorkRealizationView';
 import { LocationTaggingView } from './components/LocationTaggingView';
 import { WorkTimelineView } from './components/WorkTimelineView';
@@ -78,6 +82,7 @@ import { VehicleCompanyView } from './components/VehicleCompanyView';
 import { VehicleLeaseView } from './components/VehicleLeaseView';
 import { LogisticsLaborCostView } from './components/LogisticsLaborCostView';
 import { BopView } from './components/BopView';
+import { OperationalPmView } from './components/OperationalPmView';
 import { WarehouseView } from './components/WarehouseView';
 import { WarehouseAmbonView } from './components/WarehouseAmbonView';
 import { WarehouseTualView } from './components/WarehouseTualView';
@@ -167,6 +172,18 @@ export default function App() {
   const [bopItems, setBopItems] = useState<BopItem[]>(INITIAL_BOP_ITEMS);
   const [logisticsLaborCosts, setLogisticsLaborCosts] = useState<LogisticsLaborCost[]>(INITIAL_LOGISTICS_LABOR_COSTS);
   const [manpowerRecords, setManpowerRecords] = useState<ManpowerRecord[]>(INITIAL_MANPOWER_RECORDS);
+  const [operationalPmItems, setOperationalPmItems] = useState<OperationalPmItem[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_opm_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return INITIAL_OPERATIONAL_PM_ITEMS;
+  });
   const [locationTags, setLocationTags] = useState<LocationTag[]>([]);
   const [selectedSummarySpbjId, setSelectedSummarySpbjId] = useState<string>('');
 
@@ -263,6 +280,17 @@ export default function App() {
       if (data && data.length > 0) setLocationTags(data);
     });
 
+    const unsubOperationalPm = subscribeOperationalPmItems((data) => {
+      if (data) {
+        setOperationalPmItems(data);
+        try {
+          localStorage.setItem('sm_opm_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
+    });
+
     return () => {
       unsubSpbj();
       unsubBoq();
@@ -277,6 +305,7 @@ export default function App() {
       unsubCosts();
       unsubManpower();
       unsubTags();
+      unsubOperationalPm();
     };
   }, []);
 
@@ -302,19 +331,24 @@ export default function App() {
   // Enforce user menu permissions on activeTab
   useEffect(() => {
     if (currentUser && currentUser.role !== 'Admin' && currentUser.allowedMenus && currentUser.allowedMenus.length > 0) {
-      // Map Maker is universally available to all logged-in users (matches Sidebar.tsx)
-      if (activeTab === 'map-maker') {
+      // Map Maker & Operasional PM are universally available to logged-in users (matches Sidebar.tsx)
+      if (
+        activeTab === 'map-maker' ||
+        activeTab === 'operasional-pm' ||
+        activeTab === 'operasional-pm-laporan'
+      ) {
         return;
       }
       const allowed = currentUser.allowedMenus;
       const bopFamily = ['bop', 'bop-management', 'logistics-labor', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'vehicle-lease'];
+      const operasionalPmFamily = ['operasional-pm', 'operasional-pm-input', 'operasional-pm-laporan'];
       const isAllowed = allowed.some((menuId) => 
         menuId === activeTab || 
         (bopFamily.includes(menuId) && bopFamily.includes(activeTab)) ||
+        (operasionalPmFamily.includes(menuId) && operasionalPmFamily.includes(activeTab)) ||
         (menuId === 'monitoring-pekerjaan' && activeTab.startsWith('monitoring-')) ||
         (menuId === 'monitoring-kendaraan' && (activeTab === 'vehicle-company' || activeTab === 'vehicle-lease')) ||
-        (menuId === 'warehouse' && (activeTab === 'warehouse-ambon' || activeTab === 'warehouse-tual')) ||
-        (menuId === 'emergency-management' && ['emergency-work', 'rehap-work', 'pohon-tumbang', 'other-work'].includes(activeTab))
+        (menuId === 'warehouse' && (activeTab === 'warehouse-ambon' || activeTab === 'warehouse-tual'))
       );
       if (!isAllowed) {
         // If allowed has any BOP permission and current activeTab is a BOP tab, don't kick out
@@ -470,6 +504,57 @@ export default function App() {
       setBopItems(bopItems.map((b) => (b.id === id ? updated : b)));
       upsertBopItem(updated);
     }
+  };
+
+  // Operational PM Actions (Cloud Synchronized)
+  const syncOpmCache = (next: OperationalPmItem[]) => {
+    try {
+      localStorage.setItem('sm_opm_cache_v1', JSON.stringify(next));
+      localStorage.setItem('sm_opm_seeded_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleAddOperationalPmItem = (newItem: Omit<OperationalPmItem, 'id'>) => {
+    const item: OperationalPmItem = {
+      ...newItem,
+      id: `OPM-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+    };
+    setOperationalPmItems((prev) => {
+      const next = [item, ...prev];
+      syncOpmCache(next);
+      return next;
+    });
+    upsertOperationalPmItem(item).catch((err) => console.error('Add OPM error:', err));
+  };
+
+  const handleUpdateOperationalPmItem = (updatedItem: OperationalPmItem) => {
+    setOperationalPmItems((prev) => {
+      const next = prev.map((item) => (item.id === updatedItem.id ? updatedItem : item));
+      syncOpmCache(next);
+      return next;
+    });
+    upsertOperationalPmItem(updatedItem).catch((err) => console.error('Update OPM error:', err));
+  };
+
+  const handleDeleteOperationalPmItem = (id: string) => {
+    setOperationalPmItems((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      syncOpmCache(next);
+      return next;
+    });
+    deleteOperationalPmItem(id).catch((err) => console.error('Delete OPM error:', err));
+  };
+
+  const handleBulkDeleteOperationalPmItems = (ids: string[]) => {
+    const idSet = new Set(ids);
+    setOperationalPmItems((prev) => {
+      const next = prev.filter((item) => !idSet.has(item.id));
+      syncOpmCache(next);
+      return next;
+    });
+    deleteOperationalPmItemsBatch(ids).catch((err) => console.error('Bulk delete OPM error:', err));
   };
 
   // Actions
@@ -740,50 +825,6 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'emergency-work' && (
-            <EmergencyWorkView
-              emergencyWorks={emergencyWorks.filter(w => w.workType === 'Emergency' || !w.workType)}
-              spbjList={spbjContracts}
-              mandors={mandors}
-              onAddEmergencyWork={handleAddEmergencyWork}
-              onUpdateStatus={handleUpdateEmergencyWorkStatus}
-              workType="Emergency"
-            />
-          )}
-
-          {activeTab === 'rehap-work' && (
-            <EmergencyWorkView
-              emergencyWorks={emergencyWorks.filter(w => w.workType === 'Rehap')}
-              spbjList={spbjContracts}
-              mandors={mandors}
-              onAddEmergencyWork={handleAddEmergencyWork}
-              onUpdateStatus={handleUpdateEmergencyWorkStatus}
-              workType="Rehap"
-            />
-          )}
-
-          {activeTab === 'pohon-tumbang' && (
-            <EmergencyWorkView
-              emergencyWorks={emergencyWorks.filter(w => w.workType === 'Pohon Tumbang')}
-              spbjList={spbjContracts}
-              mandors={mandors}
-              onAddEmergencyWork={handleAddEmergencyWork}
-              onUpdateStatus={handleUpdateEmergencyWorkStatus}
-              workType="Pohon Tumbang"
-            />
-          )}
-
-          {activeTab === 'other-work' && (
-            <EmergencyWorkView
-              emergencyWorks={emergencyWorks.filter(w => w.workType === 'Lain-lain')}
-              spbjList={spbjContracts}
-              mandors={mandors}
-              onAddEmergencyWork={handleAddEmergencyWork}
-              onUpdateStatus={handleUpdateEmergencyWorkStatus}
-              workType="Lain-lain"
-            />
-          )}
-
           {activeTab === 'monitoring-manpower' && (
             <ManpowerListView
               manpowerList={manpowerRecords}
@@ -903,6 +944,18 @@ export default function App() {
               onUpdateBopStatus={handleUpdateBopStatus}
               activeTab={activeTab}
               setActiveTab={setActiveTab}
+            />
+          )}
+
+          {(activeTab === 'operasional-pm' || activeTab === 'operasional-pm-laporan') && (
+            <OperationalPmView
+              items={operationalPmItems}
+              spbjList={spbjContracts}
+              currentUser={currentUser}
+              onAddItem={handleAddOperationalPmItem}
+              onUpdateItem={handleUpdateOperationalPmItem}
+              onDeleteItem={handleDeleteOperationalPmItem}
+              onBulkDeleteItems={handleBulkDeleteOperationalPmItems}
             />
           )}
 

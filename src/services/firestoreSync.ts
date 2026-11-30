@@ -24,7 +24,8 @@ import {
   LogisticsLaborCost,
   ManpowerRecord,
   MapPoint,
-  MapTrack
+  MapTrack,
+  OperationalPmItem
 } from '../types';
 import { 
   INITIAL_SPBJ_CONTRACTS, 
@@ -37,7 +38,8 @@ import {
   INITIAL_MATERIAL_BONGKAR, 
   INITIAL_USERS,
   INITIAL_LOGISTICS_LABOR_COSTS,
-  INITIAL_MANPOWER_RECORDS
+  INITIAL_MANPOWER_RECORDS,
+  INITIAL_OPERATIONAL_PM_ITEMS
 } from '../data/mockData';
 
 // Helper to sanitize Firestore document data (remove undefined)
@@ -648,5 +650,85 @@ export async function deleteMapTrack(id: string) {
     await deleteDoc(doc(db, path, id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
+  }
+}
+
+// 17. Operational PM Items
+const OPM_SEEDED_KEY = 'sm_opm_seeded_v1';
+
+export function subscribeOperationalPmItems(callback: (data: OperationalPmItem[]) => void) {
+  const path = 'operationalPmItems';
+  return onSnapshot(
+    collection(db, path),
+    async (snapshot) => {
+      if (snapshot.empty) {
+        let alreadySeeded = false;
+        try {
+          alreadySeeded = localStorage.getItem(OPM_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
+        }
+
+        if (!alreadySeeded) {
+          try {
+            localStorage.setItem(OPM_SEEDED_KEY, '1');
+            const batch = writeBatch(db);
+            INITIAL_OPERATIONAL_PM_ITEMS.forEach((item) => {
+              batch.set(doc(db, path, item.id), cleanData(item));
+            });
+            await batch.commit();
+            callback(INITIAL_OPERATIONAL_PM_ITEMS);
+            return;
+          } catch (err) {
+            console.warn('Seed Operational PM failed:', err);
+          }
+        }
+
+        callback([]);
+        return;
+      }
+
+      try {
+        localStorage.setItem(OPM_SEEDED_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      const items: OperationalPmItem[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as OperationalPmItem));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function upsertOperationalPmItem(item: OperationalPmItem) {
+  const path = 'operationalPmItems';
+  try {
+    await setDoc(doc(db, path, item.id), cleanData(item));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${item.id}`);
+  }
+}
+
+export async function deleteOperationalPmItem(id: string) {
+  const path = 'operationalPmItems';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
+  }
+}
+
+export async function deleteOperationalPmItemsBatch(ids: string[]) {
+  if (ids.length === 0) return;
+  const path = 'operationalPmItems';
+  try {
+    const batch = writeBatch(db);
+    ids.forEach((id) => {
+      batch.delete(doc(db, path, id));
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/batch`);
   }
 }

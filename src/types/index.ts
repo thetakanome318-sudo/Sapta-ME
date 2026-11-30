@@ -275,7 +275,21 @@ export interface BopItem {
   approvedBy: string;
   status: 'Disetujui' | 'Menunggu Persetujuan' | 'Ditolak';
   receiptPhotoUrl?: string;
+  receiptPhotoUrls?: string[];
   notes?: string;
+}
+
+export interface OperationalPmItem {
+  id: string;
+  date: string; // YYYY-MM-DD
+  description: string; // Uraian
+  type: 'Debet' | 'Kredit';
+  amount: number;
+  pekerjaan: string; // e.g. Operasional, PLTS Elat, Kampung Nelayan, Lisdes Tamangil hoko
+  keterangan: string; // Ket: NOTA, Kuitansi, Bukti tf, Foto, Tiket, dll.
+  photoUrls?: string[];
+  spbjId?: string;
+  createdBy?: string;
 }
 
 export interface PlanItem {

@@ -53,7 +53,7 @@ export const BopView: React.FC<BopViewProps> = ({
   const [spbjFilter, setSpbjFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [previewReceiptUrl, setPreviewReceiptUrl] = useState<string | null>(null);
+  const [previewReceiptUrl, setPreviewReceiptUrl] = useState<{ activeUrl: string; urls: string[] } | null>(null);
 
   // Form State
   const [voucherNumber, setVoucherNumber] = useState(`BOP/ME/${new Date().getFullYear()}/${String(new Date().getMonth() + 1).padStart(2, '0')}-${Math.floor(100 + Math.random() * 900)}`);
@@ -65,6 +65,10 @@ export const BopView: React.FC<BopViewProps> = ({
   const [submittedBy, setSubmittedBy] = useState('');
   const [approvedBy, setApprovedBy] = useState('Budi Santoso (Project Manager)');
   const [receiptPhotoUrl, setReceiptPhotoUrl] = useState('');
+  const [receiptPhotoUrls, setReceiptPhotoUrls] = useState<string[]>([
+    'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80',
+    'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=400&auto=format&fit=crop&q=80'
+  ]);
   const [notes, setNotes] = useState('');
 
   const filteredItems = bopItems.filter((item) => {
@@ -94,6 +98,13 @@ export const BopView: React.FC<BopViewProps> = ({
     if (!description || !amount || !submittedBy) return;
 
     const targetSpbj = spbjList.find((s) => s.id === spbjId);
+    const validPhotos = receiptPhotoUrls.filter((u) => u.trim().length > 0);
+    if (receiptPhotoUrl.trim() && !validPhotos.includes(receiptPhotoUrl.trim())) {
+      validPhotos.push(receiptPhotoUrl.trim());
+    }
+    if (validPhotos.length === 0) {
+      validPhotos.push('https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80');
+    }
 
     onAddBopItem({
       voucherNumber,
@@ -106,7 +117,8 @@ export const BopView: React.FC<BopViewProps> = ({
       submittedBy,
       approvedBy,
       status: 'Menunggu Persetujuan',
-      receiptPhotoUrl: receiptPhotoUrl || 'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80',
+      receiptPhotoUrl: validPhotos[0],
+      receiptPhotoUrls: validPhotos,
       notes: notes || undefined,
     });
 
@@ -116,6 +128,9 @@ export const BopView: React.FC<BopViewProps> = ({
     setSubmittedBy('');
     setNotes('');
     setReceiptPhotoUrl('');
+    setReceiptPhotoUrls([
+      'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80'
+    ]);
     setIsAddModalOpen(false);
   };
 
@@ -410,12 +425,17 @@ export const BopView: React.FC<BopViewProps> = ({
                       </td>
                       <td className="px-5 py-4 text-center">
                         <button
-                          onClick={() => setPreviewReceiptUrl(item.receiptPhotoUrl || 'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80')}
+                          onClick={() => {
+                            const urls = item.receiptPhotoUrls && item.receiptPhotoUrls.length > 0
+                              ? item.receiptPhotoUrls
+                              : [item.receiptPhotoUrl || 'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80'];
+                            setPreviewReceiptUrl({ activeUrl: urls[0], urls });
+                          }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-amber-400 text-xs font-semibold rounded border border-slate-700 transition-colors"
                           title="Lihat Bukti Nota Kuitansi"
                         >
                           <Eye className="w-3.5 h-3.5" />
-                          <span>Nota</span>
+                          <span>Nota ({item.receiptPhotoUrls?.length || 1})</span>
                         </button>
                       </td>
                       <td className="px-5 py-4">
@@ -463,11 +483,11 @@ export const BopView: React.FC<BopViewProps> = ({
       {/* Modal: Receipt Photo Preview */}
       {previewReceiptUrl && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-slate-900 rounded-2xl max-w-lg w-full p-6 border border-slate-800 shadow-2xl space-y-4">
+          <div className="bg-slate-900 rounded-2xl max-w-xl w-full p-6 border border-slate-800 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Receipt className="w-5 h-5 text-amber-500" />
-                <span>Verifikasi Bukti Nota / Kuitansi BOP</span>
+                <span>Verifikasi Bukti Nota / Kuitansi BOP ({previewReceiptUrl.urls?.length || 1} Foto)</span>
               </h3>
               <button
                 onClick={() => setPreviewReceiptUrl(null)}
@@ -479,14 +499,36 @@ export const BopView: React.FC<BopViewProps> = ({
 
             <div className="bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center p-2 border border-slate-800">
               <img
-                src={previewReceiptUrl}
+                src={previewReceiptUrl.activeUrl}
                 alt="Bukti Kuitansi BOP"
-                className="max-h-80 object-contain rounded-lg shadow-lg"
+                className="max-h-72 object-contain rounded-lg shadow-lg"
                 onError={(e) => {
                   (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80';
                 }}
               />
             </div>
+
+            {previewReceiptUrl.urls && previewReceiptUrl.urls.length > 1 && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] text-slate-400 font-medium">Galeri Foto Nota / Kuitansi Terlampir:</p>
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {previewReceiptUrl.urls.map((u, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => setPreviewReceiptUrl({ ...previewReceiptUrl, activeUrl: u })}
+                      className={`w-16 h-16 rounded-lg border overflow-hidden shrink-0 transition-all ${
+                        previewReceiptUrl.activeUrl === u
+                          ? 'border-amber-400 ring-2 ring-amber-400/50 opacity-100'
+                          : 'border-slate-800 opacity-60 hover:opacity-100'
+                      }`}
+                    >
+                      <img src={u} alt="" className="w-full h-full object-cover" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <p className="text-xs text-slate-400 text-center">
               Dokumen nota klaim kas kecil telah diverifikasi sesuai rincian pengeluaran operasional proyek.
@@ -616,14 +658,43 @@ export const BopView: React.FC<BopViewProps> = ({
               </div>
 
               <div>
-                <label className="block font-medium text-slate-300 mb-1">Link URL Foto Nota / Kuitansi</label>
-                <input
-                  type="url"
-                  placeholder="https://images.unsplash.com/... (atau biarkan default)"
-                  value={receiptPhotoUrl}
-                  onChange={(e) => setReceiptPhotoUrl(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white font-mono focus:border-amber-500"
-                />
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-medium text-slate-300">Foto Bukti Nota / Kuitansi (&gt; 1 Foto)</label>
+                  <button
+                    type="button"
+                    onClick={() => setReceiptPhotoUrls((prev) => [...prev, ''])}
+                    className="text-xs text-amber-400 hover:text-amber-300 font-semibold flex items-center gap-1"
+                  >
+                    <Plus className="w-3 h-3" /> Tambah Foto Lain
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {receiptPhotoUrls.map((url, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="url"
+                        placeholder={`URL Foto Bukti #${idx + 1} (misal: https://images.unsplash.com/...)`}
+                        value={url}
+                        onChange={(e) => {
+                          const copy = [...receiptPhotoUrls];
+                          copy[idx] = e.target.value;
+                          setReceiptPhotoUrls(copy);
+                        }}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white font-mono text-xs focus:border-amber-500"
+                      />
+                      {receiptPhotoUrls.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setReceiptPhotoUrls(receiptPhotoUrls.filter((_, i) => i !== idx))}
+                          className="p-2 text-rose-400 hover:bg-rose-500/10 rounded-lg shrink-0"
+                          title="Hapus foto"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
 
               <div>

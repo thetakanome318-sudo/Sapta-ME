@@ -1,0 +1,1223 @@
+import React, { useMemo, useRef, useState } from 'react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import {
+  FileSpreadsheet,
+  Plus,
+  Search,
+  Download,
+  Camera,
+  Image as ImageIcon,
+  Eye,
+  Pencil,
+  Trash2,
+  X,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  Wallet,
+  Upload,
+  CheckCircle2,
+} from 'lucide-react';
+import { OperationalPmItem, SpbjContract, UserAccount } from '../types';
+
+interface OperationalPmViewProps {
+  items: OperationalPmItem[];
+  spbjList: SpbjContract[];
+  currentUser?: UserAccount | null;
+  onAddItem: (item: Omit<OperationalPmItem, 'id'>) => void;
+  onUpdateItem: (item: OperationalPmItem) => void;
+  onDeleteItem: (id: string) => void;
+  onBulkDeleteItems?: (ids: string[]) => void;
+}
+
+const formatRupiah = (val: number) => {
+  const abs = Math.abs(val);
+  const formatted = new Intl.NumberFormat('id-ID', {
+    maximumFractionDigits: 0,
+  }).format(abs);
+  return val < 0 ? `-Rp ${formatted}` : `Rp ${formatted}`;
+};
+
+const formatDateId = (isoDate: string) => {
+  if (!isoDate) return '-';
+  const parts = isoDate.split('-');
+  if (parts.length === 3) {
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+  return isoDate;
+};
+
+const QUICK_KET_CHIPS = [
+  'NOTA',
+  'Kuitansi',
+  'Bukti tf',
+  'Foto',
+  'Tiket',
+  'Nota Minyak dan Bukti tf',
+  'Nota Tulis Dari Pondok',
+  'Kuitansi dan Bukti TF',
+  'Nota Tulis sendiri Karena tidak ada nota dari warung dan Pondok',
+];
+
+const QUICK_PEKERJAAN = [
+  'Operasional',
+  'PLTS Elat',
+  'Kampung Nelayan',
+  'Lisdes Tamangil hoko',
+  'JTR Tual Tersebar',
+  'Tunguwatu',
+];
+
+async function compressImageFile(file: File, maxDim = 720, quality = 0.58): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format gambar tidak valid'));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(reader.result as string);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function urlToJpegDataUrl(url: string): Promise<string | null> {
+  if (url.startsWith('data:image/')) return url;
+  try {
+    const resp = await fetch(url, { mode: 'cors' });
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
+  items,
+  spbjList,
+  currentUser,
+  onAddItem,
+  onUpdateItem,
+  onDeleteItem,
+  onBulkDeleteItems,
+}) => {
+  const [reportTitle, setReportTitle] = useState('LAPORAN OPERASIONAL');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [pekerjaanFilter, setPekerjaanFilter] = useState('ALL');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'Debet' | 'Kredit'>('ALL');
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+
+  // Modal & Selection states
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<OperationalPmItem | null>(null);
+  const [previewGallery, setPreviewGallery] = useState<{
+    item: OperationalPmItem;
+    activeIdx: number;
+  } | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+
+  // Form states
+  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [txType, setTxType] = useState<'Debet' | 'Kredit'>('Kredit');
+  const [description, setDescription] = useState('');
+  const [amount, setAmount] = useState<string>('50000');
+  const [pekerjaan, setPekerjaan] = useState('Operasional');
+  const [keterangan, setKeterangan] = useState('NOTA');
+  const [spbjId, setSpbjId] = useState('');
+  const [photoUrls, setPhotoUrls] = useState<string[]>([]);
+  const [photoUrlInput, setPhotoUrlInput] = useState('');
+  const [isProcessingPhotos, setIsProcessingPhotos] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const pekerjaanOptions = useMemo(() => {
+    const set = new Set<string>(QUICK_PEKERJAAN);
+    items.forEach((i) => {
+      if (i.pekerjaan?.trim()) set.add(i.pekerjaan.trim());
+    });
+    spbjList.forEach((s) => {
+      if (s.up3Name) set.add(`${s.up3Name} - ${s.projectName}`);
+    });
+    return Array.from(set);
+  }, [items, spbjList]);
+
+  const sortedAndFiltered = useMemo(() => {
+    const sorted = [...items].sort((a, b) => a.date.localeCompare(b.date));
+    return sorted.filter((item) => {
+      const q = searchTerm.toLowerCase();
+      const matchesSearch =
+        !q ||
+        item.description.toLowerCase().includes(q) ||
+        item.pekerjaan.toLowerCase().includes(q) ||
+        (item.keterangan || '').toLowerCase().includes(q);
+      const matchesPekerjaan =
+        pekerjaanFilter === 'ALL' || item.pekerjaan === pekerjaanFilter;
+      const matchesType = typeFilter === 'ALL' || item.type === typeFilter;
+      return matchesSearch && matchesPekerjaan && matchesType;
+    });
+  }, [items, searchTerm, pekerjaanFilter, typeFilter]);
+
+  const totals = useMemo(() => {
+    const debet = sortedAndFiltered
+      .filter((i) => i.type === 'Debet')
+      .reduce((acc, i) => acc + (Number(i.amount) || 0), 0);
+    const kredit = sortedAndFiltered
+      .filter((i) => i.type === 'Kredit')
+      .reduce((acc, i) => acc + (Number(i.amount) || 0), 0);
+    return {
+      debet,
+      kredit,
+      saldo: debet - kredit,
+    };
+  }, [sortedAndFiltered]);
+
+  const notify = (msg: string) => {
+    setStatusMessage(msg);
+    setTimeout(() => setStatusMessage(null), 3000);
+  };
+
+  const openAddModal = (defaultType: 'Debet' | 'Kredit' = 'Kredit') => {
+    setEditingItem(null);
+    setDate(new Date().toISOString().split('T')[0]);
+    setTxType(defaultType);
+    setDescription('');
+    setAmount(defaultType === 'Debet' ? '3000000' : '50000');
+    setPekerjaan('Operasional');
+    setKeterangan(defaultType === 'Debet' ? 'Bukti TF' : 'NOTA');
+    setSpbjId('');
+    setPhotoUrls([]);
+    setPhotoUrlInput('');
+    setIsFormOpen(true);
+  };
+
+  const openEditModal = (item: OperationalPmItem) => {
+    setEditingItem(item);
+    setDate(item.date);
+    setTxType(item.type);
+    setDescription(item.description);
+    setAmount(String(item.amount));
+    setPekerjaan(item.pekerjaan);
+    setKeterangan(item.keterangan || '');
+    setSpbjId(item.spbjId || '');
+    setPhotoUrls(item.photoUrls ? [...item.photoUrls] : []);
+    setPhotoUrlInput('');
+    setIsFormOpen(true);
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    const remainingSlots = 8 - photoUrls.length;
+    if (remainingSlots <= 0) {
+      notify('Maksimal 8 foto bukti per baris.');
+      return;
+    }
+    setIsProcessingPhotos(true);
+    try {
+      const selected = files.slice(0, remainingSlots);
+      const compressed = await Promise.all(selected.map((f) => compressImageFile(f)));
+      setPhotoUrls((prev) => [...prev, ...compressed]);
+    } catch (err) {
+      console.error('Upload error:', err);
+      notify('Sebagian foto gagal diproses.');
+    } finally {
+      setIsProcessingPhotos(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleAddPhotoUrl = () => {
+    const trimmed = photoUrlInput.trim();
+    if (!trimmed) return;
+    if (photoUrls.length >= 8) {
+      notify('Maksimal 8 foto bukti per baris.');
+      return;
+    }
+    if (!photoUrls.includes(trimmed)) {
+      setPhotoUrls((prev) => [...prev, trimmed]);
+    }
+    setPhotoUrlInput('');
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const numericAmount = Number(amount);
+    if (!description.trim() || !pekerjaan.trim() || isNaN(numericAmount) || numericAmount < 0) {
+      return;
+    }
+
+    const payload: Omit<OperationalPmItem, 'id'> = {
+      date,
+      description: description.trim().slice(0, 500),
+      type: txType,
+      amount: numericAmount,
+      pekerjaan: pekerjaan.trim().slice(0, 200),
+      keterangan: keterangan.trim().slice(0, 500),
+      photoUrls: photoUrls.slice(0, 8),
+      ...(spbjId ? { spbjId } : {}),
+      createdBy: (currentUser?.name || 'Project Manager').slice(0, 128),
+    };
+
+    if (editingItem) {
+      onUpdateItem({ ...payload, id: editingItem.id });
+      notify('Data Operasional berhasil diperbarui.');
+      setIsFormOpen(false);
+    } else {
+      onAddItem(payload);
+      notify('Transaksi Operasional berhasil ditambahkan.');
+      setIsFormOpen(false);
+    }
+  };
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const allVisibleSelected =
+    sortedAndFiltered.length > 0 && sortedAndFiltered.every((i) => selectedIds.includes(i.id));
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      const visibleSet = new Set(sortedAndFiltered.map((i) => i.id));
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      const merged = new Set([...selectedIds, ...sortedAndFiltered.map((i) => i.id)]);
+      setSelectedIds(Array.from(merged));
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    setIsExportingPdf(true);
+    try {
+      const effectiveTitle = (reportTitle.trim() || 'LAPORAN OPERASIONAL').toUpperCase();
+      const doc = new jsPDF({
+        orientation: 'landscape',
+        unit: 'mm',
+        format: 'a4',
+      });
+
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      const margin = 10;
+
+      // Header Banner (Navy blue matching spreadsheet)
+      doc.setFillColor(30, 58, 138); // #1e3a8a
+      doc.rect(margin, 10, pageWidth - margin * 2, 14, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(13);
+      doc.text(effectiveTitle, pageWidth / 2, 16.5, { align: 'center' });
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.text(
+        `PT SAPTA MANUNGGAL KARYA - DIVISI ME  |  Dicetak: ${new Date().toLocaleDateString('id-ID', {
+          day: '2-digit',
+          month: 'long',
+          year: 'numeric',
+        })}`,
+        pageWidth / 2,
+        21.5,
+        { align: 'center' }
+      );
+
+      // Summary Rows (Total Debet, Total Kredit, Total Saldo)
+      const summaryRows = [
+        { label: 'Total Debet', value: formatRupiah(totals.debet), bg: [219, 234, 254] as [number, number, number] },
+        { label: 'Total Kredit', value: formatRupiah(totals.kredit), bg: [254, 226, 226] as [number, number, number] },
+        { label: 'Total Saldo', value: formatRupiah(totals.saldo), bg: [220, 252, 231] as [number, number, number] },
+      ];
+
+      let curY = 25.5;
+      summaryRows.forEach((row) => {
+        doc.setFillColor(...row.bg);
+        doc.rect(margin, curY, pageWidth - margin * 2, 6, 'F');
+        doc.setDrawColor(203, 213, 225);
+        doc.rect(margin, curY, pageWidth - margin * 2, 6, 'S');
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.text(row.label, margin + 2.5, curY + 4.2);
+        doc.text(row.value, margin + 45, curY + 4.2);
+        curY += 6;
+      });
+
+      // Main Table matching screenshot columns
+      const tableBody = sortedAndFiltered.map((item, idx) => [
+        String(idx + 1),
+        formatDateId(item.date),
+        item.description,
+        item.type === 'Debet' ? formatRupiah(item.amount) : '-',
+        item.type === 'Kredit' ? formatRupiah(item.amount) : '-',
+        item.pekerjaan,
+        item.keterangan || '-',
+        item.photoUrls && item.photoUrls.length > 0 ? `${item.photoUrls.length} Foto` : '-',
+      ]);
+
+      autoTable(doc, {
+        startY: curY + 2,
+        margin: { left: margin, right: margin },
+        head: [['NO', 'TANGGAL', 'URAIAN', 'DEBET', 'KREDIT', 'PEKERJAAN', 'KET', 'FOTO']],
+        body: tableBody,
+        theme: 'grid',
+        styles: {
+          fontSize: 7.5,
+          cellPadding: 2,
+          textColor: [15, 23, 42],
+          lineColor: [148, 163, 184],
+          lineWidth: 0.2,
+          valign: 'middle',
+        },
+        headStyles: {
+          fillColor: [30, 58, 138],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+          halign: 'center',
+          fontSize: 8,
+        },
+        columnStyles: {
+          0: { halign: 'center', cellWidth: 10 },
+          1: { halign: 'center', cellWidth: 22 },
+          2: { halign: 'left', cellWidth: 92 },
+          3: { halign: 'right', cellWidth: 26 },
+          4: { halign: 'right', cellWidth: 26 },
+          5: { halign: 'center', cellWidth: 36 },
+          6: { halign: 'left', cellWidth: 49 },
+          7: { halign: 'center', cellWidth: 16 },
+        },
+        alternateRowStyles: {
+          fillColor: [248, 250, 252],
+        },
+      });
+
+      // Photo Attachments Page (if any entries have photos)
+      const itemsWithPhotos = sortedAndFiltered
+        .map((item, index) => ({ item, no: index + 1 }))
+        .filter(({ item }) => item.photoUrls && item.photoUrls.length > 0);
+
+      if (itemsWithPhotos.length > 0) {
+        const resolvedGallery: Array<{
+          no: number;
+          date: string;
+          description: string;
+          amount: string;
+          type: 'Debet' | 'Kredit';
+          keterangan: string;
+          dataUrl: string;
+          photoIndex: number;
+        }> = [];
+
+        for (const entry of itemsWithPhotos) {
+          const urls = entry.item.photoUrls || [];
+          for (let pIdx = 0; pIdx < urls.length; pIdx++) {
+            const dataUrl = await urlToJpegDataUrl(urls[pIdx]);
+            if (dataUrl) {
+              resolvedGallery.push({
+                no: entry.no,
+                date: formatDateId(entry.item.date),
+                description: entry.item.description,
+                amount: formatRupiah(entry.item.amount),
+                type: entry.item.type,
+                keterangan: entry.item.keterangan || '-',
+                dataUrl,
+                photoIndex: pIdx + 1,
+              });
+            }
+          }
+        }
+
+        if (resolvedGallery.length > 0) {
+          doc.addPage();
+          doc.setFillColor(30, 58, 138);
+          doc.rect(margin, 10, pageWidth - margin * 2, 10, 'F');
+          doc.setTextColor(255, 255, 255);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(11);
+          doc.text(`LAMPIRAN FOTO BUKTI - ${effectiveTitle}`, pageWidth / 2, 16.5, {
+            align: 'center',
+          });
+
+          const cardW = (pageWidth - margin * 2 - 8) / 2;
+          const cardH = 74;
+          let gx = margin;
+          let gy = 25;
+
+          resolvedGallery.forEach((photo, idx) => {
+            if (gy + cardH > pageHeight - 10) {
+              doc.addPage();
+              gy = 14;
+              gx = margin;
+            }
+
+            doc.setDrawColor(203, 213, 225);
+            doc.setFillColor(248, 250, 252);
+            doc.roundedRect(gx, gy, cardW, cardH, 2, 2, 'FD');
+
+            doc.setTextColor(15, 23, 42);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.5);
+            const titleLine = `No. ${photo.no} (${photo.date}) · ${photo.type}: ${photo.amount}`;
+            doc.text(titleLine, gx + 3, gy + 5.5);
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.5);
+            doc.setTextColor(71, 85, 105);
+            const descLines = doc.splitTextToSize(`${photo.description} [${photo.keterangan}]`, cardW - 6);
+            doc.text(descLines.slice(0, 2), gx + 3, gy + 10);
+
+            try {
+              doc.addImage(photo.dataUrl, 'JPEG', gx + 4, gy + 17, cardW - 8, cardH - 21, undefined, 'FAST');
+            } catch {
+              // ignore unrenderable image format
+            }
+
+            if (idx % 2 === 0) {
+              gx = margin + cardW + 8;
+            } else {
+              gx = margin;
+              gy += cardH + 6;
+            }
+          });
+        }
+      }
+
+      const safeFileName = reportTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '');
+      doc.save(`${safeFileName || 'laporan_operasional'}_${new Date().toISOString().split('T')[0]}.pdf`);
+      notify('File PDF Laporan Operasional berhasil diunduh.');
+    } catch (err) {
+      console.error('PDF export failed:', err);
+      notify('Gagal membuat file PDF.');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Toast Notice */}
+      {statusMessage && (
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-bold">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{statusMessage}</span>
+        </div>
+      )}
+
+      {/* Top Banner Header */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl relative overflow-hidden">
+        <div className="absolute right-0 top-0 bottom-0 opacity-10 pointer-events-none flex items-center pr-6">
+          <FileSpreadsheet className="w-56 h-56 text-amber-400" />
+        </div>
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-2 flex-1">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-semibold">
+              <Wallet className="w-3.5 h-3.5" />
+              <span>Buku Kas & Pengeluaran Operasional PM</span>
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <input
+                type="text"
+                value={reportTitle}
+                onChange={(e) => setReportTitle(e.target.value)}
+                aria-label="Judul Laporan Operasional"
+                className="text-xl sm:text-2xl font-black text-white bg-slate-950/60 border border-slate-700/80 rounded-xl px-3.5 py-1.5 tracking-tight focus:outline-none focus:border-amber-400 w-full max-w-lg"
+                placeholder="Judul Laporan (contoh: LAPORAN OPERASIONAL)"
+              />
+            </div>
+            <p className="text-slate-400 text-xs sm:text-sm max-w-2xl">
+              Input pencatatan Debet, Kredit, Pekerjaan, Keterangan (Nota/Kuitansi/Bukti TF), lampiran multi-foto bukti, serta ekspor langsung ke PDF.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              onClick={handleDownloadPdf}
+              disabled={isExportingPdf}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold rounded-xl text-xs sm:text-sm shadow-lg shadow-blue-600/20 transition-all cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>{isExportingPdf ? 'Menyusun PDF...' : 'Download PDF'}</span>
+            </button>
+            <button
+              onClick={() => openAddModal('Debet')}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs sm:text-sm transition-all cursor-pointer"
+            >
+              <ArrowDownCircle className="w-4 h-4" />
+              <span>+ Input Debet</span>
+            </button>
+            <button
+              onClick={() => openAddModal('Kredit')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black rounded-xl text-xs sm:text-sm transition-all shadow-lg shadow-amber-400/20 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>+ Input Pengeluaran</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Summary Ledger Cards (Matches Total Debet / Total Kredit / Total Saldo in Screenshot) */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-center gap-4 shadow-md">
+          <div className="p-3 bg-blue-500/15 text-blue-400 rounded-xl border border-blue-500/25">
+            <ArrowDownCircle className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Debet</div>
+            <div className="text-2xl font-black text-blue-400 font-mono mt-0.5">
+              {formatRupiah(totals.debet)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">Dana Masuk / Kas Operasional</div>
+          </div>
+        </div>
+
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-center gap-4 shadow-md">
+          <div className="p-3 bg-rose-500/15 text-rose-400 rounded-xl border border-rose-500/25">
+            <ArrowUpCircle className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Kredit</div>
+            <div className="text-2xl font-black text-rose-400 font-mono mt-0.5">
+              {formatRupiah(totals.kredit)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">Total Pengeluaran ({sortedAndFiltered.filter((i) => i.type === 'Kredit').length} Transaksi)</div>
+          </div>
+        </div>
+
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-center gap-4 shadow-md">
+          <div
+            className={`p-3 rounded-xl border ${
+              totals.saldo >= 0
+                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25'
+                : 'bg-amber-500/15 text-amber-400 border-amber-500/25'
+            }`}
+          >
+            <Wallet className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Saldo</div>
+            <div
+              className={`text-2xl font-black font-mono mt-0.5 ${
+                totals.saldo >= 0 ? 'text-emerald-400' : 'text-rose-400'
+              }`}
+            >
+              {formatRupiah(totals.saldo)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">Total Debet - Total Kredit</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Filter & Search Bar */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row gap-3 justify-between items-center">
+        <div className="relative w-full md:w-80">
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Cari uraian, pekerjaan, keterangan..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs sm:text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-400"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
+          {selectedIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setConfirmBulkDelete(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shadow-lg shadow-rose-600/20 transition-all cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Hapus Terpilih ({selectedIds.length})</span>
+            </button>
+          )}
+
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as 'ALL' | 'Debet' | 'Kredit')}
+            className="bg-slate-950 border border-slate-800 text-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-amber-400"
+          >
+            <option value="ALL">Semua Transaksi (Debet & Kredit)</option>
+            <option value="Debet">Debet (Dana Masuk)</option>
+            <option value="Kredit">Kredit (Pengeluaran)</option>
+          </select>
+
+          <select
+            value={pekerjaanFilter}
+            onChange={(e) => setPekerjaanFilter(e.target.value)}
+            className="bg-slate-950 border border-slate-800 text-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-amber-400"
+          >
+            <option value="ALL">Semua Pekerjaan</option>
+            {pekerjaanOptions.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Spreadsheet-Style Ledger Table */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+        {/* Top Navy Header Strip like Screenshot */}
+        <div className="bg-blue-900 px-5 py-3 text-center border-b border-blue-800">
+          <h3 className="text-sm sm:text-base font-black text-white uppercase tracking-wide">
+            {reportTitle || 'LAPORAN OPERASIONAL'}
+          </h3>
+        </div>
+
+        {/* Spreadsheet Summary Mini Rows */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 border-b border-slate-800 text-xs font-bold">
+          <div className="px-4 py-2 bg-blue-950/50 text-blue-200 flex items-center justify-between border-b sm:border-b-0 sm:border-r border-slate-800">
+            <span>Total Debet</span>
+            <span className="font-mono text-blue-300">{formatRupiah(totals.debet)}</span>
+          </div>
+          <div className="px-4 py-2 bg-rose-950/40 text-rose-200 flex items-center justify-between border-b sm:border-b-0 sm:border-r border-slate-800">
+            <span>Total Kredit</span>
+            <span className="font-mono text-rose-300">{formatRupiah(totals.kredit)}</span>
+          </div>
+          <div className="px-4 py-2 bg-emerald-950/40 text-emerald-200 flex items-center justify-between">
+            <span>Total Saldo</span>
+            <span className={`font-mono ${totals.saldo >= 0 ? 'text-emerald-300' : 'text-rose-400'}`}>
+              {formatRupiah(totals.saldo)}
+            </span>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs text-slate-200 border-collapse">
+            <thead className="bg-blue-950 text-white uppercase text-[11px] border-b border-slate-700">
+              <tr>
+                <th className="px-2.5 py-3 text-center border-r border-slate-800 w-10">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAllVisible}
+                    aria-label="Pilih semua baris"
+                    className="w-3.5 h-3.5 accent-amber-400 cursor-pointer rounded"
+                  />
+                </th>
+                <th className="px-3 py-3 text-center border-r border-slate-800 w-12">NO</th>
+                <th className="px-3 py-3 text-center border-r border-slate-800 w-28">TANGGAL</th>
+                <th className="px-4 py-3 border-r border-slate-800 min-w-[240px]">URAIAN</th>
+                <th className="px-3 py-3 text-right border-r border-slate-800 w-32">DEBET</th>
+                <th className="px-3 py-3 text-right border-r border-slate-800 w-32">KREDIT</th>
+                <th className="px-3 py-3 text-center border-r border-slate-800 min-w-[140px]">PEKERJAAN</th>
+                <th className="px-3 py-3 border-r border-slate-800 min-w-[180px]">KET</th>
+                <th className="px-3 py-3 text-center border-r border-slate-800 w-28">FOTO</th>
+                <th className="px-3 py-3 text-center w-36">AKSI</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800">
+              {sortedAndFiltered.length === 0 ? (
+                <tr>
+                  <td colSpan={10} className="text-center py-12 text-slate-400">
+                    Belum ada data Operasional. Klik tombol <strong className="text-amber-400">+ Input Pengeluaran</strong> atau <strong className="text-emerald-400">+ Input Debet</strong> untuk menambahkan transaksi.
+                  </td>
+                </tr>
+              ) : (
+                sortedAndFiltered.map((item, idx) => {
+                  const photos = item.photoUrls || [];
+                  const isChecked = selectedIds.includes(item.id);
+                  return (
+                    <tr
+                      key={item.id}
+                      className={`hover:bg-slate-800/50 transition-colors ${isChecked ? 'bg-amber-500/5' : ''}`}
+                    >
+                      <td className="px-2.5 py-3 text-center border-r border-slate-800/70">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleSelectRow(item.id)}
+                          aria-label={`Pilih baris ${idx + 1}`}
+                          className="w-3.5 h-3.5 accent-amber-400 cursor-pointer rounded"
+                        />
+                      </td>
+                      <td className="px-3 py-3 text-center font-mono text-slate-400 border-r border-slate-800/70">
+                        {idx + 1}
+                      </td>
+                      <td className="px-3 py-3 text-center font-mono text-slate-200 border-r border-slate-800/70 whitespace-nowrap">
+                        {formatDateId(item.date)}
+                      </td>
+                      <td className="px-4 py-3 text-white font-medium border-r border-slate-800/70">
+                        {item.description}
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono font-bold text-blue-400 border-r border-slate-800/70 whitespace-nowrap">
+                        {item.type === 'Debet' ? formatRupiah(item.amount) : '-'}
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono font-bold text-rose-400 border-r border-slate-800/70 whitespace-nowrap">
+                        {item.type === 'Kredit' ? formatRupiah(item.amount) : '-'}
+                      </td>
+                      <td className="px-3 py-3 text-center border-r border-slate-800/70">
+                        <span className="inline-block px-2.5 py-1 rounded-lg bg-slate-800 text-amber-300 font-semibold border border-slate-700 text-[11px]">
+                          {item.pekerjaan}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-slate-300 border-r border-slate-800/70">
+                        {item.keterangan || '-'}
+                      </td>
+                      <td className="px-3 py-3 text-center border-r border-slate-800/70">
+                        {photos.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewGallery({ item, activeIdx: 0 })}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700 font-semibold text-[11px] cursor-pointer transition-colors"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>{photos.length} Foto</span>
+                          </button>
+                        ) : (
+                          <span className="text-slate-600 text-[11px]">-</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                            title="Edit Transaksi"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(item.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                            title="Hapus Transaksi"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Hapus</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Modal: Input / Edit Operational PM */}
+      {isFormOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="bg-slate-950 px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <FileSpreadsheet className="w-5 h-5 text-amber-400" />
+                <h3 className="font-bold text-white text-sm sm:text-base">
+                  {editingItem ? 'Edit Data Transaksi Operasional' : 'Input Data Operasional'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsFormOpen(false)}
+                className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1.5">Tanggal *</label>
+                  <input
+                    type="date"
+                    required
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1.5">Jenis Transaksi *</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTxType('Kredit')}
+                      className={`py-2.5 px-3 rounded-xl font-bold border transition-all cursor-pointer ${
+                        txType === 'Kredit'
+                          ? 'bg-rose-500/20 border-rose-500 text-rose-300'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Kredit (Keluar)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTxType('Debet')}
+                      className={`py-2.5 px-3 rounded-xl font-bold border transition-all cursor-pointer ${
+                        txType === 'Debet'
+                          ? 'bg-blue-500/20 border-blue-500 text-blue-300'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Debet (Masuk)
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-300 mb-1.5">Uraian Transaksi *</label>
+                <textarea
+                  rows={2}
+                  required
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Contoh: Pertamax Untuk Motor, Makan Siang Buruh Elat 10 Orang, dll..."
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400 resize-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1.5">
+                    Nominal {txType} (Rp) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    step={1}
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white font-mono focus:outline-none focus:border-amber-400"
+                  />
+                  <div className="text-[11px] text-amber-400 font-mono mt-1">
+                    {formatRupiah(Number(amount) || 0)}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1.5">Pekerjaan / Lokasi *</label>
+                  <input
+                    type="text"
+                    required
+                    list="operasional-pm-pekerjaan-list"
+                    value={pekerjaan}
+                    onChange={(e) => setPekerjaan(e.target.value)}
+                    placeholder="Contoh: Operasional, PLTS Elat, Kampung Nelayan..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
+                  />
+                  <datalist id="operasional-pm-pekerjaan-list">
+                    {pekerjaanOptions.map((opt) => (
+                      <option key={opt} value={opt} />
+                    ))}
+                  </datalist>
+                  <div className="flex flex-wrap gap-1.5 mt-1.5">
+                    {QUICK_PEKERJAAN.slice(0, 4).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setPekerjaan(p)}
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] cursor-pointer"
+                      >
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-300 mb-1.5">Keterangan (Ket)</label>
+                <input
+                  type="text"
+                  value={keterangan}
+                  onChange={(e) => setKeterangan(e.target.value)}
+                  placeholder="Contoh: NOTA, Kuitansi, Bukti tf, Nota Tulis Dari Pondok..."
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
+                />
+                <div className="flex flex-wrap gap-1.5 mt-1.5">
+                  {QUICK_KET_CHIPS.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setKeterangan(chip)}
+                      className={`px-2 py-0.5 rounded text-[10px] border transition-colors cursor-pointer ${
+                        keterangan === chip
+                          ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold'
+                          : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Multi-Photo Upload Section */}
+              <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-white flex items-center gap-1.5">
+                      <Camera className="w-4 h-4 text-amber-400" />
+                      <span>Tambahkan Foto Nota / Bukti ({photoUrls.length}/8)</span>
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Unggah foto langsung dari HP/komputer (bisa pilih lebih dari 1 foto) atau tempel URL gambar. Foto otomatis ikut tercetak di PDF.
+                    </p>
+                  </div>
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={isProcessingPhotos || photoUrls.length >= 8}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-400 hover:bg-amber-500 disabled:opacity-50 text-slate-950 font-bold rounded-xl text-xs shrink-0 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{isProcessingPhotos ? 'Memproses...' : 'Upload Foto'}</span>
+                  </button>
+                </div>
+
+                {/* Optional URL input */}
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    value={photoUrlInput}
+                    onChange={(e) => setPhotoUrlInput(e.target.value)}
+                    placeholder="Atau tempel URL foto bukti (https://...)"
+                    className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-amber-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddPhotoUrl}
+                    className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-amber-400 font-bold rounded-lg text-xs cursor-pointer"
+                  >
+                    + URL
+                  </button>
+                </div>
+
+                {/* Photo Thumbnail Preview Grid */}
+                {photoUrls.length > 0 && (
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 pt-1">
+                    {photoUrls.map((url, idx) => (
+                      <div
+                        key={idx}
+                        className="relative group aspect-square rounded-xl overflow-hidden border border-slate-700 bg-slate-900"
+                      >
+                        <img
+                          src={url}
+                          alt={`Bukti ${idx + 1}`}
+                          className="w-full h-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setPhotoUrls((prev) => prev.filter((_, i) => i !== idx))}
+                          className="absolute top-1.5 right-1.5 p-1 bg-rose-600 text-white rounded-full shadow-md hover:bg-rose-700 cursor-pointer"
+                          title="Hapus Foto"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsFormOpen(false)}
+                  className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black rounded-xl shadow-lg shadow-amber-400/20 cursor-pointer"
+                >
+                  {editingItem ? 'Simpan Perubahan' : 'Simpan Data Operasional'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Photo Gallery Preview */}
+      {previewGallery && (
+        <div className="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-slate-900 rounded-2xl max-w-2xl w-full p-6 border border-slate-800 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                  <ImageIcon className="w-5 h-5 text-amber-400" />
+                  <span>
+                    Foto Bukti ({previewGallery.activeIdx + 1} / {previewGallery.item.photoUrls?.length || 0})
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {formatDateId(previewGallery.item.date)} · {previewGallery.item.description} ({formatRupiah(previewGallery.item.amount)})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewGallery(null)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="bg-slate-950 rounded-xl flex items-center justify-center p-3 border border-slate-800 min-h-[260px]">
+              <img
+                src={previewGallery.item.photoUrls?.[previewGallery.activeIdx]}
+                alt="Bukti Operasional"
+                className="max-h-80 object-contain rounded-lg"
+              />
+            </div>
+
+            {previewGallery.item.photoUrls && previewGallery.item.photoUrls.length > 1 && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {previewGallery.item.photoUrls.map((url, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setPreviewGallery({ ...previewGallery, activeIdx: idx })}
+                    className={`w-16 h-16 rounded-lg border overflow-hidden shrink-0 cursor-pointer ${
+                      previewGallery.activeIdx === idx
+                        ? 'border-amber-400 ring-2 ring-amber-400/50'
+                        : 'border-slate-800 opacity-60 hover:opacity-100'
+                    }`}
+                  >
+                    <img src={url} alt="" className="w-full h-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setPreviewGallery(null)}
+                className="px-5 py-2 bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs rounded-xl cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Confirm Delete Single */}
+      {confirmDeleteId && (
+        <div className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-slate-900 rounded-2xl max-w-sm w-full p-6 border border-slate-800 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-white">Hapus Transaksi Operasional?</h3>
+            <p className="text-xs text-slate-400">
+              Data transaksi beserta lampiran fotonya akan dihapus permanen dari laporan.
+            </p>
+            <div className="flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteId(null)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = confirmDeleteId;
+                  onDeleteItem(targetId);
+                  setSelectedIds((prev) => prev.filter((id) => id !== targetId));
+                  setConfirmDeleteId(null);
+                  notify('Transaksi berhasil dihapus.');
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl cursor-pointer"
+              >
+                Ya, Hapus
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Confirm Bulk Delete */}
+      {confirmBulkDelete && (
+        <div className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-slate-900 rounded-2xl max-w-sm w-full p-6 border border-slate-800 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-white">
+              Hapus {selectedIds.length} Transaksi Terpilih?
+            </h3>
+            <p className="text-xs text-slate-400">
+              Semua transaksi yang dicentang beserta lampiran fotonya akan dihapus permanen dari laporan.
+            </p>
+            <div className="flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmBulkDelete(false)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (onBulkDeleteItems) {
+                    onBulkDeleteItems(selectedIds);
+                  } else {
+                    selectedIds.forEach((id) => onDeleteItem(id));
+                  }
+                  setSelectedIds([]);
+                  setConfirmBulkDelete(false);
+                  notify('Transaksi terpilih berhasil dihapus.');
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl cursor-pointer"
+              >
+                Ya, Hapus Semua Terpilih
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

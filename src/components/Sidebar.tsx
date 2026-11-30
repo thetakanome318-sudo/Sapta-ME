@@ -12,7 +12,6 @@ import {
   Moon, 
   UserCheck, 
   ShieldCheck,
-  Zap,
   Menu,
   X,
   Database,
@@ -29,10 +28,8 @@ import {
   Truck,
   Car,
   LogOut,
-  Siren,
   Receipt,
   Wallet,
-  Plus,
   Layers
 } from 'lucide-react';
 import { UserAccount } from '../types';
@@ -87,8 +84,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'bop-sewa-mobil', label: 'Sewa Mobil', icon: Car }
       ]
     },
+    { id: 'operasional-pm-laporan', label: 'Laporan Operasional PM', icon: FileSpreadsheet },
     { 
-      id: 'monitoring-pekerjaan', 
+      id: 'monitoring-pekerjaan',  
       label: 'Monitoring Pekerjaan', 
       icon: Activity,
       subItems: [
@@ -101,17 +99,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'monitoring-mdu', label: 'Material MDU', icon: Package },
         { id: 'monitoring-nonmdu', label: 'Material NON MDU', icon: Box },
         { id: 'monitoring-bongkar', label: 'Material Bongkar', icon: Package }
-      ]
-    },
-    { 
-      id: 'emergency-management', 
-      label: 'Emergency & Gangguan', 
-      icon: Siren,
-      subItems: [
-        { id: 'emergency-work', label: 'Pekerjaan Emergency', icon: Siren },
-        { id: 'rehap-work', label: 'Pekerjaan Rehap', icon: Wrench },
-        { id: 'pohon-tumbang', label: 'Pohon Tumbang', icon: Zap },
-        { id: 'other-work', label: 'Pekerjaan Lain', icon: Plus }
       ]
     },
     { id: 'map-maker', label: 'Map Maker (Offline)', icon: MapPin },
@@ -150,10 +137,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       if (allowed.some(a => bopFamily.includes(a))) return true;
     }
 
-    // Emergency family
-    const emergencyFamily = ['emergency-management', 'emergency-work', 'rehap-work', 'pohon-tumbang', 'other-work'];
-    if (emergencyFamily.includes(id)) {
-      if (allowed.some(a => emergencyFamily.includes(a))) return true;
+    // Operasional PM family
+    const operasionalPmFamily = ['operasional-pm', 'operasional-pm-input', 'operasional-pm-laporan'];
+    if (operasionalPmFamily.includes(id)) {
+      if (allowed.some(a => operasionalPmFamily.includes(a))) return true;
     }
 
     // Monitoring family
@@ -173,8 +160,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       if (allowed.some(a => warehouseFamily.includes(a))) return true;
     }
 
-    // Map Maker is a new tool, allow it for everyone who is logged in
-    if (id === 'map-maker') return true;
+    // Map Maker & Operasional PM are new tools, allow them for existing logged-in accounts
+    if (id === 'map-maker' || id === 'operasional-pm' || id === 'operasional-pm-input' || id === 'operasional-pm-laporan') {
+      return true;
+    }
 
     return false;
   };

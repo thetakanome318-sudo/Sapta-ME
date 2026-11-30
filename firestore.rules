@@ -118,6 +118,27 @@ service cloud.firestore {
       allow delete: if isValidId(trackId);
     }
 
+    function isValidOperationalPmItem(data) {
+      return data.keys().hasAll(['id', 'date', 'description', 'type', 'amount', 'pekerjaan'])
+        && data.keys().hasOnly(['id', 'date', 'description', 'type', 'amount', 'pekerjaan', 'keterangan', 'photoUrls', 'spbjId', 'createdBy'])
+        && data.id is string && data.id.size() <= 128
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 32
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 500
+        && data.type in ['Debet', 'Kredit']
+        && data.amount is number && data.amount >= 0
+        && data.pekerjaan is string && data.pekerjaan.size() >= 1 && data.pekerjaan.size() <= 200
+        && (!('keterangan' in data) || (data.keterangan is string && data.keterangan.size() <= 500))
+        && (!('photoUrls' in data) || (data.photoUrls is list && data.photoUrls.size() <= 8 && (data.photoUrls.size() == 0 || data.photoUrls[0] is string)))
+        && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128));
+    }
+
+    match /operationalPmItems/{itemId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(itemId) && isValidOperationalPmItem(request.resource.data);
+      allow delete: if isValidId(itemId);
+    }
+
     match /test/{docId} {
       allow read, write: if true;
     }

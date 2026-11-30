@@ -42,12 +42,9 @@ export const APP_MENUS: AppMenuOption[] = [
   { id: 'wage-advance', label: 'BOP - Panjar Mandor', category: 'Keuangan & Logistik', description: 'Uang muka / panjar kasbon mandor per SPBJ' },
   { id: 'bop-operasional', label: 'BOP - Operasional', category: 'Keuangan & Logistik', description: 'Biaya operasional kas kecil, BBM, mess & perizinan lapangan' },
   { id: 'bop-sewa-mobil', label: 'BOP - Sewa Mobil', category: 'Keuangan & Logistik', description: 'Kontrak sewa rental mobil Hilux 4x4, truk crane & kendaraan site' },
+  { id: 'operasional-pm-laporan', label: 'Laporan Operasional PM (PDF)', category: 'Keuangan & Logistik', description: 'Input transaksi Debet/Kredit, rekapitulasi buku kas Total Debet, Kredit, Saldo, foto bukti & download PDF' },
   { id: 'monitoring-pekerjaan', label: 'Monitoring Pekerjaan', category: 'Operasional Lapangan', description: 'Realisasi progres, tagging lokasi, timeline, alat kerja, APD & material' },
   { id: 'monitoring-manpower', label: 'Daftar Man Power & KTP', category: 'Operasional Lapangan', description: 'Database tenaga kerja, input nama pekerja dan kelengkapan foto KTP' },
-  { id: 'emergency-work', label: 'Pekerjaan Emergency', category: 'Operasional Lapangan', description: 'Pekerjaan perbaikan tanggap darurat trafo & gangguan jaringan ME' },
-  { id: 'rehap-work', label: 'Pekerjaan Rehap', category: 'Operasional Lapangan', description: 'Pemeliharaan dan rehabilitasi jaringan distribusi' },
-  { id: 'pohon-tumbang', label: 'Pohon Tumbang', category: 'Operasional Lapangan', description: 'Penanganan insiden pohon tumbang menimpa jaringan PLN' },
-  { id: 'other-work', label: 'Pekerjaan Lain', category: 'Operasional Lapangan', description: 'Pekerjaan khusus dan insiden lapangan lainnya' },
   { id: 'map-maker', label: 'Map Maker (Online & Offline)', category: 'Operasional Lapangan', description: 'Pemetaan GPS Garmin, tagging aset tiang/gardu, ukur jarak, layer sirkuit & ekspor KML/KMZ' },
   { id: 'warehouse', label: 'Gudang / Stock', category: 'Logistik & Armada', description: 'Manajemen persediaan barang gudang Ambon & Tual' },
   { id: 'presentation', label: 'Presentasi Deck', category: 'Laporan & Eksekutif', description: 'Slide presentasi laporan eksekutif dan progres kerja' },
@@ -57,11 +54,11 @@ export const APP_MENUS: AppMenuOption[] = [
 
 export const ROLE_PRESETS: Record<string, string[]> = {
   'Admin': APP_MENUS.map(m => m.id),
-  'Project Manager': ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'monitoring-pekerjaan', 'emergency-work', 'rehap-work', 'pohon-tumbang', 'other-work', 'map-maker', 'presentation', 'whatsapp-report'],
-  'Supervisor ME': ['spbj', 'spbj-list', 'spbj-summary', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'monitoring-pekerjaan', 'emergency-work', 'rehap-work', 'pohon-tumbang', 'other-work', 'map-maker', 'whatsapp-report'],
-  'Teknisi': ['mandor', 'monitoring-pekerjaan', 'emergency-work', 'rehap-work', 'pohon-tumbang', 'other-work', 'map-maker', 'whatsapp-report'],
+  'Project Manager': ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'monitoring-pekerjaan', 'map-maker', 'presentation', 'whatsapp-report'],
+  'Supervisor ME': ['spbj', 'spbj-list', 'spbj-summary', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'monitoring-pekerjaan', 'map-maker', 'whatsapp-report'],
+  'Teknisi': ['mandor', 'monitoring-pekerjaan', 'map-maker', 'whatsapp-report'],
   'Gudang': ['bop', 'bop-angkutan', 'bop-buruh', 'bop-sewa-mobil', 'warehouse', 'whatsapp-report'],
-  'Finance & BOP': ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'presentation'],
+  'Finance & BOP': ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'presentation'],
 };
 
 interface MasterDataViewProps {

@@ -1,4 +1,4 @@
-import { Worker, Project, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, WageAdvance, LogisticsLaborCost, ManpowerRecord } from '../types';
+import { Worker, Project, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, WageAdvance, LogisticsLaborCost, ManpowerRecord, OperationalPmItem } from '../types';
 
 export const INITIAL_SPBJ_CONTRACTS: SpbjContract[] = [
   {
@@ -589,7 +589,7 @@ export const INITIAL_USERS: UserAccount[] = [
     email: 'admin.me@sapta.co.id',
     department: 'Direksi & Manajemen ME',
     status: 'Aktif',
-    allowedMenus: ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'bop-management', 'logistics-labor', 'monitoring-pekerjaan', 'emergency-management', 'monitoring-kendaraan', 'warehouse', 'map-maker', 'presentation', 'whatsapp-report', 'master-data']
+    allowedMenus: ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'bop-management', 'logistics-labor', 'operasional-pm', 'monitoring-pekerjaan', 'monitoring-kendaraan', 'warehouse', 'map-maker', 'presentation', 'whatsapp-report', 'master-data']
   },
   { 
     id: 'USR-02', 
@@ -601,7 +601,7 @@ export const INITIAL_USERS: UserAccount[] = [
     email: 'budi.santoso@sapta.co.id',
     department: 'Divisi Operasional & Proyek',
     status: 'Aktif',
-    allowedMenus: ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'bop-management', 'logistics-labor', 'monitoring-pekerjaan', 'emergency-management', 'monitoring-kendaraan', 'map-maker', 'presentation', 'whatsapp-report']
+    allowedMenus: ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'bop-management', 'logistics-labor', 'operasional-pm', 'monitoring-pekerjaan', 'monitoring-kendaraan', 'map-maker', 'presentation', 'whatsapp-report']
   },
   { 
     id: 'USR-03', 
@@ -613,7 +613,7 @@ export const INITIAL_USERS: UserAccount[] = [
     email: 'rahmat.hidayat@sapta.co.id',
     department: 'Teknisi Lapangan ME',
     status: 'Aktif',
-    allowedMenus: ['mandor', 'monitoring-pekerjaan', 'emergency-work', 'whatsapp-report']
+    allowedMenus: ['mandor', 'monitoring-pekerjaan', 'whatsapp-report']
   },
   { 
     id: 'USR-04', 
@@ -1184,5 +1184,98 @@ export const INITIAL_MANPOWER_RECORDS: ManpowerRecord[] = [
     status: 'Standby',
     joinDate: '2026-09-15',
     notes: 'SIM B2 Umum aktif & SIO Crane Depnaker'
+  }
+];
+
+export const INITIAL_OPERATIONAL_PM_ITEMS: OperationalPmItem[] = [
+  {
+    id: 'OPM-001',
+    date: '2026-10-08',
+    description: 'Droping Dana Operasional PM (Kas Masuk Awal)',
+    type: 'Debet',
+    amount: 3000000,
+    pekerjaan: 'Operasional',
+    keterangan: 'Bukti TF',
+    photoUrls: [
+      'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80'
+    ],
+    createdBy: 'Budi Santoso (PM)',
+  },
+  {
+    id: 'OPM-002',
+    date: '2026-10-09',
+    description: 'Pertamax Untuk Motor',
+    type: 'Kredit',
+    amount: 50000,
+    pekerjaan: 'Operasional',
+    keterangan: 'NOTA',
+    photoUrls: [
+      'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80'
+    ],
+    createdBy: 'Budi Santoso (PM)',
+  },
+  {
+    id: 'OPM-003',
+    date: '2026-10-10',
+    description: 'Untuk Vano beli solar untuk truk',
+    type: 'Kredit',
+    amount: 500000,
+    pekerjaan: 'Kampung Nelayan',
+    keterangan: 'Nota Minyak dan Bukti tf',
+    photoUrls: [
+      'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80',
+      'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=400&auto=format&fit=crop&q=80'
+    ],
+    createdBy: 'Budi Santoso (PM)',
+  },
+  {
+    id: 'OPM-004',
+    date: '2026-10-10',
+    description: 'Pembelian Snack dan Air mineral Gelas Untuk Tim Landen',
+    type: 'Kredit',
+    amount: 85000,
+    pekerjaan: 'Lisdes Tamangil hoko',
+    keterangan: 'Foto',
+    photoUrls: [
+      'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80'
+    ],
+    spbjId: 'SPBJ-001',
+    createdBy: 'Budi Santoso (PM)',
+  },
+  {
+    id: 'OPM-005',
+    date: '2026-10-11',
+    description: 'Lembur Pembongkaran material dari Landen Tim nelson, tim ayu dan tim David',
+    type: 'Kredit',
+    amount: 368000,
+    pekerjaan: 'Lisdes Tamangil hoko',
+    keterangan: 'Nota Tulis Dari Pondok',
+    photoUrls: [],
+    spbjId: 'SPBJ-001',
+    createdBy: 'Budi Santoso (PM)',
+  },
+  {
+    id: 'OPM-006',
+    date: '2026-10-12',
+    description: 'Ojek PP Rahareng Larat untuk Ambil Sling Belt Untuk Mobilisasi Batteri',
+    type: 'Kredit',
+    amount: 150000,
+    pekerjaan: 'PLTS Elat',
+    keterangan: 'Nota Tulis sendiri Karena tidak ada nota dari warung dan Pondok',
+    photoUrls: [],
+    createdBy: 'Budi Santoso (PM)',
+  },
+  {
+    id: 'OPM-007',
+    date: '2026-10-14',
+    description: 'Jasa Pemindahan Panel Lama 2 Buah Keluar PLTS',
+    type: 'Kredit',
+    amount: 500000,
+    pekerjaan: 'PLTS Elat',
+    keterangan: 'Kuitansi dan Bukti TF',
+    photoUrls: [
+      'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80'
+    ],
+    createdBy: 'Budi Santoso (PM)',
   }
 ];

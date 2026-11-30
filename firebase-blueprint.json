@@ -287,6 +287,24 @@
         "description": { "type": "string", "maxLength": 1000 }
       },
       "required": ["id", "name", "points", "distanceMeters", "timestamp", "type"]
+    },
+    "OperationalPmItem": {
+      "title": "OperationalPmItem",
+      "description": "Operational PM Debet/Kredit cash ledger item with supporting receipt photos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "type": { "type": "string", "enum": ["Debet", "Kredit"] },
+        "amount": { "type": "number" },
+        "pekerjaan": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "keterangan": { "type": "string", "maxLength": 500 },
+        "photoUrls": { "type": "array" },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "date", "description", "type", "amount", "pekerjaan"]
     }
   },
   "firestore": {
@@ -353,6 +371,10 @@
     "/mapTracks/{trackId}": {
       "schema": "MapTrack",
       "description": "Map Maker measured routes and GPS tracklogs"
+    },
+    "/operationalPmItems/{itemId}": {
+      "schema": "OperationalPmItem",
+      "description": "Operational PM ledger records (Debet/Kredit, Pekerjaan, Keterangan, Photos)"
     }
   }
 }

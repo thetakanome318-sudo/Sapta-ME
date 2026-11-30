@@ -30,10 +30,6 @@ export const Header: React.FC<HeaderProps> = ({
       case 'whatsapp-report': return 'Pelaporan Pekerjaan via WhatsApp';
       case 'mandor': return 'Mandor Pekerjaan & Monitoring Lokasi';
       case 'monitoring-pekerjaan': return 'Monitoring Progres & Pekerjaan';
-      case 'emergency-work': return 'Pekerjaan Emergency & Fast Response ME';
-      case 'rehap-work': return 'Pekerjaan Rehap & Pemeliharaan Jaringan';
-      case 'pohon-tumbang': return 'Penanganan Gangguan Pohon Tumbang & ROW';
-      case 'other-work': return 'Pekerjaan Khusus & Insiden Lain';
       case 'monitoring-manpower': return 'Daftar Man Power & Identitas KTP';
       case 'monitoring-realisasi': return 'Realisasi Pekerjaan & Progres Fisik';
       case 'monitoring-tagging': return 'Tagging Lokasi Proyek & Aset';
@@ -51,6 +47,8 @@ export const Header: React.FC<HeaderProps> = ({
       case 'wage-advance': return 'Panjar Mandor (Wage Advance)';
       case 'bop-operasional': return 'Biaya Operasional Proyek (BOP Lapangan)';
       case 'bop-sewa-mobil': return 'Sewa Mobil & Kendaraan Operasional';
+      case 'operasional-pm': return 'Operasional PM (Buku Kas & Pengeluaran)';
+      case 'operasional-pm-laporan': return 'Laporan Operasional PM & Download PDF';
       case 'logistics-labor': return 'Biaya Angkutan & Buruh Lapangan';
       case 'bop': return 'Biaya Operasional Proyek (BOP Lapangan)';
       case 'warehouse': return 'Manajemen Gudang & Stok Pusat';
