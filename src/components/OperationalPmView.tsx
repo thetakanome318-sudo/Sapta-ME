@@ -17,6 +17,9 @@ import {
   Wallet,
   Upload,
   CheckCircle2,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { OperationalPmItem, SpbjContract, UserAccount } from '../types';
 
@@ -46,6 +49,29 @@ const formatDateId = (isoDate: string) => {
   }
   return isoDate;
 };
+
+const MONTH_NAMES_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+const WEEKDAY_NAMES_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+
+function toIsoDate(year: number, monthIndex: number, day: number): string {
+  const m = String(monthIndex + 1).padStart(2, '0');
+  const d = String(day).padStart(2, '0');
+  return `${year}-${m}-${d}`;
+}
 
 const QUICK_KET_CHIPS = [
   'NOTA',
@@ -148,6 +174,11 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
 
   // Form states
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+  const [calMonth, setCalMonth] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
   const [txType, setTxType] = useState<'Debet' | 'Kredit'>('Kredit');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState<string>('50000');
@@ -206,9 +237,19 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
     setTimeout(() => setStatusMessage(null), 3000);
   };
 
+  const syncCalendarToIso = (iso: string) => {
+    const parts = iso.split('-').map(Number);
+    if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+      setCalMonth({ year: parts[0], month: parts[1] - 1 });
+    }
+  };
+
   const openAddModal = (defaultType: 'Debet' | 'Kredit' = 'Kredit') => {
+    const todayIso = new Date().toISOString().split('T')[0];
     setEditingItem(null);
-    setDate(new Date().toISOString().split('T')[0]);
+    setDate(todayIso);
+    syncCalendarToIso(todayIso);
+    setIsCalendarOpen(false);
     setTxType(defaultType);
     setDescription('');
     setAmount(defaultType === 'Debet' ? '3000000' : '50000');
@@ -223,6 +264,8 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
   const openEditModal = (item: OperationalPmItem) => {
     setEditingItem(item);
     setDate(item.date);
+    syncCalendarToIso(item.date);
+    setIsCalendarOpen(false);
     setTxType(item.type);
     setDescription(item.description);
     setAmount(String(item.amount));
@@ -855,15 +898,162 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
 
             <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
+                <div className="relative">
                   <label className="block font-semibold text-slate-300 mb-1.5">Tanggal *</label>
-                  <input
-                    type="date"
-                    required
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      syncCalendarToIso(date);
+                      setIsCalendarOpen((prev) => !prev);
+                    }}
+                    className={`w-full bg-slate-950 border rounded-xl px-3.5 py-2.5 text-white flex items-center justify-between transition-colors cursor-pointer ${
+                      isCalendarOpen ? 'border-amber-400 ring-1 ring-amber-400/30' : 'border-slate-800 hover:border-slate-600'
+                    }`}
+                  >
+                    <span className="font-mono font-semibold text-xs sm:text-sm">
+                      {formatDateId(date)}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-400/15 text-amber-400 border border-amber-400/30 text-[11px] font-bold">
+                      <Calendar className="w-3.5 h-3.5" />
+                      <span>Pilih Tanggal</span>
+                    </span>
+                  </button>
+
+                  {isCalendarOpen && (() => {
+                    const { year, month } = calMonth;
+                    const firstWeekday = new Date(year, month, 1).getDay();
+                    const daysInMonth = new Date(year, month + 1, 0).getDate();
+                    const todayIso = new Date().toISOString().split('T')[0];
+                    const cells: Array<number | null> = [
+                      ...Array(firstWeekday).fill(null),
+                      ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+                    ];
+
+                    const goPrevMonth = () => {
+                      setCalMonth((prev) =>
+                        prev.month === 0
+                          ? { year: prev.year - 1, month: 11 }
+                          : { year: prev.year, month: prev.month - 1 }
+                      );
+                    };
+
+                    const goNextMonth = () => {
+                      setCalMonth((prev) =>
+                        prev.month === 11
+                          ? { year: prev.year + 1, month: 0 }
+                          : { year: prev.year, month: prev.month + 1 }
+                      );
+                    };
+
+                    return (
+                      <div className="absolute left-0 top-full mt-2 z-[70] w-72 bg-slate-950 border border-slate-700 rounded-2xl shadow-2xl p-3.5 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={goPrevMonth}
+                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 cursor-pointer"
+                            title="Bulan Sebelumnya"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value={month}
+                              onChange={(e) =>
+                                setCalMonth((prev) => ({ ...prev, month: Number(e.target.value) }))
+                              }
+                              className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-xs font-bold text-white focus:outline-none focus:border-amber-400 cursor-pointer"
+                            >
+                              {MONTH_NAMES_ID.map((mName, idx) => (
+                                <option key={mName} value={idx}>
+                                  {mName}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              value={year}
+                              onChange={(e) =>
+                                setCalMonth((prev) => ({ ...prev, year: Number(e.target.value) }))
+                              }
+                              className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-xs font-bold text-white font-mono focus:outline-none focus:border-amber-400 cursor-pointer"
+                            >
+                              {Array.from({ length: 11 }, (_, i) => new Date().getFullYear() - 5 + i).map((yr) => (
+                                <option key={yr} value={yr}>
+                                  {yr}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={goNextMonth}
+                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 cursor-pointer"
+                            title="Bulan Berikutnya"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-7 gap-1 text-center">
+                          {WEEKDAY_NAMES_ID.map((d) => (
+                            <div key={d} className="text-[10px] font-bold text-slate-400 py-1">
+                              {d}
+                            </div>
+                          ))}
+                          {cells.map((day, idx) => {
+                            if (day === null) {
+                              return <div key={`empty-${idx}`} />;
+                            }
+                            const cellIso = toIsoDate(year, month, day);
+                            const isSelected = cellIso === date;
+                            const isToday = cellIso === todayIso;
+                            return (
+                              <button
+                                key={cellIso}
+                                type="button"
+                                onClick={() => {
+                                  setDate(cellIso);
+                                  setIsCalendarOpen(false);
+                                }}
+                                className={`h-8 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-amber-400 text-slate-950 font-black shadow-md shadow-amber-400/25'
+                                    : isToday
+                                    ? 'bg-blue-600/25 text-blue-300 border border-blue-500/40 hover:bg-blue-600/40'
+                                    : 'text-slate-200 hover:bg-slate-800'
+                                }`}
+                              >
+                                {day}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDate(todayIso);
+                              syncCalendarToIso(todayIso);
+                              setIsCalendarOpen(false);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 border border-blue-500/30 text-[11px] font-bold cursor-pointer"
+                          >
+                            Hari Ini
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIsCalendarOpen(false)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Tutup
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div>
