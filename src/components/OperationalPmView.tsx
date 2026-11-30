@@ -20,6 +20,8 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  Printer,
+  FileText,
 } from 'lucide-react';
 import { OperationalPmItem, SpbjContract, UserAccount } from '../types';
 
@@ -156,6 +158,8 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
   onBulkDeleteItems,
 }) => {
   const [reportTitle, setReportTitle] = useState('LAPORAN OPERASIONAL');
+  const [viewMode, setViewMode] = useState<'table' | 'live-paper'>('table');
+  const [showPaperPhotos, setShowPaperPhotos] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [pekerjaanFilter, setPekerjaanFilter] = useState('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'Debet' | 'Kredit'>('ALL');
@@ -603,7 +607,33 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0 print:hidden">
+            <div className="flex bg-slate-950 border border-slate-800 p-1 rounded-xl text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={`px-3 py-2 rounded-lg transition-colors cursor-pointer ${
+                  viewMode === 'table'
+                    ? 'bg-blue-900 text-white font-bold shadow-xs'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Tabel Standar
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('live-paper')}
+                className={`px-3 py-2 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer ${
+                  viewMode === 'live-paper'
+                    ? 'bg-amber-400 text-slate-950 font-black shadow-xs'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Live Paper Kertas Kerja</span>
+              </button>
+            </div>
+
             <button
               onClick={handleDownloadPdf}
               disabled={isExportingPdf}
@@ -629,6 +659,274 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
           </div>
         </div>
       </div>
+
+      {viewMode === 'live-paper' ? (
+        <div className="bg-white text-slate-900 rounded-2xl border border-slate-300 p-6 sm:p-8 shadow-2xl space-y-6">
+          {/* Formal Letterhead */}
+          <div className="border-b-2 border-[#1e3a8a] pb-5 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+            <div>
+              <span className="text-[10px] font-bold text-[#1e3a8a] tracking-widest uppercase block mb-1">
+                PT SAPTA MANUNGGAL KARYA · DIVISI ME
+              </span>
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900 uppercase tracking-tight">
+                Live Working Paper — {reportTitle || 'LAPORAN OPERASIONAL'}
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Dokumen Kertas Kerja Kas &amp; Pengeluaran Operasional Real-Time · Dicetak:{' '}
+                {new Date().toLocaleDateString('id-ID', {
+                  day: '2-digit',
+                  month: 'long',
+                  year: 'numeric',
+                })}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                disabled={isExportingPdf}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{isExportingPdf ? 'Menyusun PDF...' : 'Download PDF'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-4 py-2 bg-[#1e3a8a] hover:bg-blue-900 text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Cetak / Print Live Paper</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold rounded-xl cursor-pointer"
+              >
+                Kembali ke Tabel
+              </button>
+            </div>
+          </div>
+
+          {/* Filter Bar in Live Paper */}
+          <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3 print:hidden">
+            <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
+              <div className="flex items-center gap-2">
+                <span className="text-slate-600">Pekerjaan:</span>
+                <select
+                  value={pekerjaanFilter}
+                  onChange={(e) => setPekerjaanFilter(e.target.value)}
+                  className="bg-white border border-slate-300 text-slate-900 text-xs font-bold rounded-lg px-3 py-1.5"
+                >
+                  <option value="ALL">Semua Pekerjaan</option>
+                  {pekerjaanOptions.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-slate-600">Transaksi:</span>
+                <select
+                  value={typeFilter}
+                  onChange={(e) => setTypeFilter(e.target.value as 'ALL' | 'Debet' | 'Kredit')}
+                  className="bg-white border border-slate-300 text-slate-900 text-xs font-bold rounded-lg px-3 py-1.5"
+                >
+                  <option value="ALL">Semua (Debet &amp; Kredit)</option>
+                  <option value="Debet">Debet</option>
+                  <option value="Kredit">Kredit</option>
+                </select>
+              </div>
+              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showPaperPhotos}
+                  onChange={(e) => setShowPaperPhotos(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-[#1e3a8a] rounded"
+                />
+                <span>Tampilkan Lampiran Foto</span>
+              </label>
+            </div>
+
+            <span className="text-xs font-mono text-emerald-700 font-bold">
+              Status: Live Calculation Active ({sortedAndFiltered.length} Transaksi)
+            </span>
+          </div>
+
+          {/* Spreadsheet-style Paper Sheet */}
+          <div className="border border-slate-400 rounded-lg overflow-hidden">
+            {/* Navy Banner */}
+            <div className="bg-[#1e3a8a] text-white text-center py-3 px-4 border-b border-blue-950">
+              <div className="text-base sm:text-lg font-black uppercase tracking-wide">
+                {reportTitle || 'LAPORAN OPERASIONAL'}
+              </div>
+              <div className="text-[11px] text-blue-100 mt-0.5">
+                PT SAPTA MANUNGGAL KARYA - DIVISI ME · Dicetak:{' '}
+                {new Date().toLocaleDateString('id-ID', {
+                  day: '2-digit',
+                  month: 'long',
+                  year: 'numeric',
+                })}
+              </div>
+            </div>
+
+            {/* 3 Spreadsheet Summary Rows matching PDF & Excel */}
+            <div className="divide-y divide-slate-300 border-b border-slate-400 text-xs font-bold">
+              <div className="grid grid-cols-12 bg-blue-100 text-slate-900">
+                <div className="col-span-4 sm:col-span-3 px-3 py-2 border-r border-slate-300">Total Debet</div>
+                <div className="col-span-8 sm:col-span-9 px-3 py-2 font-mono">{formatRupiah(totals.debet)}</div>
+              </div>
+              <div className="grid grid-cols-12 bg-rose-100 text-slate-900">
+                <div className="col-span-4 sm:col-span-3 px-3 py-2 border-r border-slate-300">Total Kredit</div>
+                <div className="col-span-8 sm:col-span-9 px-3 py-2 font-mono">{formatRupiah(totals.kredit)}</div>
+              </div>
+              <div className="grid grid-cols-12 bg-emerald-100 text-slate-900">
+                <div className="col-span-4 sm:col-span-3 px-3 py-2 border-r border-slate-300">Total Saldo</div>
+                <div className={`col-span-8 sm:col-span-9 px-3 py-2 font-mono ${totals.saldo < 0 ? 'text-rose-700' : 'text-emerald-900'}`}>
+                  {formatRupiah(totals.saldo)}
+                </div>
+              </div>
+            </div>
+
+            {/* Crisp Paper Table */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse text-slate-900">
+                <thead className="bg-[#1e3a8a] text-white uppercase text-[11px] font-bold">
+                  <tr>
+                    <th className="py-2.5 px-2.5 text-center border-r border-blue-800 w-10">NO</th>
+                    <th className="py-2.5 px-3 text-center border-r border-blue-800 w-24">TANGGAL</th>
+                    <th className="py-2.5 px-3 border-r border-blue-800 min-w-[220px]">URAIAN</th>
+                    <th className="py-2.5 px-3 text-right border-r border-blue-800 w-28">DEBET</th>
+                    <th className="py-2.5 px-3 text-right border-r border-blue-800 w-28">KREDIT</th>
+                    <th className="py-2.5 px-3 text-center border-r border-blue-800 min-w-[130px]">PEKERJAAN</th>
+                    <th className="py-2.5 px-3 border-r border-blue-800 min-w-[160px]">KET</th>
+                    <th className="py-2.5 px-3 text-center w-20">FOTO</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-300">
+                  {sortedAndFiltered.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="text-center py-10 text-slate-500">
+                        Belum ada data transaksi untuk ditampilkan pada Live Paper.
+                      </td>
+                    </tr>
+                  ) : (
+                    sortedAndFiltered.map((item, idx) => {
+                      const photos = item.photoUrls || [];
+                      return (
+                        <tr
+                          key={item.id}
+                          className={idx % 2 === 0 ? 'bg-white hover:bg-blue-50/40' : 'bg-slate-50 hover:bg-blue-50/40'}
+                        >
+                          <td className="py-2 px-2.5 text-center font-mono border-r border-slate-300">{idx + 1}</td>
+                          <td className="py-2 px-3 text-center font-mono whitespace-nowrap border-r border-slate-300">
+                            {formatDateId(item.date)}
+                          </td>
+                          <td className="py-2 px-3 font-medium border-r border-slate-300">{item.description}</td>
+                          <td className="py-2 px-3 text-right font-mono font-bold text-blue-800 whitespace-nowrap border-r border-slate-300">
+                            {item.type === 'Debet' ? formatRupiah(item.amount) : '-'}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono font-bold text-rose-700 whitespace-nowrap border-r border-slate-300">
+                            {item.type === 'Kredit' ? formatRupiah(item.amount) : '-'}
+                          </td>
+                          <td className="py-2 px-3 text-center font-semibold border-r border-slate-300">
+                            {item.pekerjaan}
+                          </td>
+                          <td className="py-2 px-3 text-slate-700 border-r border-slate-300">
+                            {item.keterangan || '-'}
+                          </td>
+                          <td className="py-2 px-3 text-center">
+                            {photos.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewGallery({ item, activeIdx: 0 })}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-[#1e3a8a] border border-blue-200 text-[11px] font-bold cursor-pointer"
+                              >
+                                <Eye className="w-3 h-3 print:hidden" />
+                                <span>{photos.length} Foto</span>
+                              </button>
+                            ) : (
+                              <span className="text-slate-400">-</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Photo Attachments Block on Live Paper */}
+          {showPaperPhotos &&
+            sortedAndFiltered.some((item) => (item.photoUrls?.length || 0) > 0) && (
+              <div className="space-y-3 pt-2">
+                <div className="bg-[#1e3a8a] text-white px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wide text-center">
+                  LAMPIRAN FOTO BUKTI — {(reportTitle || 'LAPORAN OPERASIONAL').toUpperCase()}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {sortedAndFiltered
+                    .map((item, idx) => ({ item, no: idx + 1 }))
+                    .filter(({ item }) => (item.photoUrls?.length || 0) > 0)
+                    .flatMap(({ item, no }) =>
+                      (item.photoUrls || []).map((url, pIdx) => (
+                        <div
+                          key={`${item.id}-${pIdx}`}
+                          className="border border-slate-300 bg-slate-50 rounded-xl p-3 space-y-2 break-inside-avoid"
+                        >
+                          <div className="flex items-center justify-between text-[11px] font-bold text-slate-900">
+                            <span>
+                              No. {no} ({formatDateId(item.date)}) · {item.type}: {formatRupiah(item.amount)}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px]">
+                              Foto #{pIdx + 1}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 line-clamp-2">
+                            {item.description} [{item.keterangan || '-'}]
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewGallery({ item, activeIdx: pIdx })}
+                            className="w-full h-44 bg-white border border-slate-200 rounded-lg overflow-hidden flex items-center justify-center cursor-pointer"
+                          >
+                            <img
+                              src={url}
+                              alt={`Lampiran No. ${no} Foto ${pIdx + 1}`}
+                              className="w-full h-full object-contain"
+                            />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                </div>
+              </div>
+            )}
+
+          {/* Signature & Verification Block */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 pt-8 border-t border-slate-300 text-center text-xs">
+            <div className="space-y-14">
+              <p className="font-semibold text-slate-600">Disusun Oleh,</p>
+              <div className="border-b border-slate-400 w-3/4 mx-auto" />
+              <p className="font-bold text-slate-900">Admin / Pelaksana Lapangan</p>
+            </div>
+            <div className="space-y-14">
+              <p className="font-semibold text-slate-600">Diperiksa Oleh,</p>
+              <div className="border-b border-slate-400 w-3/4 mx-auto" />
+              <p className="font-bold text-slate-900">Project Manager</p>
+            </div>
+            <div className="space-y-14">
+              <p className="font-semibold text-slate-600">Disetujui Oleh,</p>
+              <div className="border-b border-slate-400 w-3/4 mx-auto" />
+              <p className="font-bold text-slate-900">Pimpinan PT Sapta Manunggal Karya</p>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Summary Ledger Cards (Matches Total Debet / Total Kredit / Total Saldo in Screenshot) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -875,6 +1173,8 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
           </table>
         </div>
       </div>
+        </>
+      )}
 
       {/* Modal: Input / Edit Operational PM */}
       {isFormOpen && (
