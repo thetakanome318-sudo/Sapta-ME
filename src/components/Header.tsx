@@ -26,6 +26,9 @@ export const Header: React.FC<HeaderProps> = ({
       case 'spbj-list': return 'Daftar SPBJ Kontrak';
       case 'spbj-summary': return 'Rangkuman 360° per SPBJ';
       case 'boq': return 'Bill of Quantities (BOQ) & RAB Pekerjaan';
+      case 'perhitungan-manual': return 'Perhitungan Manual Pekerjaan (Deviasi & Surplus)';
+      case 'alokasi-material': return 'Alokasi Material Per Lokasi Pekerjaan';
+      case 'pengambilan-material': return 'Pengambilan Material PLN (KODE 1-7 / TUG 1-10)';
       case 'presentation': return 'Mode Presentasi & Slide Eksekutif';
       case 'whatsapp-report': return 'Pelaporan Pekerjaan via WhatsApp';
       case 'mandor': return 'Mandor Pekerjaan & Monitoring Lokasi';

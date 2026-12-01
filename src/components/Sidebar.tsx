@@ -30,7 +30,9 @@ import {
   LogOut,
   Receipt,
   Wallet,
-  Layers
+  Layers,
+  Calculator,
+  ClipboardCheck
 } from 'lucide-react';
 import { UserAccount } from '../types';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -71,6 +73,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navItems = [
     { id: 'spbj-list', label: 'Daftar SPBJ Kontrak', icon: FileText },
     { id: 'boq', label: 'Bill of Quantities (BOQ)', icon: FileSpreadsheet },
+    { id: 'perhitungan-manual', label: 'Perhitungan Manual', icon: Calculator },
+    { id: 'alokasi-material', label: 'Alokasi Material', icon: Layers },
+    { id: 'pengambilan-material', label: 'Pengambilan Material', icon: ClipboardCheck },
     { id: 'mandor', label: 'Database Mandor', icon: Users },
     { 
       id: 'bop', 
@@ -160,8 +165,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       if (allowed.some(a => warehouseFamily.includes(a))) return true;
     }
 
-    // Map Maker & Operasional PM are new tools, allow them for existing logged-in accounts
-    if (id === 'map-maker' || id === 'operasional-pm' || id === 'operasional-pm-input' || id === 'operasional-pm-laporan') {
+    // Map Maker, Operasional PM, Perhitungan Manual & Alokasi Material are available for existing logged-in accounts
+    if (
+      id === 'map-maker' ||
+      id === 'operasional-pm' ||
+      id === 'operasional-pm-input' ||
+      id === 'operasional-pm-laporan' ||
+      id === 'perhitungan-manual' ||
+      id === 'alokasi-material' ||
+      id === 'pengambilan-material'
+    ) {
       return true;
     }
 

@@ -25,7 +25,10 @@ import {
   ManpowerRecord,
   MapPoint,
   MapTrack,
-  OperationalPmItem
+  OperationalPmItem,
+  ManualJobCalculation,
+  MaterialAllocationSheet,
+  MaterialPickupRecord
 } from '../types';
 import { 
   INITIAL_SPBJ_CONTRACTS, 
@@ -39,7 +42,10 @@ import {
   INITIAL_USERS,
   INITIAL_LOGISTICS_LABOR_COSTS,
   INITIAL_MANPOWER_RECORDS,
-  INITIAL_OPERATIONAL_PM_ITEMS
+  INITIAL_OPERATIONAL_PM_ITEMS,
+  INITIAL_MANUAL_JOB_CALCULATIONS,
+  INITIAL_MATERIAL_ALLOCATIONS,
+  INITIAL_MATERIAL_PICKUPS
 } from '../data/mockData';
 
 // Helper to sanitize Firestore document data (remove undefined)
@@ -730,5 +736,254 @@ export async function deleteOperationalPmItemsBatch(ids: string[]) {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${path}/batch`);
+  }
+}
+
+// 18. Manual Job Calculations (Deviasi & Surplus Per Pekerjaan)
+const MANUAL_CALC_SEEDED_KEY = 'sm_manual_calc_seeded_v1';
+
+export function subscribeManualJobCalculations(callback: (data: ManualJobCalculation[]) => void) {
+  const path = 'manualJobCalculations';
+  return onSnapshot(
+    collection(db, path),
+    async (snapshot) => {
+      if (snapshot.empty) {
+        let alreadySeeded = false;
+        try {
+          alreadySeeded = localStorage.getItem(MANUAL_CALC_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
+        }
+
+        if (!alreadySeeded) {
+          try {
+            localStorage.setItem(MANUAL_CALC_SEEDED_KEY, '1');
+            const batch = writeBatch(db);
+            INITIAL_MANUAL_JOB_CALCULATIONS.forEach((item) => {
+              batch.set(doc(db, path, item.id), cleanData(item));
+            });
+            await batch.commit();
+            callback(INITIAL_MANUAL_JOB_CALCULATIONS);
+            return;
+          } catch (err) {
+            console.warn('Seed ManualJobCalculations failed:', err);
+          }
+        }
+
+        callback([]);
+        return;
+      }
+
+      try {
+        localStorage.setItem(MANUAL_CALC_SEEDED_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      const items: ManualJobCalculation[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as ManualJobCalculation));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function upsertManualJobCalculation(item: ManualJobCalculation) {
+  const path = 'manualJobCalculations';
+  try {
+    await setDoc(doc(db, path, item.id), cleanData(item));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${item.id}`);
+  }
+}
+
+export async function deleteManualJobCalculation(id: string) {
+  const path = 'manualJobCalculations';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
+  }
+}
+
+// 19. Material Allocations (Alokasi Material Per Lokasi)
+const MATERIAL_ALLOC_SEEDED_KEY = 'sm_material_alloc_seeded_v1';
+
+function sanitizeAllocationSheet(sheet: MaterialAllocationSheet): MaterialAllocationSheet {
+  return {
+    ...sheet,
+    id: sheet.id.slice(0, 128),
+    title: (sheet.title || 'Alokasi Material').slice(0, 300),
+    spbjId: sheet.spbjId ? sheet.spbjId.slice(0, 128) : undefined,
+    spbjNumber: sheet.spbjNumber ? sheet.spbjNumber.slice(0, 128) : undefined,
+    updatedAt: (sheet.updatedAt || new Date().toISOString().split('T')[0]).slice(0, 32),
+    createdBy: sheet.createdBy ? sheet.createdBy.slice(0, 128) : undefined,
+    notes: sheet.notes ? sheet.notes.slice(0, 1000) : undefined,
+    customHeaders: sheet.customHeaders,
+    sites: (sheet.sites || []).slice(0, 50),
+    rows: (sheet.rows || []).slice(0, 300),
+  };
+}
+
+export function subscribeMaterialAllocations(callback: (data: MaterialAllocationSheet[]) => void) {
+  const path = 'materialAllocations';
+  return onSnapshot(
+    collection(db, path),
+    async (snapshot) => {
+      if (snapshot.empty) {
+        let alreadySeeded = false;
+        try {
+          alreadySeeded = localStorage.getItem(MATERIAL_ALLOC_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
+        }
+
+        if (!alreadySeeded) {
+          try {
+            localStorage.setItem(MATERIAL_ALLOC_SEEDED_KEY, '1');
+            const batch = writeBatch(db);
+            INITIAL_MATERIAL_ALLOCATIONS.forEach((item) => {
+              batch.set(doc(db, path, item.id), cleanData(sanitizeAllocationSheet(item)));
+            });
+            await batch.commit();
+            callback(INITIAL_MATERIAL_ALLOCATIONS);
+            return;
+          } catch (err) {
+            console.warn('Seed MaterialAllocations failed:', err);
+          }
+        }
+
+        callback([]);
+        return;
+      }
+
+      try {
+        localStorage.setItem(MATERIAL_ALLOC_SEEDED_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      const items: MaterialAllocationSheet[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as MaterialAllocationSheet));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function upsertMaterialAllocation(item: MaterialAllocationSheet) {
+  const path = 'materialAllocations';
+  const sanitized = sanitizeAllocationSheet(item);
+  try {
+    await setDoc(doc(db, path, sanitized.id), cleanData(sanitized));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${sanitized.id}`);
+  }
+}
+
+export async function deleteMaterialAllocation(id: string) {
+  const path = 'materialAllocations';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
+  }
+}
+
+// 20. Material Pickups (Pengambilan Material PLN KODE 1-7 & TUG 1-10)
+const MATERIAL_PICKUPS_SEEDED_KEY = 'sm_material_pickups_seeded_v1';
+
+function sanitizePickupRecord(record: MaterialPickupRecord): MaterialPickupRecord {
+  const safePdfData =
+    record.pdfDataUrl && record.pdfDataUrl.length <= 580000
+      ? record.pdfDataUrl
+      : undefined;
+  return {
+    ...record,
+    id: record.id.slice(0, 128),
+    docCategory: record.docCategory === 'KODE 1-7' ? 'KODE 1-7' : 'TUG 1-10',
+    docCode: (record.docCode || 'TUG 9').slice(0, 32),
+    documentNumber: (record.documentNumber || 'DOK-PLN').slice(0, 200),
+    pickupDate: (record.pickupDate || new Date().toISOString().split('T')[0]).slice(0, 32),
+    spbjId: record.spbjId ? record.spbjId.slice(0, 128) : undefined,
+    spbjNumber: record.spbjNumber ? record.spbjNumber.slice(0, 128) : undefined,
+    warehouseName: (record.warehouseName || '').slice(0, 200),
+    locationName: (record.locationName || '').slice(0, 200),
+    receiverName: (record.receiverName || '').slice(0, 200),
+    pdfFileName: record.pdfFileName ? record.pdfFileName.slice(0, 300) : undefined,
+    pdfDataUrl: safePdfData,
+    pdfExternalUrl: record.pdfExternalUrl ? record.pdfExternalUrl.slice(0, 1000) : undefined,
+    pdfStorageMode:
+      record.pdfDataUrl && !safePdfData
+        ? 'local'
+        : record.pdfStorageMode,
+    pdfSizeBytes: record.pdfSizeBytes !== undefined ? Math.max(0, Number(record.pdfSizeBytes) || 0) : undefined,
+    photoUrls: (record.photoUrls || []).slice(0, 6).filter((u) => typeof u === 'string' && u.length <= 250000),
+    notes: record.notes ? record.notes.slice(0, 1000) : undefined,
+    createdBy: record.createdBy ? record.createdBy.slice(0, 128) : undefined,
+    updatedAt: (record.updatedAt || new Date().toISOString().split('T')[0]).slice(0, 32),
+    items: (record.items || []).slice(0, 200),
+  };
+}
+
+export function subscribeMaterialPickups(callback: (data: MaterialPickupRecord[]) => void) {
+  const path = 'materialPickups';
+  return onSnapshot(
+    collection(db, path),
+    async (snapshot) => {
+      if (snapshot.empty) {
+        let alreadySeeded = false;
+        try {
+          alreadySeeded = localStorage.getItem(MATERIAL_PICKUPS_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
+        }
+
+        if (!alreadySeeded) {
+          try {
+            localStorage.setItem(MATERIAL_PICKUPS_SEEDED_KEY, '1');
+            const batch = writeBatch(db);
+            INITIAL_MATERIAL_PICKUPS.forEach((item) => {
+              batch.set(doc(db, path, item.id), cleanData(sanitizePickupRecord(item)));
+            });
+            await batch.commit();
+            callback(INITIAL_MATERIAL_PICKUPS);
+            return;
+          } catch (err) {
+            console.warn('Seed MaterialPickups failed:', err);
+          }
+        }
+
+        callback([]);
+        return;
+      }
+
+      try {
+        localStorage.setItem(MATERIAL_PICKUPS_SEEDED_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      const items: MaterialPickupRecord[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as MaterialPickupRecord));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function upsertMaterialPickup(item: MaterialPickupRecord) {
+  const path = 'materialPickups';
+  const sanitized = sanitizePickupRecord(item);
+  try {
+    await setDoc(doc(db, path, sanitized.id), cleanData(sanitized));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${sanitized.id}`);
+  }
+}
+
+export async function deleteMaterialPickup(id: string) {
+  const path = 'materialPickups';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
   }
 }

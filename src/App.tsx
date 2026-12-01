@@ -18,9 +18,12 @@ import {
   INITIAL_BOP_ITEMS,
   INITIAL_LOGISTICS_LABOR_COSTS,
   INITIAL_MANPOWER_RECORDS,
-  INITIAL_OPERATIONAL_PM_ITEMS
+  INITIAL_OPERATIONAL_PM_ITEMS,
+  INITIAL_MANUAL_JOB_CALCULATIONS,
+  INITIAL_MATERIAL_ALLOCATIONS,
+  INITIAL_MATERIAL_PICKUPS
 } from './data/mockData';
-import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem } from './types';
+import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord } from './types';
 import { testFirestoreConnection } from './firebase';
 import {
   subscribeSpbjContracts,
@@ -55,7 +58,16 @@ import {
   subscribeOperationalPmItems,
   upsertOperationalPmItem,
   deleteOperationalPmItem,
-  deleteOperationalPmItemsBatch
+  deleteOperationalPmItemsBatch,
+  subscribeManualJobCalculations,
+  upsertManualJobCalculation,
+  deleteManualJobCalculation,
+  subscribeMaterialAllocations,
+  upsertMaterialAllocation,
+  deleteMaterialAllocation,
+  subscribeMaterialPickups,
+  upsertMaterialPickup,
+  deleteMaterialPickup
 } from './services/firestoreSync';
 
 import { Sidebar } from './components/Sidebar';
@@ -94,6 +106,9 @@ import { SpbjSummaryView } from './components/SpbjSummaryView';
 import { LoginView } from './components/LoginView';
 import { WageAdvanceView } from './components/WageAdvanceView';
 import { MapMakerView } from './components/MapMakerView';
+import { ManualCalculationView } from './components/ManualCalculationView';
+import { MaterialAllocationView } from './components/MaterialAllocationView';
+import { MaterialPickupView } from './components/MaterialPickupView';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>('spbj');
@@ -183,6 +198,42 @@ export default function App() {
       // Ignore cache read error
     }
     return INITIAL_OPERATIONAL_PM_ITEMS;
+  });
+  const [manualJobCalculations, setManualJobCalculations] = useState<ManualJobCalculation[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_manual_calc_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return INITIAL_MANUAL_JOB_CALCULATIONS;
+  });
+  const [materialAllocations, setMaterialAllocations] = useState<MaterialAllocationSheet[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_material_alloc_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return INITIAL_MATERIAL_ALLOCATIONS;
+  });
+  const [materialPickups, setMaterialPickups] = useState<MaterialPickupRecord[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_material_pickups_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return INITIAL_MATERIAL_PICKUPS;
   });
   const [locationTags, setLocationTags] = useState<LocationTag[]>([]);
   const [selectedSummarySpbjId, setSelectedSummarySpbjId] = useState<string>('');
@@ -291,6 +342,39 @@ export default function App() {
       }
     });
 
+    const unsubManualCalc = subscribeManualJobCalculations((data) => {
+      if (data) {
+        setManualJobCalculations(data);
+        try {
+          localStorage.setItem('sm_manual_calc_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
+    });
+
+    const unsubMaterialAlloc = subscribeMaterialAllocations((data) => {
+      if (data) {
+        setMaterialAllocations(data);
+        try {
+          localStorage.setItem('sm_material_alloc_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
+    });
+
+    const unsubMaterialPickups = subscribeMaterialPickups((data) => {
+      if (data) {
+        setMaterialPickups(data);
+        try {
+          localStorage.setItem('sm_material_pickups_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
+    });
+
     return () => {
       unsubSpbj();
       unsubBoq();
@@ -306,6 +390,9 @@ export default function App() {
       unsubManpower();
       unsubTags();
       unsubOperationalPm();
+      unsubManualCalc();
+      unsubMaterialAlloc();
+      unsubMaterialPickups();
     };
   }, []);
 
@@ -331,11 +418,14 @@ export default function App() {
   // Enforce user menu permissions on activeTab
   useEffect(() => {
     if (currentUser && currentUser.role !== 'Admin' && currentUser.allowedMenus && currentUser.allowedMenus.length > 0) {
-      // Map Maker & Operasional PM are universally available to logged-in users (matches Sidebar.tsx)
+      // Map Maker, Operasional PM, Perhitungan Manual & Alokasi Material are universally available to logged-in users (matches Sidebar.tsx)
       if (
         activeTab === 'map-maker' ||
         activeTab === 'operasional-pm' ||
-        activeTab === 'operasional-pm-laporan'
+        activeTab === 'operasional-pm-laporan' ||
+        activeTab === 'perhitungan-manual' ||
+        activeTab === 'alokasi-material' ||
+        activeTab === 'pengambilan-material'
       ) {
         return;
       }
@@ -557,6 +647,111 @@ export default function App() {
     deleteOperationalPmItemsBatch(ids).catch((err) => console.error('Bulk delete OPM error:', err));
   };
 
+  // Manual Job Calculation Actions (Cloud Synchronized)
+  const syncManualCalcCache = (next: ManualJobCalculation[]) => {
+    try {
+      localStorage.setItem('sm_manual_calc_cache_v1', JSON.stringify(next));
+      localStorage.setItem('sm_manual_calc_seeded_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleUpsertManualCalculation = (calc: ManualJobCalculation) => {
+    setManualJobCalculations((prev) => {
+      const exists = prev.some((c) => c.id === calc.id);
+      const next = exists
+        ? prev.map((c) => (c.id === calc.id ? calc : c))
+        : [calc, ...prev];
+      syncManualCalcCache(next);
+      return next;
+    });
+    upsertManualJobCalculation(calc).catch((err) =>
+      console.error('Upsert ManualJobCalculation error:', err)
+    );
+  };
+
+  const handleDeleteManualCalculation = (id: string) => {
+    setManualJobCalculations((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      syncManualCalcCache(next);
+      return next;
+    });
+    deleteManualJobCalculation(id).catch((err) =>
+      console.error('Delete ManualJobCalculation error:', err)
+    );
+  };
+
+  // Material Allocation Actions (Cloud Synchronized)
+  const syncMaterialAllocCache = (next: MaterialAllocationSheet[]) => {
+    try {
+      localStorage.setItem('sm_material_alloc_cache_v1', JSON.stringify(next));
+      localStorage.setItem('sm_material_alloc_seeded_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleUpsertMaterialAllocation = (sheet: MaterialAllocationSheet) => {
+    setMaterialAllocations((prev) => {
+      const exists = prev.some((s) => s.id === sheet.id);
+      const next = exists
+        ? prev.map((s) => (s.id === sheet.id ? sheet : s))
+        : [sheet, ...prev];
+      syncMaterialAllocCache(next);
+      return next;
+    });
+    upsertMaterialAllocation(sheet).catch((err) =>
+      console.error('Upsert MaterialAllocation error:', err)
+    );
+  };
+
+  const handleDeleteMaterialAllocation = (id: string) => {
+    setMaterialAllocations((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      syncMaterialAllocCache(next);
+      return next;
+    });
+    deleteMaterialAllocation(id).catch((err) =>
+      console.error('Delete MaterialAllocation error:', err)
+    );
+  };
+
+  // Material Pickup (KODE 1-7 / TUG 1-10) Actions (Cloud Synchronized)
+  const syncMaterialPickupsCache = (next: MaterialPickupRecord[]) => {
+    try {
+      localStorage.setItem('sm_material_pickups_cache_v1', JSON.stringify(next));
+      localStorage.setItem('sm_material_pickups_seeded_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleUpsertMaterialPickup = (record: MaterialPickupRecord) => {
+    setMaterialPickups((prev) => {
+      const exists = prev.some((r) => r.id === record.id);
+      const next = exists
+        ? prev.map((r) => (r.id === record.id ? record : r))
+        : [record, ...prev];
+      syncMaterialPickupsCache(next);
+      return next;
+    });
+    upsertMaterialPickup(record).catch((err) =>
+      console.error('Upsert MaterialPickup error:', err)
+    );
+  };
+
+  const handleDeleteMaterialPickup = (id: string) => {
+    setMaterialPickups((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      syncMaterialPickupsCache(next);
+      return next;
+    });
+    deleteMaterialPickup(id).catch((err) =>
+      console.error('Delete MaterialPickup error:', err)
+    );
+  };
+
   // Actions
   const handleSelectProject = (projectId: string) => {
     setActiveTab('monitoring-pekerjaan');
@@ -769,6 +964,37 @@ export default function App() {
               onAddBoqItem={handleAddBoqItem}
               onUpdateBoqItem={handleUpdateBoqItem}
               onDeleteBoqItem={handleDeleteBoqItem}
+            />
+          )}
+
+          {activeTab === 'perhitungan-manual' && (
+            <ManualCalculationView
+              calculations={manualJobCalculations}
+              spbjList={spbjContracts}
+              boqItems={boqItems}
+              currentUser={currentUser}
+              onUpsertCalculation={handleUpsertManualCalculation}
+              onDeleteCalculation={handleDeleteManualCalculation}
+            />
+          )}
+
+          {activeTab === 'alokasi-material' && (
+            <MaterialAllocationView
+              allocations={materialAllocations}
+              spbjList={spbjContracts}
+              currentUser={currentUser}
+              onUpsertAllocation={handleUpsertMaterialAllocation}
+              onDeleteAllocation={handleDeleteMaterialAllocation}
+            />
+          )}
+
+          {activeTab === 'pengambilan-material' && (
+            <MaterialPickupView
+              pickups={materialPickups}
+              spbjList={spbjContracts}
+              currentUser={currentUser}
+              onUpsertPickup={handleUpsertMaterialPickup}
+              onDeletePickup={handleDeleteMaterialPickup}
             />
           )}
 

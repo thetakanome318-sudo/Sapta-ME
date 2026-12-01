@@ -375,3 +375,105 @@ export interface MapTrack {
   type: 'Measurement' | 'Tracklog';
   description?: string;
 }
+
+export interface ManualCalcMaterialItem {
+  id: string;
+  itemCode?: string;
+  category: string;
+  materialName: string;
+  unit: string;
+  unitPrice: number;
+  contractQty: number;
+  installedQty: number;
+  notes?: string;
+}
+
+export interface ManualJobCalculation {
+  id: string;
+  jobName: string;
+  spbjId?: string;
+  spbjNumber?: string;
+  location?: string;
+  contractMode: 'auto_items' | 'manual_override';
+  manualContractValue: number;
+  updatedAt: string;
+  createdBy?: string;
+  notes?: string;
+  items: ManualCalcMaterialItem[];
+}
+
+export interface MaterialAllocationSite {
+  id: string;
+  groupId: string;
+  groupName: string;
+  name: string;
+  hasRevision?: boolean;
+  rabLabel?: string;
+  revisiLabel?: string;
+  spbjId?: string;
+}
+
+export interface MaterialAllocationRow {
+  id: string;
+  category: string;
+  materialName: string;
+  unit: string;
+  rabValues: Record<string, number>;
+  revisiValues?: Record<string, number>;
+  manualGroupTotals?: Record<string, number>;
+  manualGrandTotal?: number;
+  notes?: string;
+}
+
+export interface MaterialAllocationCustomHeaders {
+  no?: string;
+  material?: string;
+  sat?: string;
+  totalAll?: string;
+  groupJumlah?: Record<string, string>;
+}
+
+export interface MaterialAllocationSheet {
+  id: string;
+  title: string;
+  spbjId?: string;
+  spbjNumber?: string;
+  updatedAt: string;
+  createdBy?: string;
+  notes?: string;
+  customHeaders?: MaterialAllocationCustomHeaders;
+  sites: MaterialAllocationSite[];
+  rows: MaterialAllocationRow[];
+}
+
+export interface MaterialPickupItem {
+  id: string;
+  materialName: string;
+  unit: string;
+  targetQty: number;
+  takenQty: number;
+  notes?: string;
+}
+
+export interface MaterialPickupRecord {
+  id: string;
+  docCategory: 'KODE 1-7' | 'TUG 1-10';
+  docCode: string;
+  documentNumber: string;
+  pickupDate: string;
+  spbjId?: string;
+  spbjNumber?: string;
+  warehouseName: string;
+  locationName: string;
+  receiverName: string;
+  pdfFileName?: string;
+  pdfDataUrl?: string;
+  pdfExternalUrl?: string;
+  pdfStorageMode?: 'cloud' | 'local' | 'url';
+  pdfSizeBytes?: number;
+  photoUrls: string[];
+  notes?: string;
+  createdBy?: string;
+  updatedAt: string;
+  items: MaterialPickupItem[];
+}

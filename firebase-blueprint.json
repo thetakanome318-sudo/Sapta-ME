@@ -305,6 +305,71 @@
         "createdBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "date", "description", "type", "amount", "pekerjaan"]
+    },
+    "ManualJobCalculation": {
+      "title": "ManualJobCalculation",
+      "description": "Perhitungan manual deviasi dan surplus per pekerjaan berdasarkan acuan nilai kontrak dan material terpasang",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "jobName": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "spbjNumber": { "type": "string", "maxLength": 128 },
+        "location": { "type": "string", "maxLength": 200 },
+        "contractMode": { "type": "string", "enum": ["auto_items", "manual_override"] },
+        "manualContractValue": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "items": { "type": "array" }
+      },
+      "required": ["id", "jobName", "contractMode", "manualContractValue", "updatedAt", "items"]
+    },
+    "MaterialAllocationSheet": {
+      "title": "MaterialAllocationSheet",
+      "description": "Matriks alokasi material per kelompok lokasi (RAB & Revisi) untuk pekerjaan distribusi",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "spbjNumber": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "customHeaders": { "type": "object" },
+        "sites": { "type": "array" },
+        "rows": { "type": "array" }
+      },
+      "required": ["id", "title", "updatedAt", "sites", "rows"]
+    },
+    "MaterialPickupRecord": {
+      "title": "MaterialPickupRecord",
+      "description": "Pengambilan material PLN KODE 1-7 / TUG 1-10 dengan lampiran PDF, tanggal ambil, foto bukti, dan selisih kurang/lebih",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "docCategory": { "type": "string", "enum": ["KODE 1-7", "TUG 1-10"] },
+        "docCode": { "type": "string", "maxLength": 32 },
+        "documentNumber": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "pickupDate": { "type": "string", "maxLength": 32 },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "spbjNumber": { "type": "string", "maxLength": 128 },
+        "warehouseName": { "type": "string", "maxLength": 200 },
+        "locationName": { "type": "string", "maxLength": 200 },
+        "receiverName": { "type": "string", "maxLength": 200 },
+        "pdfFileName": { "type": "string", "maxLength": 300 },
+        "pdfDataUrl": { "type": "string", "maxLength": 600000 },
+        "pdfExternalUrl": { "type": "string", "maxLength": 1000 },
+        "pdfStorageMode": { "type": "string", "enum": ["cloud", "local", "url"] },
+        "pdfSizeBytes": { "type": "number" },
+        "photoUrls": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 32 },
+        "items": { "type": "array" }
+      },
+      "required": ["id", "docCategory", "docCode", "documentNumber", "pickupDate", "warehouseName", "locationName", "receiverName", "photoUrls", "updatedAt", "items"]
     }
   },
   "firestore": {
@@ -375,6 +440,18 @@
     "/operationalPmItems/{itemId}": {
       "schema": "OperationalPmItem",
       "description": "Operational PM ledger records (Debet/Kredit, Pekerjaan, Keterangan, Photos)"
+    },
+    "/manualJobCalculations/{calcId}": {
+      "schema": "ManualJobCalculation",
+      "description": "Perhitungan manual deviasi dan surplus per pekerjaan"
+    },
+    "/materialAllocations/{allocationId}": {
+      "schema": "MaterialAllocationSheet",
+      "description": "Matriks alokasi material per kelompok lokasi pekerjaan"
+    },
+    "/materialPickups/{pickupId}": {
+      "schema": "MaterialPickupRecord",
+      "description": "Catatan pengambilan material PLN KODE 1-7 dan TUG 1-10 beserta PDF, foto, tanggal ambil, dan selisih kurang/lebih"
     }
   }
 }
