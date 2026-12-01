@@ -3,6 +3,7 @@ import { TrendingUp, FileSpreadsheet, Download, Plus, Search, Filter, Edit3, Tra
 import { SpbjContract } from '../types';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { exportPdfCrossPlatform } from '../utils/pdfDownload';
 
 export interface RealizationItem {
   id: string;
@@ -163,7 +164,10 @@ export const WorkRealizationView: React.FC<WorkRealizationViewProps> = ({ spbjLi
       },
     });
 
-    doc.save(`Realisasi_Pekerjaan_${selectedSpbj?.spbjNumber || 'Semua'}_${new Date().toISOString().slice(0, 10)}.pdf`);
+    void exportPdfCrossPlatform(
+      doc,
+      `Realisasi_Pekerjaan_${selectedSpbj?.spbjNumber || 'Semua'}_${new Date().toISOString().slice(0, 10)}.pdf`
+    );
   };
 
   return (

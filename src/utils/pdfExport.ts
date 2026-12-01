@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { AttendanceRecord, TaskAssignment, MaterialSummaryItem, SpbjContract, Project, Worker, BoqItem } from '../types';
+import { exportPdfCrossPlatform } from './pdfDownload';
 
 // Helper for PT Sapta Manunggal Karya Header
 const addHeader = (doc: jsPDF, title: string, subtitle?: string) => {
@@ -137,7 +138,7 @@ export const exportAttendancePDF = (
   });
 
   addFooter(doc);
-  doc.save(`Laporan_Presensi_Teknisi_SMK_${new Date().toISOString().slice(0, 10)}.pdf`);
+  void exportPdfCrossPlatform(doc, `Laporan_Presensi_Teknisi_SMK_${new Date().toISOString().slice(0, 10)}.pdf`);
 };
 
 /**
@@ -213,7 +214,7 @@ export const exportProgressReportPDF = (
   });
 
   addFooter(doc);
-  doc.save(`Laporan_Progres_Harian_SMK_${new Date().toISOString().slice(0, 10)}.pdf`);
+  void exportPdfCrossPlatform(doc, `Laporan_Progres_Harian_SMK_${new Date().toISOString().slice(0, 10)}.pdf`);
 };
 
 /**
@@ -287,7 +288,7 @@ export const exportMaterialPDF = (
   });
 
   addFooter(doc);
-  doc.save(`${title.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.pdf`);
+  void exportPdfCrossPlatform(doc, `${title.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.pdf`);
 };
 
 /**
@@ -382,6 +383,6 @@ export const exportBoqPDF = (
   });
 
   addFooter(doc);
-  doc.save(`Laporan_BOQ_SMK_${new Date().toISOString().slice(0, 10)}.pdf`);
+  void exportPdfCrossPlatform(doc, `Laporan_BOQ_SMK_${new Date().toISOString().slice(0, 10)}.pdf`);
 };
 

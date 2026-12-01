@@ -120,7 +120,7 @@ service cloud.firestore {
 
     function isValidOperationalPmItem(data) {
       return data.keys().hasAll(['id', 'date', 'description', 'type', 'amount', 'pekerjaan'])
-        && data.keys().hasOnly(['id', 'date', 'description', 'type', 'amount', 'pekerjaan', 'keterangan', 'photoUrls', 'spbjId', 'createdBy'])
+        && data.keys().hasOnly(['id', 'date', 'description', 'type', 'amount', 'pekerjaan', 'keterangan', 'photoUrls', 'spbjId', 'createdBy', 'ownerUserId', 'ownerUsername'])
         && data.id is string && data.id.size() <= 128
         && data.date is string && data.date.size() >= 1 && data.date.size() <= 32
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 500
@@ -130,7 +130,9 @@ service cloud.firestore {
         && (!('keterangan' in data) || (data.keterangan is string && data.keterangan.size() <= 500))
         && (!('photoUrls' in data) || (data.photoUrls is list && data.photoUrls.size() <= 8 && (data.photoUrls.size() == 0 || data.photoUrls[0] is string)))
         && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))
-        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128));
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128))
+        && (!('ownerUserId' in data) || (data.ownerUserId is string && data.ownerUserId.size() <= 128))
+        && (!('ownerUsername' in data) || (data.ownerUsername is string && data.ownerUsername.size() <= 128));
     }
 
     match /operationalPmItems/{itemId} {

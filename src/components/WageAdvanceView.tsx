@@ -18,6 +18,7 @@ import {
 import { WageAdvance, SpbjContract } from '../types';
 import { subscribeWageAdvances, upsertWageAdvance, deleteWageAdvance } from '../services/firestoreSync';
 import { BopSubmenuBar } from './BopSubmenuBar';
+import { triggerBlobDownload } from '../utils/pdfDownload';
 
 interface WageAdvanceViewProps {
   spbjList: SpbjContract[];
@@ -69,12 +70,8 @@ Status      : ${adv.status}
 Dicetak pada: ${new Date().toLocaleString()}
 PT SAPTA MANUNGGAL KARYA
     `;
-    const blob = new Blob([content], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Nota_Panjar_${adv.mandorName}_${adv.date}.txt`;
-    a.click();
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    triggerBlobDownload(blob, `Nota_Panjar_${adv.mandorName}_${adv.date}.txt`);
   };
 
   return (

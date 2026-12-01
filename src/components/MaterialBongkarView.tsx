@@ -15,6 +15,7 @@ import {
 import { MaterialBongkarItem, SpbjContract } from '../types';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { exportPdfCrossPlatform } from '../utils/pdfDownload';
 
 interface MaterialBongkarViewProps {
   items: MaterialBongkarItem[];
@@ -139,7 +140,10 @@ export const MaterialBongkarView: React.FC<MaterialBongkarViewProps> = ({
       },
     });
 
-    doc.save(`Laporan_Material_Bongkar_SMK_${new Date().toISOString().slice(0, 10)}.pdf`);
+    void exportPdfCrossPlatform(
+      doc,
+      `Laporan_Material_Bongkar_SMK_${new Date().toISOString().slice(0, 10)}.pdf`
+    );
   };
 
   return (

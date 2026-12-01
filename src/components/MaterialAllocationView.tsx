@@ -928,7 +928,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
         return result;
       });
       setShowInlinePreview(false);
-      if (result.isMobileOrAndroid) {
+      if (result.needsManualFallback) {
         setShowPdfModal(true);
         notify('PDF Alokasi Material siap diunduh / dibagikan.');
       } else {

@@ -596,7 +596,27 @@ export default function App() {
     }
   };
 
-  // Operational PM Actions (Cloud Synchronized)
+  // Operational PM Actions (Cloud Synchronized & Strictly Per-User Private)
+  const isOperationalPmItemOwnedByUser = (item: OperationalPmItem, user: UserAccount | null) => {
+    if (!user) return false;
+    if (item.ownerUserId) return item.ownerUserId === user.id;
+    if (item.ownerUsername) {
+      return item.ownerUsername.trim().toLowerCase() === (user.username || '').trim().toLowerCase();
+    }
+    const createdNorm = (item.createdBy || '').trim().toLowerCase();
+    const userNameNorm = (user.name || '').trim().toLowerCase();
+    const usernameNorm = (user.username || '').trim().toLowerCase();
+    if (!createdNorm) return user.role === 'Admin';
+    if (createdNorm === userNameNorm || createdNorm === usernameNorm) return true;
+    if (userNameNorm && createdNorm.startsWith(`${userNameNorm} (`)) return true;
+    return false;
+  };
+
+  const userScopedOperationalPmItems = React.useMemo(
+    () => operationalPmItems.filter((item) => isOperationalPmItemOwnedByUser(item, currentUser)),
+    [operationalPmItems, currentUser]
+  );
+
   const syncOpmCache = (next: OperationalPmItem[]) => {
     try {
       localStorage.setItem('sm_opm_cache_v1', JSON.stringify(next));
@@ -607,9 +627,13 @@ export default function App() {
   };
 
   const handleAddOperationalPmItem = (newItem: Omit<OperationalPmItem, 'id'>) => {
+    if (!currentUser) return;
     const item: OperationalPmItem = {
       ...newItem,
       id: `OPM-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+      createdBy: (newItem.createdBy || currentUser.name || 'User').slice(0, 128),
+      ownerUserId: currentUser.id,
+      ownerUsername: currentUser.username,
     };
     setOperationalPmItems((prev) => {
       const next = [item, ...prev];
@@ -620,15 +644,27 @@ export default function App() {
   };
 
   const handleUpdateOperationalPmItem = (updatedItem: OperationalPmItem) => {
+    if (!currentUser) return;
+    const existing = operationalPmItems.find((i) => i.id === updatedItem.id);
+    if (existing && !isOperationalPmItemOwnedByUser(existing, currentUser)) return;
+    const stampedItem: OperationalPmItem = {
+      ...updatedItem,
+      createdBy: (updatedItem.createdBy || existing?.createdBy || currentUser.name || 'User').slice(0, 128),
+      ownerUserId: existing?.ownerUserId || updatedItem.ownerUserId || currentUser.id,
+      ownerUsername: existing?.ownerUsername || updatedItem.ownerUsername || currentUser.username,
+    };
     setOperationalPmItems((prev) => {
-      const next = prev.map((item) => (item.id === updatedItem.id ? updatedItem : item));
+      const next = prev.map((item) => (item.id === stampedItem.id ? stampedItem : item));
       syncOpmCache(next);
       return next;
     });
-    upsertOperationalPmItem(updatedItem).catch((err) => console.error('Update OPM error:', err));
+    upsertOperationalPmItem(stampedItem).catch((err) => console.error('Update OPM error:', err));
   };
 
   const handleDeleteOperationalPmItem = (id: string) => {
+    if (!currentUser) return;
+    const existing = operationalPmItems.find((i) => i.id === id);
+    if (existing && !isOperationalPmItemOwnedByUser(existing, currentUser)) return;
     setOperationalPmItems((prev) => {
       const next = prev.filter((item) => item.id !== id);
       syncOpmCache(next);
@@ -638,13 +674,19 @@ export default function App() {
   };
 
   const handleBulkDeleteOperationalPmItems = (ids: string[]) => {
-    const idSet = new Set(ids);
+    if (!currentUser) return;
+    const allowedIds = ids.filter((id) => {
+      const existing = operationalPmItems.find((i) => i.id === id);
+      return existing ? isOperationalPmItemOwnedByUser(existing, currentUser) : false;
+    });
+    if (allowedIds.length === 0) return;
+    const idSet = new Set(allowedIds);
     setOperationalPmItems((prev) => {
       const next = prev.filter((item) => !idSet.has(item.id));
       syncOpmCache(next);
       return next;
     });
-    deleteOperationalPmItemsBatch(ids).catch((err) => console.error('Bulk delete OPM error:', err));
+    deleteOperationalPmItemsBatch(allowedIds).catch((err) => console.error('Bulk delete OPM error:', err));
   };
 
   // Manual Job Calculation Actions (Cloud Synchronized)
@@ -1175,7 +1217,7 @@ export default function App() {
 
           {(activeTab === 'operasional-pm' || activeTab === 'operasional-pm-laporan') && (
             <OperationalPmView
-              items={operationalPmItems}
+              items={userScopedOperationalPmItems}
               spbjList={spbjContracts}
               currentUser={currentUser}
               onAddItem={handleAddOperationalPmItem}

@@ -24,6 +24,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import JSZip from 'jszip';
 import { LocationTag, SpbjContract } from '../types';
 import { subscribeLocationTags, subscribeSpbjContracts, upsertLocationTag } from '../services/firestoreSync';
+import { triggerBlobDownload } from '../utils/pdfDownload';
 
 const MAP_ID = 'DEMO_MAP_ID';
 const API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
@@ -213,11 +214,7 @@ export const LocationTaggingView: React.FC = () => {
   </Document>
 </kml>`;
     const blob = new Blob([kmlContent], { type: 'application/vnd.google-earth.kml+xml' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `lokasi_aset_terpilih.kml`;
-    a.click();
+    triggerBlobDownload(blob, 'lokasi_aset_terpilih.kml');
   };
 
   const handleFullscreen = () => {

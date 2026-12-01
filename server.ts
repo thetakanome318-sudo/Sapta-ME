@@ -16,38 +16,105 @@ const PORT = process.env.PORT || 3000;
 
 app.use(express.json({ limit: '10mb' }));
 
-// Temporary in-memory PDF download store for Android WebView / APK DownloadManager compatibility
-interface TempPdfEntry {
+// Temporary in-memory file & PDF download store for Android WebView / APK DownloadManager & Mobile Browser compatibility
+interface TempFileEntry {
   buffer: Buffer;
   filename: string;
+  contentType: string;
   expiresAt: number;
 }
 
-const tempPdfStore = new Map<string, TempPdfEntry>();
-const PDF_TTL_MS = 15 * 60 * 1000;
-const PDF_MAX_ENTRIES = 20;
+const tempFileStore = new Map<string, TempFileEntry>();
+const FILE_TTL_MS = 15 * 60 * 1000;
+const FILE_MAX_ENTRIES = 30;
 
-const pruneTempPdfStore = () => {
+const pruneTempFileStore = () => {
   const now = Date.now();
-  for (const [key, entry] of tempPdfStore.entries()) {
+  for (const [key, entry] of tempFileStore.entries()) {
     if (entry.expiresAt <= now) {
-      tempPdfStore.delete(key);
+      tempFileStore.delete(key);
     }
   }
-  while (tempPdfStore.size >= PDF_MAX_ENTRIES) {
-    const oldestKey = tempPdfStore.keys().next().value;
+  while (tempFileStore.size >= FILE_MAX_ENTRIES) {
+    const oldestKey = tempFileStore.keys().next().value;
     if (!oldestKey) break;
-    tempPdfStore.delete(oldestKey);
+    tempFileStore.delete(oldestKey);
   }
 };
 
-const sanitizePdfFilename = (rawName: unknown): string => {
-  const base = String(rawName || 'laporan_operasional.pdf')
+const sanitizeFilename = (rawName: unknown, fallback = 'laporan_operasional.pdf'): string => {
+  const base = String(rawName || fallback)
     .trim()
     .replace(/[^a-zA-Z0-9._-]+/g, '_')
     .replace(/^_+|_+$/g, '');
-  const clean = base || 'laporan_operasional';
+  return base || fallback;
+};
+
+const sanitizePdfFilename = (rawName: unknown): string => {
+  const clean = sanitizeFilename(rawName, 'laporan_operasional.pdf');
   return clean.toLowerCase().endsWith('.pdf') ? clean : `${clean}.pdf`;
+};
+
+const resolveMimeType = (filename: string, requestedType?: string): string => {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.pptx'))
+    return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  if (lower.endsWith('.kml')) return 'application/vnd.google-earth.kml+xml; charset=utf-8';
+  if (lower.endsWith('.kmz')) return 'application/vnd.google-earth.kmz';
+  if (lower.endsWith('.geojson')) return 'application/geo+json; charset=utf-8';
+  if (lower.endsWith('.json')) return 'application/json; charset=utf-8';
+  if (lower.endsWith('.txt')) return 'text/plain; charset=utf-8';
+  if (lower.endsWith('.csv')) return 'text/csv; charset=utf-8';
+  return requestedType || 'application/octet-stream';
+};
+
+const handleTempFileDownload = (req: express.Request, res: express.Response) => {
+  pruneTempFileStore();
+  const token = String(req.params.token || '');
+  const entry = tempFileStore.get(token);
+  if (!entry) {
+    return res.status(404).send('Tautan unduhan file telah kedaluwarsa. Silakan unduh ulang dari aplikasi.');
+  }
+
+  const inline = req.query.inline === '1';
+  const disposition = inline ? 'inline' : 'attachment';
+  const encodedFilename = encodeURIComponent(entry.filename);
+  const totalLength = entry.buffer.length;
+
+  res.setHeader('Content-Type', entry.contentType);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader(
+    'Content-Disposition',
+    `${disposition}; filename="${entry.filename}"; filename*=UTF-8''${encodedFilename}`
+  );
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Accept-Ranges');
+
+  if (req.method === 'HEAD') {
+    res.setHeader('Content-Length', String(totalLength));
+    return res.status(200).end();
+  }
+
+  const rangeHeader = req.headers.range;
+  if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+    if (match) {
+      const start = match[1] ? parseInt(match[1], 10) : 0;
+      const end = match[2] ? Math.min(parseInt(match[2], 10), totalLength - 1) : totalLength - 1;
+      if (!Number.isNaN(start) && !Number.isNaN(end) && start <= end && start < totalLength) {
+        const chunk = entry.buffer.subarray(start, end + 1);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${totalLength}`);
+        res.setHeader('Content-Length', String(chunk.length));
+        return res.status(206).send(chunk);
+      }
+    }
+  }
+
+  res.setHeader('Content-Length', String(totalLength));
+  return res.status(200).send(entry.buffer);
 };
 
 app.post(
@@ -60,14 +127,15 @@ app.post(
         return res.status(400).json({ success: false, error: 'Payload PDF tidak valid.' });
       }
 
-      pruneTempPdfStore();
+      pruneTempFileStore();
       const token = crypto.randomBytes(16).toString('hex');
       const filename = sanitizePdfFilename(req.query.filename);
 
-      tempPdfStore.set(token, {
+      tempFileStore.set(token, {
         buffer: body,
         filename,
-        expiresAt: Date.now() + PDF_TTL_MS,
+        contentType: 'application/pdf',
+        expiresAt: Date.now() + FILE_TTL_MS,
       });
 
       const downloadUrl = `/api/pdf/download/${token}/${encodeURIComponent(filename)}`;
@@ -79,29 +147,41 @@ app.post(
   }
 );
 
-app.get('/api/pdf/download/:token/:filename?', (req, res) => {
-  pruneTempPdfStore();
-  const token = String(req.params.token || '');
-  const entry = tempPdfStore.get(token);
-  if (!entry) {
-    return res.status(404).send('Tautan unduhan PDF telah kedaluwarsa. Silakan buat ulang PDF dari aplikasi.');
+app.post(
+  '/api/file/temp',
+  express.raw({ type: '*/*', limit: '35mb' }),
+  (req, res) => {
+    try {
+      const body = req.body;
+      if (!Buffer.isBuffer(body) || body.length === 0) {
+        return res.status(400).json({ success: false, error: 'Payload file kosong.' });
+      }
+
+      pruneTempFileStore();
+      const token = crypto.randomBytes(16).toString('hex');
+      const filename = sanitizeFilename(req.query.filename, 'unduhan_smk.bin');
+      const contentType = resolveMimeType(filename, typeof req.query.type === 'string' ? req.query.type : undefined);
+
+      tempFileStore.set(token, {
+        buffer: body,
+        filename,
+        contentType,
+        expiresAt: Date.now() + FILE_TTL_MS,
+      });
+
+      const downloadUrl = `/api/file/download/${token}/${encodeURIComponent(filename)}`;
+      return res.json({ success: true, token, filename, downloadUrl });
+    } catch (error: any) {
+      console.error('Error caching temp file:', error);
+      return res.status(500).json({ success: false, error: 'Gagal menyiapkan tautan unduhan file.' });
+    }
   }
+);
 
-  const inline = req.query.inline === '1';
-  const disposition = inline ? 'inline' : 'attachment';
-  const encodedFilename = encodeURIComponent(entry.filename);
-
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Length', String(entry.buffer.length));
-  res.setHeader(
-    'Content-Disposition',
-    `${disposition}; filename="${entry.filename}"; filename*=UTF-8''${encodedFilename}`
-  );
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-
-  return res.status(200).send(entry.buffer);
-});
+app.get('/api/pdf/download/:token/:filename?', handleTempFileDownload);
+app.head('/api/pdf/download/:token/:filename?', handleTempFileDownload);
+app.get('/api/file/download/:token/:filename?', handleTempFileDownload);
+app.head('/api/file/download/:token/:filename?', handleTempFileDownload);
 
 // Shared Gemini Client
 const getAiClient = () => {

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { LogisticsLaborCost, SpbjContract } from '../types';
 import { BopSubmenuBar } from './BopSubmenuBar';
+import { triggerBlobDownload } from '../utils/pdfDownload';
 
 interface LogisticsLaborCostViewProps {
   mode?: 'angkutan' | 'buruh' | 'all';
@@ -110,12 +111,7 @@ PT SAPTA MANUNGGAL KARYA - DIVISI ME
 ------------------------------------------------------------
 `;
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Nota_${item.type}_${item.id}_${item.date}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `Nota_${item.type}_${item.id}_${item.date}.txt`);
   };
 
   const handleSubmit = (e: React.FormEvent) => {

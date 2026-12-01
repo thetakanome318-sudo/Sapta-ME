@@ -64,6 +64,7 @@ import {
 import logoPtSapta from '../assets/images/logo_pt_sapta_manunggal_karya_white.png';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { exportPdfCrossPlatform } from '../utils/pdfDownload';
 import {
   BRANDING_COLOR_PRESETS,
   BrandingColorConfig,
@@ -1897,7 +1898,7 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
     }
   };
 
-  const exportPresentationPdf = () => {
+  const exportPresentationPdf = async () => {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     const primaryRgb = hexToRgbTuple(brandPrimary, [0, 32, 96]);
     const accentRgb = hexToRgbTuple(brandAccent, [245, 158, 11]);
@@ -2053,7 +2054,7 @@ export const PresentationView: React.FC<PresentationViewProps> = ({
       }
     });
 
-    doc.save(`Presentasi_Eksekutif_SMK_${new Date().toISOString().slice(0, 10)}.pdf`);
+    await exportPdfCrossPlatform(doc, `Presentasi_Eksekutif_SMK_${new Date().toISOString().slice(0, 10)}.pdf`);
     showToast(`PDF Presentasi (${selectedSlides.length} slide) berhasil diunduh.`);
   };
 

@@ -33,6 +33,8 @@ import {
   UserAccount,
 } from '../types';
 import {
+  detectAndroidEnvironment,
+  exportBlobCrossPlatform,
   exportPdfCrossPlatform,
   PdfExportResult,
   sharePdfFile,
@@ -880,7 +882,7 @@ export const MaterialPickupView: React.FC<MaterialPickupViewProps> = ({
         return result;
       });
       setShowInlineExportPreview(false);
-      if (result.isMobileOrAndroid) {
+      if (result.needsManualFallback) {
         setShowPdfOptionsModal(true);
         notify('PDF Pengambilan Material siap diunduh / dibagikan.');
       } else {
@@ -2284,12 +2286,31 @@ export const MaterialPickupView: React.FC<MaterialPickupViewProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() =>
-                    triggerAnchorDownload(
-                      viewingPdfRecord.resolvedUrl,
-                      viewingPdfRecord.record.pdfFileName || `${viewingPdfRecord.record.docCode}.pdf`
-                    )
-                  }
+                  onClick={async () => {
+                    const targetName =
+                      viewingPdfRecord.record.pdfFileName || `${viewingPdfRecord.record.docCode}.pdf`;
+                    const { isMobileOrAndroid } = detectAndroidEnvironment();
+                    if (!viewingPdfRecord.isHttpUrl && isMobileOrAndroid) {
+                      try {
+                        const resp = await fetch(viewingPdfRecord.resolvedUrl);
+                        const blob = await resp.blob();
+                        const res = await exportBlobCrossPlatform(blob, targetName);
+                        setReadyPdf((prev) => {
+                          if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+                          return res;
+                        });
+                        if (res.needsManualFallback) {
+                          setShowPdfOptionsModal(true);
+                        } else {
+                          notify('Lampiran PDF berhasil diunduh.');
+                        }
+                        return;
+                      } catch {
+                        // fall back to anchor
+                      }
+                    }
+                    triggerAnchorDownload(viewingPdfRecord.resolvedUrl, targetName);
+                  }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />

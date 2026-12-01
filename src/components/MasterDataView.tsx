@@ -45,7 +45,7 @@ export const APP_MENUS: AppMenuOption[] = [
   { id: 'wage-advance', label: 'BOP - Panjar Mandor', category: 'Keuangan & Logistik', description: 'Uang muka / panjar kasbon mandor per SPBJ' },
   { id: 'bop-operasional', label: 'BOP - Operasional', category: 'Keuangan & Logistik', description: 'Biaya operasional kas kecil, BBM, mess & perizinan lapangan' },
   { id: 'bop-sewa-mobil', label: 'BOP - Sewa Mobil', category: 'Keuangan & Logistik', description: 'Kontrak sewa rental mobil Hilux 4x4, truk crane & kendaraan site' },
-  { id: 'operasional-pm-laporan', label: 'Laporan Operasional PM (PDF)', category: 'Keuangan & Logistik', description: 'Input transaksi Debet/Kredit, rekapitulasi buku kas Total Debet, Kredit, Saldo, foto bukti & download PDF' },
+  { id: 'operasional-pm-laporan', label: 'Laporan Operasional PM (PDF)', category: 'Keuangan & Logistik', description: 'Buku kas Debet/Kredit per pekerjaan (hanya dapat dilihat per user pemilik akun), foto bukti & download PDF' },
   { id: 'monitoring-pekerjaan', label: 'Monitoring Pekerjaan', category: 'Operasional Lapangan', description: 'Realisasi progres, tagging lokasi, timeline, alat kerja, APD & material' },
   { id: 'monitoring-manpower', label: 'Daftar Man Power & KTP', category: 'Operasional Lapangan', description: 'Database tenaga kerja, input nama pekerja dan kelengkapan foto KTP' },
   { id: 'map-maker', label: 'Map Maker (Online & Offline)', category: 'Operasional Lapangan', description: 'Pemetaan GPS Garmin, tagging aset tiang/gardu, ukur jarak, layer sirkuit & ekspor KML/KMZ' },

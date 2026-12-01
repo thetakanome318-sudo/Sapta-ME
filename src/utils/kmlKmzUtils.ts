@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
 import { MapPoint, MapPointCategory, MapTrack, MapTrackPoint } from '../types';
 import { calcPathDistanceMeters, formatDistance } from './geoUtils';
+import { triggerBlobDownload } from './pdfDownload';
 
 function escapeXml(value: string): string {
   return value
@@ -144,14 +145,7 @@ ${trackPlacemarks}
 }
 
 function triggerDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  triggerBlobDownload(blob, filename);
 }
 
 export function exportMapToKML(

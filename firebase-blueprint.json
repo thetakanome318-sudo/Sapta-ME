@@ -290,7 +290,7 @@
     },
     "OperationalPmItem": {
       "title": "OperationalPmItem",
-      "description": "Operational PM Debet/Kredit cash ledger item with supporting receipt photos",
+      "description": "Operational PM Debet/Kredit cash ledger item per pekerjaan and private per user with supporting receipt photos",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -302,7 +302,9 @@
         "keterangan": { "type": "string", "maxLength": 500 },
         "photoUrls": { "type": "array" },
         "spbjId": { "type": "string", "maxLength": 128 },
-        "createdBy": { "type": "string", "maxLength": 128 }
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "ownerUserId": { "type": "string", "maxLength": 128 },
+        "ownerUsername": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "date", "description", "type", "amount", "pekerjaan"]
     },

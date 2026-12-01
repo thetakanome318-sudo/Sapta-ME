@@ -1199,7 +1199,9 @@ export const INITIAL_OPERATIONAL_PM_ITEMS: OperationalPmItem[] = [
     photoUrls: [
       'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80'
     ],
-    createdBy: 'Budi Santoso (PM)',
+    createdBy: 'Budi Santoso',
+    ownerUserId: 'USR-02',
+    ownerUsername: 'budi',
   },
   {
     id: 'OPM-002',
@@ -1212,7 +1214,9 @@ export const INITIAL_OPERATIONAL_PM_ITEMS: OperationalPmItem[] = [
     photoUrls: [
       'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80'
     ],
-    createdBy: 'Budi Santoso (PM)',
+    createdBy: 'Budi Santoso',
+    ownerUserId: 'USR-02',
+    ownerUsername: 'budi',
   },
   {
     id: 'OPM-003',
@@ -1226,7 +1230,9 @@ export const INITIAL_OPERATIONAL_PM_ITEMS: OperationalPmItem[] = [
       'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80',
       'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=400&auto=format&fit=crop&q=80'
     ],
-    createdBy: 'Budi Santoso (PM)',
+    createdBy: 'Budi Santoso',
+    ownerUserId: 'USR-02',
+    ownerUsername: 'budi',
   },
   {
     id: 'OPM-004',
@@ -1240,7 +1246,9 @@ export const INITIAL_OPERATIONAL_PM_ITEMS: OperationalPmItem[] = [
       'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80'
     ],
     spbjId: 'SPBJ-001',
-    createdBy: 'Budi Santoso (PM)',
+    createdBy: 'Budi Santoso',
+    ownerUserId: 'USR-02',
+    ownerUsername: 'budi',
   },
   {
     id: 'OPM-005',
@@ -1252,7 +1260,9 @@ export const INITIAL_OPERATIONAL_PM_ITEMS: OperationalPmItem[] = [
     keterangan: 'Nota Tulis Dari Pondok',
     photoUrls: [],
     spbjId: 'SPBJ-001',
-    createdBy: 'Budi Santoso (PM)',
+    createdBy: 'Budi Santoso',
+    ownerUserId: 'USR-02',
+    ownerUsername: 'budi',
   },
   {
     id: 'OPM-006',
@@ -1263,7 +1273,9 @@ export const INITIAL_OPERATIONAL_PM_ITEMS: OperationalPmItem[] = [
     pekerjaan: 'PLTS Elat',
     keterangan: 'Nota Tulis sendiri Karena tidak ada nota dari warung dan Pondok',
     photoUrls: [],
-    createdBy: 'Budi Santoso (PM)',
+    createdBy: 'Budi Santoso',
+    ownerUserId: 'USR-02',
+    ownerUsername: 'budi',
   },
   {
     id: 'OPM-007',
@@ -1276,7 +1288,9 @@ export const INITIAL_OPERATIONAL_PM_ITEMS: OperationalPmItem[] = [
     photoUrls: [
       'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400&auto=format&fit=crop&q=80'
     ],
-    createdBy: 'Budi Santoso (PM)',
+    createdBy: 'Budi Santoso',
+    ownerUserId: 'USR-02',
+    ownerUsername: 'budi',
   }
 ];
 

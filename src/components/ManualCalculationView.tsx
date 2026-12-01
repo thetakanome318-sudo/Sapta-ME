@@ -797,7 +797,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
         return result;
       });
       setShowInlinePreview(false);
-      if (result.isMobileOrAndroid) {
+      if (result.needsManualFallback) {
         setShowPdfModal(true);
         notify('PDF Perhitungan siap diunduh / dibagikan.');
       } else {

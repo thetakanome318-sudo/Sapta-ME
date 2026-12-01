@@ -290,6 +290,8 @@ export interface OperationalPmItem {
   photoUrls?: string[];
   spbjId?: string;
   createdBy?: string;
+  ownerUserId?: string;
+  ownerUsername?: string;
 }
 
 export interface PlanItem {

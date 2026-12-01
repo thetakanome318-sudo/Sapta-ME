@@ -1,4 +1,5 @@
 import PptxGenJS from 'pptxgenjs';
+import { exportBlobCrossPlatform } from './pdfDownload';
 import {
   AttendanceRecord,
   BoqItem,
@@ -1961,6 +1962,7 @@ export async function exportPresentationToPptx(
     .replace(/^_+|_+$/g, '')
     .slice(0, 32);
   const fileName = `Presentasi_ME_SMK_${slug || 'Konsolidasi'}_${new Date().toISOString().slice(0, 10)}.pptx`;
-  await pptx.writeFile({ fileName, compression: true });
+  const pptxBlob = (await pptx.write({ outputType: 'blob', compression: true })) as Blob;
+  await exportBlobCrossPlatform(pptxBlob, fileName);
   return fileName;
 }
