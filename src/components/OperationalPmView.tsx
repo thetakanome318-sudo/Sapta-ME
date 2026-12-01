@@ -22,8 +22,15 @@ import {
   ChevronRight,
   Printer,
   FileText,
+  Share2,
 } from 'lucide-react';
 import { OperationalPmItem, SpbjContract, UserAccount } from '../types';
+import {
+  exportPdfCrossPlatform,
+  PdfExportResult,
+  sharePdfFile,
+  triggerAnchorDownload,
+} from '../utils/pdfDownload';
 
 interface OperationalPmViewProps {
   items: OperationalPmItem[];
@@ -96,7 +103,7 @@ const QUICK_PEKERJAAN = [
   'Tunguwatu',
 ];
 
-async function compressImageFile(file: File, maxDim = 720, quality = 0.58): Promise<string> {
+async function compressImageFile(file: File, maxDim = 1200, quality = 0.8): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Gagal membaca file gambar'));
@@ -122,6 +129,8 @@ async function compressImageFile(file: File, maxDim = 720, quality = 0.58): Prom
           resolve(reader.result as string);
           return;
         }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
         resolve(canvas.toDataURL('image/jpeg', quality));
       };
@@ -131,17 +140,59 @@ async function compressImageFile(file: File, maxDim = 720, quality = 0.58): Prom
   });
 }
 
-async function urlToJpegDataUrl(url: string): Promise<string | null> {
-  if (url.startsWith('data:image/')) return url;
+async function loadResolvedImage(
+  url: string
+): Promise<{ dataUrl: string; format: 'JPEG' | 'PNG'; width: number; height: number } | null> {
   try {
-    const resp = await fetch(url, { mode: 'cors' });
-    if (!resp.ok) return null;
-    const blob = await resp.blob();
+    let rawDataUrl = url;
+    if (!url.startsWith('data:image/')) {
+      const resp = await fetch(url, { mode: 'cors' });
+      if (!resp.ok) return null;
+      const blob = await resp.blob();
+      rawDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () =>
+          typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Invalid image'));
+        reader.onerror = () => reject(new Error('Read error'));
+        reader.readAsDataURL(blob);
+      });
+    }
+
     return await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth || img.width || 800;
+        const h = img.naturalHeight || img.height || 600;
+        const isPng = rawDataUrl.startsWith('data:image/png');
+        if (isPng || rawDataUrl.startsWith('data:image/jpeg') || rawDataUrl.startsWith('data:image/jpg')) {
+          resolve({
+            dataUrl: rawDataUrl,
+            format: isPng ? 'PNG' : 'JPEG',
+            width: w,
+            height: h,
+          });
+          return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ dataUrl: rawDataUrl, format: 'JPEG', width: w, height: h });
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve({
+          dataUrl: canvas.toDataURL('image/jpeg', 0.88),
+          format: 'JPEG',
+          width: w,
+          height: h,
+        });
+      };
+      img.onerror = () => resolve(null);
+      img.src = rawDataUrl;
     });
   } catch {
     return null;
@@ -164,6 +215,9 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
   const [pekerjaanFilter, setPekerjaanFilter] = useState('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'Debet' | 'Kredit'>('ALL');
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [readyPdf, setReadyPdf] = useState<PdfExportResult | null>(null);
+  const [showPdfOptionsModal, setShowPdfOptionsModal] = useState(false);
+  const [showInlinePdfPreview, setShowInlinePdfPreview] = useState(false);
 
   // Modal & Selection states
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -387,7 +441,7 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8);
       doc.text(
-        `PT SAPTA MANUNGGAL KARYA - DIVISI ME  |  Dicetak: ${new Date().toLocaleDateString('id-ID', {
+        `PT SAPTA MANUNGGAL KARYA  |  Dicetak: ${new Date().toLocaleDateString('id-ID', {
           day: '2-digit',
           month: 'long',
           year: 'numeric',
@@ -480,14 +534,17 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
           type: 'Debet' | 'Kredit';
           keterangan: string;
           dataUrl: string;
+          format: 'JPEG' | 'PNG';
+          width: number;
+          height: number;
           photoIndex: number;
         }> = [];
 
         for (const entry of itemsWithPhotos) {
           const urls = entry.item.photoUrls || [];
           for (let pIdx = 0; pIdx < urls.length; pIdx++) {
-            const dataUrl = await urlToJpegDataUrl(urls[pIdx]);
-            if (dataUrl) {
+            const imgMeta = await loadResolvedImage(urls[pIdx]);
+            if (imgMeta) {
               resolvedGallery.push({
                 no: entry.no,
                 date: formatDateId(entry.item.date),
@@ -495,7 +552,10 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
                 amount: formatRupiah(entry.item.amount),
                 type: entry.item.type,
                 keterangan: entry.item.keterangan || '-',
-                dataUrl,
+                dataUrl: imgMeta.dataUrl,
+                format: imgMeta.format,
+                width: imgMeta.width,
+                height: imgMeta.height,
                 photoIndex: pIdx + 1,
               });
             }
@@ -514,12 +574,12 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
           });
 
           const cardW = (pageWidth - margin * 2 - 8) / 2;
-          const cardH = 74;
+          const cardH = 82;
           let gx = margin;
-          let gy = 25;
+          let gy = 24;
 
           resolvedGallery.forEach((photo, idx) => {
-            if (gy + cardH > pageHeight - 10) {
+            if (gy + cardH > pageHeight - 8) {
               doc.addPage();
               gy = 14;
               gx = margin;
@@ -541,8 +601,25 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
             const descLines = doc.splitTextToSize(`${photo.description} [${photo.keterangan}]`, cardW - 6);
             doc.text(descLines.slice(0, 2), gx + 3, gy + 10);
 
+            const boxX = gx + 4;
+            const boxY = gy + 16.5;
+            const boxW = cardW - 8;
+            const boxH = cardH - 20;
+
+            // Crisp white frame around the evidence image
+            doc.setFillColor(255, 255, 255);
+            doc.setDrawColor(226, 232, 240);
+            doc.rect(boxX, boxY, boxW, boxH, 'FD');
+
             try {
-              doc.addImage(photo.dataUrl, 'JPEG', gx + 4, gy + 17, cardW - 8, cardH - 21, undefined, 'FAST');
+              const natW = photo.width || 800;
+              const natH = photo.height || 600;
+              const scale = Math.min((boxW - 2) / natW, (boxH - 2) / natH);
+              const drawW = natW * scale;
+              const drawH = natH * scale;
+              const drawX = boxX + (boxW - drawW) / 2;
+              const drawY = boxY + (boxH - drawH) / 2;
+              doc.addImage(photo.dataUrl, photo.format, drawX, drawY, drawW, drawH, undefined, 'FAST');
             } catch {
               // ignore unrenderable image format
             }
@@ -551,7 +628,7 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
               gx = margin + cardW + 8;
             } else {
               gx = margin;
-              gy += cardH + 6;
+              gy += cardH + 5;
             }
           });
         }
@@ -561,8 +638,19 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_|_$/g, '');
-      doc.save(`${safeFileName || 'laporan_operasional'}_${new Date().toISOString().split('T')[0]}.pdf`);
-      notify('File PDF Laporan Operasional berhasil diunduh.');
+      const finalFileName = `${safeFileName || 'laporan_operasional'}_${new Date().toISOString().split('T')[0]}.pdf`;
+      const result = await exportPdfCrossPlatform(doc, finalFileName);
+      setReadyPdf((prev) => {
+        if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+        return result;
+      });
+      setShowInlinePdfPreview(false);
+      if (result.isMobileOrAndroid) {
+        setShowPdfOptionsModal(true);
+        notify('PDF siap diunduh atau dibagikan.');
+      } else {
+        notify('File PDF Laporan Operasional berhasil diunduh.');
+      }
     } catch (err) {
       console.error('PDF export failed:', err);
       notify('Gagal membuat file PDF.');
@@ -571,13 +659,27 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
     }
   };
 
+  const closePdfModal = () => {
+    setShowPdfOptionsModal(false);
+    setShowInlinePdfPreview(false);
+  };
+
   return (
     <div className="space-y-6">
       {/* Toast Notice */}
       {statusMessage && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-bold">
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-3 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-bold">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{statusMessage}</span>
+          {readyPdf && (
+            <button
+              type="button"
+              onClick={() => setShowPdfOptionsModal(true)}
+              className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold cursor-pointer"
+            >
+              Opsi HP / Bagikan
+            </button>
+          )}
         </div>
       )}
 
@@ -666,7 +768,7 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
           <div className="border-b-2 border-[#1e3a8a] pb-5 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
             <div>
               <span className="text-[10px] font-bold text-[#1e3a8a] tracking-widest uppercase block mb-1">
-                PT SAPTA MANUNGGAL KARYA · DIVISI ME
+                PT SAPTA MANUNGGAL KARYA
               </span>
               <h1 className="text-xl sm:text-2xl font-black text-slate-900 uppercase tracking-tight">
                 Live Working Paper — {reportTitle || 'LAPORAN OPERASIONAL'}
@@ -763,7 +865,7 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
                 {reportTitle || 'LAPORAN OPERASIONAL'}
               </div>
               <div className="text-[11px] text-blue-100 mt-0.5">
-                PT SAPTA MANUNGGAL KARYA - DIVISI ME · Dicetak:{' '}
+                PT SAPTA MANUNGGAL KARYA · Dicetak:{' '}
                 {new Date().toLocaleDateString('id-ID', {
                   day: '2-digit',
                   month: 'long',
@@ -891,12 +993,12 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setPreviewGallery({ item, activeIdx: pIdx })}
-                            className="w-full h-44 bg-white border border-slate-200 rounded-lg overflow-hidden flex items-center justify-center cursor-pointer"
+                            className="w-full min-h-[14rem] bg-white border border-slate-200 rounded-lg p-2 overflow-hidden flex items-center justify-center cursor-pointer"
                           >
                             <img
                               src={url}
                               alt={`Lampiran No. ${no} Foto ${pIdx + 1}`}
-                              className="w-full h-full object-contain"
+                              className="max-w-full max-h-[26rem] w-auto h-auto object-contain rounded"
                             />
                           </button>
                         </div>
@@ -1530,12 +1632,12 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
                     {photoUrls.map((url, idx) => (
                       <div
                         key={idx}
-                        className="relative group aspect-square rounded-xl overflow-hidden border border-slate-700 bg-slate-900"
+                        className="relative group aspect-square rounded-xl overflow-hidden border border-slate-700 bg-slate-950 flex items-center justify-center p-1"
                       >
                         <img
                           src={url}
                           alt={`Bukti ${idx + 1}`}
-                          className="w-full h-full object-cover"
+                          className="max-w-full max-h-full object-contain rounded"
                         />
                         <button
                           type="button"
@@ -1703,6 +1805,114 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl cursor-pointer"
               >
                 Ya, Hapus Semua Terpilih
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Download / Share PDF untuk Android & HP */}
+      {showPdfOptionsModal && readyPdf && (
+        <div className="fixed inset-0 z-[70] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold text-white">
+                    PDF Laporan Operasional Siap
+                  </h3>
+                  <p className="text-[11px] text-slate-400 font-mono break-all">
+                    {readyPdf.filename} ·{' '}
+                    {readyPdf.sizeBytes >= 1024 * 1024
+                      ? `${(readyPdf.sizeBytes / (1024 * 1024)).toFixed(2)} MB`
+                      : `${Math.max(1, Math.round(readyPdf.sizeBytes / 1024))} KB`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closePdfModal}
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                aria-label="Tutup modal PDF"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Jika unduhan otomatis belum berjalan di aplikasi Android, pilih salah satu tombol di bawah ini untuk mengunduh langsung atau menyimpan/membagikan file PDF ke HP.
+            </p>
+
+            <div className="grid grid-cols-1 gap-2.5">
+              {readyPdf.httpDownloadUrl && (
+                <a
+                  href={readyPdf.httpDownloadUrl}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl shadow-lg shadow-blue-600/20 transition-colors text-center"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Unduh File PDF (Android / Download Manager)</span>
+                </a>
+              )}
+
+              {readyPdf.canShareFile && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const shared = await sharePdfFile(readyPdf.file, readyPdf.filename);
+                    if (shared) {
+                      notify('Menu Bagikan / Simpan Android dibuka.');
+                    } else {
+                      notify('Fitur bagikan tidak tersedia di perangkat ini.');
+                    }
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm rounded-xl shadow-lg shadow-emerald-600/20 transition-colors cursor-pointer"
+                >
+                  <Share2 className="w-4 h-4 shrink-0" />
+                  <span>Bagikan / Simpan ke Files, WhatsApp, Drive</span>
+                </button>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowInlinePdfPreview((prev) => !prev)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-bold text-xs rounded-xl cursor-pointer"
+                >
+                  <Eye className="w-4 h-4 shrink-0" />
+                  <span>{showInlinePdfPreview ? 'Tutup Preview' : 'Lihat Preview PDF'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => triggerAnchorDownload(readyPdf.blobUrl, readyPdf.filename)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-xs rounded-xl cursor-pointer"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Unduh Offline</span>
+                </button>
+              </div>
+            </div>
+
+            {showInlinePdfPreview && (
+              <div className="border border-slate-700 rounded-xl overflow-hidden bg-white">
+                <iframe
+                  title="Preview PDF Laporan Operasional"
+                  src={readyPdf.httpInlineUrl || readyPdf.blobUrl}
+                  className="w-full h-96"
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end pt-1 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={closePdfModal}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                Tutup
               </button>
             </div>
           </div>
