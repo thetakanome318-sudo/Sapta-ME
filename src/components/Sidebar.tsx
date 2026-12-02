@@ -32,16 +32,20 @@ import {
   Wallet,
   Layers,
   Calculator,
-  ClipboardCheck
+  ClipboardCheck,
+  PenTool
 } from 'lucide-react';
 import { UserAccount } from '../types';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { APP_THEME_PRESETS, AppColorTheme } from '../utils/themePresets';
 
 interface SidebarProps {
   activeTab: string;
   setActiveTab: (tab: string) => void;
   darkMode: boolean;
   setDarkMode: (val: boolean) => void;
+  colorTheme?: AppColorTheme;
+  setColorTheme?: (theme: AppColorTheme) => void;
   totalWorkersOnSite: number;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
@@ -54,6 +58,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   setActiveTab,
   darkMode,
   setDarkMode,
+  colorTheme = 'cobalt',
+  setColorTheme,
   totalWorkersOnSite,
   sidebarOpen,
   setSidebarOpen,
@@ -107,6 +113,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ]
     },
     { id: 'map-maker', label: 'Map Maker (Offline)', icon: MapPin },
+    { id: 'asbuilt-drawing', label: 'As-Built Drawing', icon: PenTool },
     { 
       id: 'warehouse', 
       label: 'Gudang / Stock', 
@@ -173,7 +180,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id === 'operasional-pm-laporan' ||
       id === 'perhitungan-manual' ||
       id === 'alokasi-material' ||
-      id === 'pengambilan-material'
+      id === 'pengambilan-material' ||
+      id === 'asbuilt-drawing'
     ) {
       return true;
     }
@@ -192,21 +200,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       {/* Sidebar Container */}
-      <aside className={`fixed inset-y-0 left-0 z-50 w-72 bg-slate-900 text-slate-100 flex flex-col border-r border-slate-800 transition-transform duration-300 ease-in-out lg:translate-x-0 ${
+      <aside className={`fixed inset-y-0 left-0 z-50 w-72 app-sidebar-surface text-slate-100 flex flex-col border-r transition-transform duration-300 ease-in-out lg:translate-x-0 ${
         sidebarOpen ? 'translate-x-0' : '-translate-x-full'
       }`}>
-        {/* User Profile & Logout Header (Replaces Divisi ME) */}
-        <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+        {/* User Profile & Logout Header */}
+        <div className="p-4 border-b border-white/10 flex items-center justify-between">
           {currentUser ? (
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-amber-400 text-slate-950 font-bold flex items-center justify-center text-sm shrink-0 shadow-md shadow-amber-400/20">
+              <div
+                className="w-9 h-9 rounded-xl font-bold flex items-center justify-center text-sm shrink-0 shadow-md"
+                style={{
+                  backgroundColor: 'var(--app-accent)',
+                  color: 'var(--app-accent-fg)',
+                  boxShadow: '0 6px 16px -4px var(--app-accent-shadow)',
+                }}
+              >
                 {currentUser.name.charAt(0)}
               </div>
               <div className="flex flex-col min-w-0">
                 <span className="text-sm font-bold text-white truncate leading-tight">
                   {currentUser.name}
                 </span>
-                <span className="text-[10px] font-mono font-bold text-amber-400 truncate">
+                <span
+                  className="text-[11px] font-mono font-semibold truncate"
+                  style={{ color: 'var(--app-sidebar-icon)' }}
+                >
                   {currentUser.role}
                 </span>
               </div>
@@ -219,7 +237,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {onLogout && (
               <button
                 onClick={onLogout}
-                className="p-2 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition-colors"
+                className="p-2 text-slate-400 hover:text-rose-400 hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
                 title="Keluar / Logout"
               >
                 <LogOut className="w-4 h-4" />
@@ -227,7 +245,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
             <button
               onClick={() => setSidebarOpen(false)}
-              className="lg:hidden p-2 text-slate-400 hover:text-white rounded-lg"
+              className="lg:hidden p-2 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+              aria-label="Tutup Menu"
             >
               <X className="w-5 h-5" />
             </button>
@@ -269,23 +288,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         setSidebarOpen(false);
                       }
                     }}
-                    className={`w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl text-xs font-semibold transition-all ${
+                    className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                       isParentActive
-                        ? 'bg-amber-400 text-slate-950 shadow-md shadow-amber-400/20 font-bold'
-                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        ? 'app-accent-btn font-bold'
+                        : 'text-slate-300 hover:bg-white/8 hover:text-white hover:translate-x-0.5'
                     }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <IconComponent className={`w-4 h-4 shrink-0 ${isParentActive ? 'text-slate-950' : 'text-amber-400'}`} />
+                    <div className="flex items-center gap-3 min-w-0">
+                      <IconComponent
+                        className="w-4 h-4 shrink-0"
+                        style={!isParentActive ? { color: 'var(--app-sidebar-icon)' } : undefined}
+                      />
                       <span className="truncate">{item.label}</span>
                     </div>
                     {hasSubItems && (
-                      isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />
+                      isExpanded ? <ChevronUp className="w-3.5 h-3.5 shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 shrink-0" />
                     )}
                   </button>
 
                   {hasSubItems && isExpanded && (
-                    <div className="pl-9 space-y-1">
+                    <div className="pl-8 space-y-1">
                       {allowedSubItems.map((sub) => {
                         const SubIcon = sub.icon;
                         const isSubActive = activeTab === sub.id;
@@ -296,11 +318,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               setActiveTab(sub.id);
                               setSidebarOpen(false);
                             }}
-                            className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-[11px] font-medium transition-all ${
+                            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
                               isSubActive
-                                ? 'text-amber-400 bg-slate-800 font-bold'
-                                : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50'
+                                ? 'bg-white/12 font-bold text-white'
+                                : 'text-slate-400 hover:text-slate-100 hover:bg-white/6'
                             }`}
+                            style={isSubActive ? { color: 'var(--app-sidebar-icon)' } : undefined}
                           >
                             <SubIcon className="w-3.5 h-3.5 shrink-0" />
                             <span className="truncate">{sub.label}</span>
@@ -314,37 +337,60 @@ export const Sidebar: React.FC<SidebarProps> = ({
             })}
         </nav>
 
-        {/* Bottom Actions (Online Sync Cloud & Theme Toggle) */}
-        <div className="p-4 border-t border-slate-800 bg-slate-950/40">
-          <div className="flex items-center justify-between">
+        {/* Bottom Interactive Theme Palette & Sync Bar */}
+        <div className="p-3.5 border-t border-white/10 bg-black/20 space-y-3">
+          {setColorTheme && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-300">Tema Warna</span>
+              <div className="flex items-center gap-1.5">
+                {APP_THEME_PRESETS.map((preset) => {
+                  const selected = colorTheme === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setColorTheme(preset.id)}
+                      title={`${preset.name} — ${preset.subtitle}`}
+                      aria-label={`Pilih tema ${preset.name}`}
+                      className={`w-5 h-5 rounded-full transition-transform cursor-pointer border ${
+                        selected
+                          ? 'scale-115 ring-2 ring-white border-white shadow-md'
+                          : 'border-white/30 opacity-80 hover:opacity-100 hover:scale-110'
+                      }`}
+                      style={{
+                        background: `linear-gradient(135deg, ${preset.swatchPrimary} 0%, ${preset.swatchGlow} 100%)`,
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2">
             <div
               className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold ${
                 isOnline
-                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
-                  : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                  ? 'bg-emerald-500/12 border-emerald-400/25 text-emerald-300'
+                  : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
               }`}
             >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'
-                }`}
-              />
               <span>{isOnline ? 'Online Sync Cloud' : 'Offline Mode (Lokal)'}</span>
             </div>
 
             <button
               onClick={() => setDarkMode(!darkMode)}
-              className="p-2 text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors flex items-center gap-1.5 text-xs font-medium"
-              title="Toggle Dark Mode"
+              className="px-2.5 py-1.5 text-slate-200 hover:text-white bg-white/10 hover:bg-white/15 rounded-lg transition-colors flex items-center gap-1.5 text-xs font-medium cursor-pointer shrink-0 whitespace-nowrap"
+              title="Ubah Mode Terang / Gelap"
             >
               {darkMode ? (
                 <>
-                  <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  <Sun className="w-3.5 h-3.5 text-amber-300" />
                   <span>Terang</span>
                 </>
               ) : (
                 <>
-                  <Moon className="w-3.5 h-3.5 text-slate-300" />
+                  <Moon className="w-3.5 h-3.5 text-sky-300" />
                   <span>Gelap</span>
                 </>
               )}

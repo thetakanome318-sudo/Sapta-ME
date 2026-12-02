@@ -28,7 +28,8 @@ import {
   OperationalPmItem,
   ManualJobCalculation,
   MaterialAllocationSheet,
-  MaterialPickupRecord
+  MaterialPickupRecord,
+  AsbuiltDrawingSheet
 } from '../types';
 import { 
   INITIAL_SPBJ_CONTRACTS, 
@@ -45,7 +46,8 @@ import {
   INITIAL_OPERATIONAL_PM_ITEMS,
   INITIAL_MANUAL_JOB_CALCULATIONS,
   INITIAL_MATERIAL_ALLOCATIONS,
-  INITIAL_MATERIAL_PICKUPS
+  INITIAL_MATERIAL_PICKUPS,
+  INITIAL_ASBUILT_DRAWINGS
 } from '../data/mockData';
 
 // Helper to sanitize Firestore document data (remove undefined)
@@ -987,3 +989,102 @@ export async function deleteMaterialPickup(id: string) {
     handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
   }
 }
+
+// 21. As-Built Drawings (Gambar Pelaksanaan CAD + Etiket + Legenda)
+const ASBUILT_DRAWINGS_SEEDED_KEY = 'sm_asbuilt_drawings_seeded_v1';
+
+function sanitizeAsbuiltDrawing(sheet: AsbuiltDrawingSheet): AsbuiltDrawingSheet {
+  return {
+    id: (sheet.id || `ABD-${Date.now()}`).slice(0, 128),
+    sheetTitle: (sheet.sheetTitle || 'As-Built Drawing Baru').slice(0, 300),
+    spbjId: sheet.spbjId ? sheet.spbjId.slice(0, 128) : undefined,
+    spbjNumber: sheet.spbjNumber ? sheet.spbjNumber.slice(0, 128) : undefined,
+    companyName: (sheet.companyName ?? 'PT. SAPTA MANUNGGAL KARYA').slice(0, 200),
+    companyAddress: (sheet.companyAddress ?? 'Jl.Passo Indah Blok C1/15').slice(0, 300),
+    companyCity: (sheet.companyCity ?? 'AMBON').slice(0, 120),
+    showLogo: sheet.showLogo !== false,
+    drawingTitle: (sheet.drawingTitle ?? '').slice(0, 300),
+    locationName: (sheet.locationName ?? '').slice(0, 200),
+    drawnBy: (sheet.drawnBy ?? '').slice(0, 150),
+    checkedBy: (sheet.checkedBy ?? '').slice(0, 150),
+    approvedBy: (sheet.approvedBy ?? '').slice(0, 150),
+    drawingDate: (sheet.drawingDate ?? '').slice(0, 64),
+    northAngle: Math.max(-360, Math.min(360, Number(sheet.northAngle) || 0)),
+    northLabel: (sheet.northLabel ?? 'U').slice(0, 16),
+    canvasWidth: Math.max(200, Math.min(5000, Number(sheet.canvasWidth) || 1000)),
+    canvasHeight: Math.max(200, Math.min(5000, Number(sheet.canvasHeight) || 760)),
+    nodes: (sheet.nodes || []).slice(0, 300),
+    lines: (sheet.lines || []).slice(0, 400),
+    stays: (sheet.stays || []).slice(0, 300),
+    annotations: (sheet.annotations || []).slice(0, 200),
+    legendItems: (sheet.legendItems || []).slice(0, 50),
+    updatedAt: (sheet.updatedAt || new Date().toISOString().split('T')[0]).slice(0, 32),
+    createdBy: sheet.createdBy ? sheet.createdBy.slice(0, 128) : undefined,
+    notes: sheet.notes ? sheet.notes.slice(0, 1000) : undefined,
+  };
+}
+
+export function subscribeAsbuiltDrawings(callback: (data: AsbuiltDrawingSheet[]) => void) {
+  const path = 'asbuiltDrawings';
+  return onSnapshot(
+    collection(db, path),
+    async (snapshot) => {
+      if (snapshot.empty) {
+        let alreadySeeded = false;
+        try {
+          alreadySeeded = localStorage.getItem(ASBUILT_DRAWINGS_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
+        }
+
+        if (!alreadySeeded) {
+          try {
+            localStorage.setItem(ASBUILT_DRAWINGS_SEEDED_KEY, '1');
+            const batch = writeBatch(db);
+            INITIAL_ASBUILT_DRAWINGS.forEach((item) => {
+              batch.set(doc(db, path, item.id), cleanData(sanitizeAsbuiltDrawing(item)));
+            });
+            await batch.commit();
+            callback(INITIAL_ASBUILT_DRAWINGS);
+            return;
+          } catch (err) {
+            console.warn('Seed AsbuiltDrawings failed:', err);
+          }
+        }
+
+        callback([]);
+        return;
+      }
+
+      try {
+        localStorage.setItem(ASBUILT_DRAWINGS_SEEDED_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      const items: AsbuiltDrawingSheet[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as AsbuiltDrawingSheet));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function upsertAsbuiltDrawing(sheet: AsbuiltDrawingSheet) {
+  const path = 'asbuiltDrawings';
+  const sanitized = sanitizeAsbuiltDrawing(sheet);
+  try {
+    await setDoc(doc(db, path, sanitized.id), cleanData(sanitized));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${sanitized.id}`);
+  }
+}
+
+export async function deleteAsbuiltDrawing(id: string) {
+  const path = 'asbuiltDrawings';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
+  }
+}
+

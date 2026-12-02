@@ -46,22 +46,25 @@ export const BopSubmenuBar: React.FC<BopSubmenuBarProps> = ({ activeTab, setActi
   ];
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 mb-6 shadow-xl">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between px-2 pb-2.5 mb-2.5 border-b border-slate-800/80 gap-2">
+    <div className="app-sidebar-surface border rounded-2xl p-3 mb-6 shadow-xl">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between px-2 pb-2.5 mb-2.5 border-b border-white/10 gap-2">
         <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-amber-400/10 border border-amber-400/20 text-amber-400">
+          <div className="p-1.5 rounded-lg bg-white/10 border border-white/15" style={{ color: 'var(--app-sidebar-icon)' }}>
             <DollarSign className="w-4 h-4" />
           </div>
           <div>
-            <h4 className="text-xs font-black text-white uppercase tracking-wider flex items-center gap-1.5">
+            <h4 className="text-xs font-extrabold text-white uppercase tracking-wider flex items-center gap-1.5">
               Menu Utama: BOP (Biaya Operasional Proyek)
             </h4>
-            <p className="text-[10px] text-slate-400 font-medium">
-              Pilihan kategori biaya operasional & keuangan lapangan:
+            <p className="text-[11px] text-slate-300 font-medium">
+              Pilihan kategori biaya operasional &amp; keuangan lapangan:
             </p>
           </div>
         </div>
-        <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-full bg-slate-800 text-amber-400 border border-slate-700/60 shrink-0">
+        <span
+          className="text-[11px] font-mono font-bold shrink-0"
+          style={{ color: 'var(--app-sidebar-icon)' }}
+        >
           5 Kategori Tersedia
         </span>
       </div>
@@ -80,23 +83,26 @@ export const BopSubmenuBar: React.FC<BopSubmenuBarProps> = ({ activeTab, setActi
               onClick={() => setActiveTab(t.id)}
               className={`flex items-start gap-3 p-3 rounded-xl transition-all text-left cursor-pointer ${
                 isActive
-                  ? 'bg-amber-400 text-slate-950 font-black shadow-lg shadow-amber-400/20 ring-2 ring-amber-400 scale-[1.01]'
-                  : 'bg-slate-950/70 hover:bg-slate-800/90 text-slate-300 hover:text-white border border-slate-800'
+                  ? 'app-accent-btn font-bold scale-[1.01]'
+                  : 'bg-black/25 hover:bg-white/10 text-slate-300 hover:text-white border border-white/10'
               }`}
             >
-              <div className={`p-2 rounded-lg shrink-0 mt-0.5 ${
-                isActive ? 'bg-slate-950 text-amber-400' : 'bg-slate-800 text-amber-400 border border-slate-700/60'
-              }`}>
+              <div
+                className={`p-2 rounded-lg shrink-0 mt-0.5 ${
+                  isActive ? 'bg-black/20 text-current' : 'bg-white/10 border border-white/10'
+                }`}
+                style={!isActive ? { color: 'var(--app-sidebar-icon)' } : undefined}
+              >
                 <Icon className="w-4 h-4" />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <span className="text-xs font-extrabold truncate">{t.label}</span>
                 </div>
-                <div className={`text-[10px] font-medium truncate mt-0.5 ${isActive ? 'text-slate-900 font-semibold' : 'text-slate-400'}`}>
+                <div className={`text-[10px] font-medium truncate mt-0.5 ${isActive ? 'opacity-90 font-semibold' : 'text-slate-400'}`}>
                   {t.shortTitle}
                 </div>
-                <div className={`text-[9px] truncate mt-0.5 ${isActive ? 'text-slate-950/80 font-bold' : 'text-slate-500'}`}>
+                <div className={`text-[9px] truncate mt-0.5 ${isActive ? 'opacity-80' : 'text-slate-400/80'}`}>
                   {t.desc}
                 </div>
               </div>

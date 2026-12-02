@@ -21,9 +21,10 @@ import {
   INITIAL_OPERATIONAL_PM_ITEMS,
   INITIAL_MANUAL_JOB_CALCULATIONS,
   INITIAL_MATERIAL_ALLOCATIONS,
-  INITIAL_MATERIAL_PICKUPS
+  INITIAL_MATERIAL_PICKUPS,
+  INITIAL_ASBUILT_DRAWINGS
 } from './data/mockData';
-import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord } from './types';
+import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet } from './types';
 import { testFirestoreConnection } from './firebase';
 import {
   subscribeSpbjContracts,
@@ -67,7 +68,10 @@ import {
   deleteMaterialAllocation,
   subscribeMaterialPickups,
   upsertMaterialPickup,
-  deleteMaterialPickup
+  deleteMaterialPickup,
+  subscribeAsbuiltDrawings,
+  upsertAsbuiltDrawing,
+  deleteAsbuiltDrawing
 } from './services/firestoreSync';
 
 import { Sidebar } from './components/Sidebar';
@@ -109,10 +113,23 @@ import { MapMakerView } from './components/MapMakerView';
 import { ManualCalculationView } from './components/ManualCalculationView';
 import { MaterialAllocationView } from './components/MaterialAllocationView';
 import { MaterialPickupView } from './components/MaterialPickupView';
+import { AsbuiltDrawingView } from './components/AsbuiltDrawingView';
+import {
+  AppColorTheme,
+  COLOR_THEME_STORAGE_KEY,
+  getSavedColorTheme,
+} from './utils/themePresets';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>('spbj');
-  const [darkMode, setDarkMode] = useState<boolean>(false);
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sm_dark_mode_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [colorTheme, setColorTheme] = useState<AppColorTheme>(getSavedColorTheme);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
 
   // User Authentication & Management State (persisted locally for offline field resumption)
@@ -235,6 +252,18 @@ export default function App() {
     }
     return INITIAL_MATERIAL_PICKUPS;
   });
+  const [asbuiltDrawings, setAsbuiltDrawings] = useState<AsbuiltDrawingSheet[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_asbuilt_drawings_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return INITIAL_ASBUILT_DRAWINGS;
+  });
   const [locationTags, setLocationTags] = useState<LocationTag[]>([]);
   const [selectedSummarySpbjId, setSelectedSummarySpbjId] = useState<string>('');
 
@@ -250,14 +279,28 @@ export default function App() {
     return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
   }, []);
 
-  // Dark Mode Sync
+  // Dark Mode & Color Theme Sync
   useEffect(() => {
     if (darkMode) {
       document.documentElement.classList.add('dark');
     } else {
       document.documentElement.classList.remove('dark');
     }
+    try {
+      localStorage.setItem('sm_dark_mode_v1', String(darkMode));
+    } catch {
+      // ignore storage errors
+    }
   }, [darkMode]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', colorTheme);
+    try {
+      localStorage.setItem(COLOR_THEME_STORAGE_KEY, colorTheme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [colorTheme]);
 
   // Real-time Firestore Cloud Sync across all devices (Desktop, Mobile, etc.)
   useEffect(() => {
@@ -375,6 +418,17 @@ export default function App() {
       }
     });
 
+    const unsubAsbuiltDrawings = subscribeAsbuiltDrawings((data) => {
+      if (data) {
+        setAsbuiltDrawings(data);
+        try {
+          localStorage.setItem('sm_asbuilt_drawings_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
+    });
+
     return () => {
       unsubSpbj();
       unsubBoq();
@@ -393,6 +447,7 @@ export default function App() {
       unsubManualCalc();
       unsubMaterialAlloc();
       unsubMaterialPickups();
+      unsubAsbuiltDrawings();
     };
   }, []);
 
@@ -425,7 +480,8 @@ export default function App() {
         activeTab === 'operasional-pm-laporan' ||
         activeTab === 'perhitungan-manual' ||
         activeTab === 'alokasi-material' ||
-        activeTab === 'pengambilan-material'
+        activeTab === 'pengambilan-material' ||
+        activeTab === 'asbuilt-drawing'
       ) {
         return;
       }
@@ -794,6 +850,41 @@ export default function App() {
     );
   };
 
+  // As-Built Drawing Actions (Cloud Synchronized)
+  const syncAsbuiltDrawingsCache = (next: AsbuiltDrawingSheet[]) => {
+    try {
+      localStorage.setItem('sm_asbuilt_drawings_cache_v1', JSON.stringify(next));
+      localStorage.setItem('sm_asbuilt_drawings_seeded_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleUpsertAsbuiltDrawing = (sheet: AsbuiltDrawingSheet) => {
+    setAsbuiltDrawings((prev) => {
+      const exists = prev.some((d) => d.id === sheet.id);
+      const next = exists
+        ? prev.map((d) => (d.id === sheet.id ? sheet : d))
+        : [sheet, ...prev];
+      syncAsbuiltDrawingsCache(next);
+      return next;
+    });
+    upsertAsbuiltDrawing(sheet).catch((err) =>
+      console.error('Upsert AsbuiltDrawing error:', err)
+    );
+  };
+
+  const handleDeleteAsbuiltDrawing = (id: string) => {
+    setAsbuiltDrawings((prev) => {
+      const next = prev.filter((d) => d.id !== id);
+      syncAsbuiltDrawingsCache(next);
+      return next;
+    });
+    deleteAsbuiltDrawing(id).catch((err) =>
+      console.error('Delete AsbuiltDrawing error:', err)
+    );
+  };
+
   // Actions
   const handleSelectProject = (projectId: string) => {
     setActiveTab('monitoring-pekerjaan');
@@ -888,7 +979,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors font-sans flex relative">
+    <div className="min-h-screen app-canvas-bg text-slate-900 dark:text-slate-100 transition-colors font-sans flex relative">
       {mapsQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm w-full absolute left-0 right-0">
           <span>
@@ -910,7 +1001,7 @@ export default function App() {
         <img
           src="/assets/aistudio/PZsH67UeSd8OhBsKh3il_1675658409_b5435da7.jpeg"
           alt=""
-          className="w-full h-full object-cover object-top opacity-[0.035] dark:opacity-[0.045] filter grayscale"
+          className="w-full h-full object-cover object-top opacity-[0.025] dark:opacity-[0.04] filter grayscale"
         />
       </div>
 
@@ -920,6 +1011,8 @@ export default function App() {
         setActiveTab={setActiveTab}
         darkMode={darkMode}
         setDarkMode={setDarkMode}
+        colorTheme={colorTheme}
+        setColorTheme={setColorTheme}
         totalWorkersOnSite={totalWorkersOnSite}
         sidebarOpen={sidebarOpen}
         setSidebarOpen={setSidebarOpen}
@@ -928,13 +1021,17 @@ export default function App() {
       />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col lg:pl-72 min-w-0">
+      <div className="flex-1 flex flex-col lg:pl-72 min-w-0 relative z-10">
         <Header
           activeTab={activeTab}
           totalWorkersOnSite={totalWorkersOnSite}
           setSidebarOpen={setSidebarOpen}
           currentUser={currentUser}
           onLogout={handleLogout}
+          darkMode={darkMode}
+          setDarkMode={setDarkMode}
+          colorTheme={colorTheme}
+          setColorTheme={setColorTheme}
         />
 
         <main className="flex-1 w-full px-4 sm:px-6 pt-6 pb-16">
@@ -1275,6 +1372,16 @@ export default function App() {
 
           {activeTab === 'map-maker' && (
             <MapMakerView spbjList={spbjContracts} locationTags={locationTags} />
+          )}
+
+          {activeTab === 'asbuilt-drawing' && (
+            <AsbuiltDrawingView
+              drawings={asbuiltDrawings}
+              spbjList={spbjContracts}
+              currentUser={currentUser}
+              onUpsertDrawing={handleUpsertAsbuiltDrawing}
+              onDeleteDrawing={handleDeleteAsbuiltDrawing}
+            />
           )}
 
           {activeTab === 'equipment' && (

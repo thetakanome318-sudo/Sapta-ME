@@ -10,7 +10,7 @@ export const PWAInstallButton: React.FC = () => {
   return (
     <button
       onClick={promptInstall}
-      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs shadow-sm transition-all active:scale-95"
+      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl app-accent-btn font-bold text-xs cursor-pointer whitespace-nowrap shrink-0"
       title="Install aplikasi ke perangkat agar dapat dibuka cepat & offline"
     >
       <Download className="w-3.5 h-3.5" />

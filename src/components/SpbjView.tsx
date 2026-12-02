@@ -228,20 +228,29 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
       {/* Title Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <FileText className="w-6 h-6 text-amber-500" />
-            <span>Daftar SPBJ Kontrak & Rangkuman 360°</span>
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
+            <span
+              className="w-9 h-9 rounded-xl app-accent-soft border flex items-center justify-center shrink-0"
+              aria-hidden="true"
+            >
+              <FileText className="w-5 h-5" />
+            </span>
+            <span>Daftar SPBJ Kontrak &amp; Rangkuman 360°</span>
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
             Manajemen Surat Perjanjian Barang dan Jasa (SPBJ) PLN dan konsolidasi rangkuman seluruh inputan terkait per SPBJ.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex bg-slate-200 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold">
+          <div className="flex bg-slate-200/80 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700/80">
             <button
               onClick={() => setViewMode('table')}
-              className={`px-3 py-1.5 rounded-lg transition-colors ${viewMode === 'table' ? 'bg-amber-400 text-slate-950 font-bold shadow-xs' : 'text-slate-600 dark:text-slate-300'}`}
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                viewMode === 'table'
+                  ? 'app-accent-btn font-bold'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
             >
               Tabel SPBJ ({spbjList.length})
             </button>
@@ -250,7 +259,11 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
                 if (!selectedSummarySpbjId && spbjList.length > 0) setSelectedSummarySpbjId(spbjList[0].id);
                 setViewMode('summary');
               }}
-              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${viewMode === 'summary' ? 'bg-amber-400 text-slate-950 font-bold shadow-xs' : 'text-slate-600 dark:text-slate-300'}`}
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                viewMode === 'summary'
+                  ? 'app-accent-btn font-bold'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
             >
               <Layers className="w-3.5 h-3.5" />
               <span>Rangkuman 360° SPBJ</span>
@@ -259,10 +272,10 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
 
           <button
             onClick={() => setShowForm(!showForm)}
-            className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-xl shadow-sm shadow-amber-400/20 transition-colors"
+            className="flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl app-accent-btn cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
-            <span>{showForm ? 'Tutup Menu Input' : '+ Input SPBJ Baru'}</span>
+            <span>{showForm ? 'Tutup Menu Input' : 'Input SPBJ Baru'}</span>
           </button>
         </div>
       </div>
@@ -290,55 +303,135 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
       ) : (
         <>
 
-      {/* Stats Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-xs text-slate-500 dark:text-slate-400 block">Total SPBJ</span>
-            <span className="text-2xl font-bold font-mono text-slate-900 dark:text-white tabular-nums">
-              {spbjList.length} Kontrak
-            </span>
+      {/* Interactive KPI Filter Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <button
+          type="button"
+          onClick={() => setStatusFilter('all')}
+          className={`text-left bg-white dark:bg-slate-900 p-4 rounded-xl border shadow-xs app-interactive-card cursor-pointer ${
+            statusFilter === 'all'
+              ? 'app-accent-soft ring-2 ring-[var(--app-accent)]'
+              : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                Total SPBJ
+              </span>
+              <span className="text-2xl font-bold font-mono text-slate-900 dark:text-white tabular-nums mt-0.5 block">
+                {spbjList.length} Kontrak
+              </span>
+            </div>
+            <div className="w-10 h-10 rounded-xl app-accent-soft border flex items-center justify-center shrink-0">
+              <FileText className="w-5 h-5" />
+            </div>
           </div>
-          <FileText className="w-8 h-8 text-amber-500/20" />
-        </div>
+          <div className="mt-3 h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{ width: '100%', backgroundColor: 'var(--app-accent)' }}
+            />
+          </div>
+        </button>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-xs text-slate-500 dark:text-slate-400 block">Kontrak Aktif</span>
-            <span className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
-              {activeCount}
-            </span>
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === 'active' ? 'all' : 'active')}
+          className={`text-left bg-white dark:bg-slate-900 p-4 rounded-xl border shadow-xs app-interactive-card cursor-pointer ${
+            statusFilter === 'active'
+              ? 'border-emerald-500 ring-2 ring-emerald-500/40 bg-emerald-50/50 dark:bg-emerald-950/20'
+              : 'border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-800'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                Kontrak Aktif
+              </span>
+              <span className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5 block">
+                {activeCount}
+              </span>
+            </div>
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
           </div>
-          <CheckCircle2 className="w-8 h-8 text-emerald-500/20" />
-        </div>
+          <div className="mt-3 h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+              style={{ width: `${spbjList.length ? (activeCount / spbjList.length) * 100 : 0}%` }}
+            />
+          </div>
+        </button>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-xs text-slate-500 dark:text-slate-400 block">Mendekati Expired (&lt; 30 Hari)</span>
-            <span className="text-2xl font-bold font-mono text-amber-600 dark:text-amber-400 tabular-nums">
-              {warningCount}
-            </span>
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === 'warning' ? 'all' : 'warning')}
+          className={`text-left bg-white dark:bg-slate-900 p-4 rounded-xl border shadow-xs app-interactive-card cursor-pointer ${
+            statusFilter === 'warning'
+              ? 'border-amber-500 ring-2 ring-amber-500/40 bg-amber-50/50 dark:bg-amber-950/20'
+              : 'border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-800'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                Mendekati Expired (&lt; 30 Hari)
+              </span>
+              <span className="text-2xl font-bold font-mono text-amber-600 dark:text-amber-400 tabular-nums mt-0.5 block">
+                {warningCount}
+              </span>
+            </div>
+            <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <Clock className="w-5 h-5" />
+            </div>
           </div>
-          <Clock className="w-8 h-8 text-amber-500/20" />
-        </div>
+          <div className="mt-3 h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-amber-500 transition-all duration-300"
+              style={{ width: `${spbjList.length ? (warningCount / spbjList.length) * 100 : 0}%` }}
+            />
+          </div>
+        </button>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-xs text-slate-500 dark:text-slate-400 block">Expired / Addendum</span>
-            <span className="text-2xl font-bold font-mono text-rose-600 dark:text-rose-400 tabular-nums">
-              {expiredCount}
-            </span>
+        <button
+          type="button"
+          onClick={() => setStatusFilter(statusFilter === 'expired' ? 'all' : 'expired')}
+          className={`text-left bg-white dark:bg-slate-900 p-4 rounded-xl border shadow-xs app-interactive-card cursor-pointer ${
+            statusFilter === 'expired'
+              ? 'border-rose-500 ring-2 ring-rose-500/40 bg-rose-50/50 dark:bg-rose-950/20'
+              : 'border-slate-200 dark:border-slate-800 hover:border-rose-300 dark:hover:border-rose-800'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                Expired / Addendum
+              </span>
+              <span className="text-2xl font-bold font-mono text-rose-600 dark:text-rose-400 tabular-nums mt-0.5 block">
+                {expiredCount}
+              </span>
+            </div>
+            <div className="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
           </div>
-          <AlertTriangle className="w-8 h-8 text-rose-500/20" />
-        </div>
+          <div className="mt-3 h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-rose-500 transition-all duration-300"
+              style={{ width: `${spbjList.length ? (expiredCount / spbjList.length) * 100 : 0}%` }}
+            />
+          </div>
+        </button>
       </div>
 
       {/* Menu Input SPBJ Form */}
       {showForm && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-amber-400/40 dark:border-amber-500/30 p-6 shadow-md space-y-6">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-[var(--app-accent-border)] p-6 shadow-md space-y-6">
           <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
             <div className="flex items-center gap-2">
-              <FileText className="w-5 h-5 text-amber-500" />
+              <FileText className="w-5 h-5" style={{ color: 'var(--app-accent)' }} />
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 Form Input SPBJ (NO SPBJ, UP3, & Tanggal Akhir Kontrak)
               </h3>
@@ -444,7 +537,7 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-lg shadow-sm"
+                className="px-5 py-2.5 app-accent-btn font-bold rounded-lg cursor-pointer"
               >
                 Simpan Kontrak SPBJ
               </button>
@@ -481,101 +574,130 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
           </select>
         </div>
 
-        <div className="md:col-span-3">
+        <div className="md:col-span-3 flex items-center gap-2">
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+            className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--app-accent)]"
           >
             <option value="all">Semua Status Expiry</option>
             <option value="active">Kontrak Aktif (&gt; 30 Hari)</option>
             <option value="warning">Mendekati Expired (&lt;= 30 Hari)</option>
             <option value="expired">Expired / Addendum</option>
           </select>
+          {(searchQuery || up3Filter !== 'all' || statusFilter !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setUp3Filter('all');
+                setStatusFilter('all');
+              }}
+              className="px-3 py-2 text-xs font-semibold rounded-lg app-accent-soft border whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Reset
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Tabel Monitoring SPBJ - Styled with deep navy header */}
+      {/* Tabel Monitoring SPBJ - Styled with dynamic themed header */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-md">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-[#0B2545] text-white font-bold uppercase tracking-wider text-[11px] border-b border-[#133863]">
-                <th className="p-4 text-center w-16 border-r border-[#133863]">NO</th>
-                <th className="p-4 border-r border-[#133863]">NAMA PEKERJAAN</th>
-                <th className="p-4 border-r border-[#133863]">NO SURAT PERJANJIAN / SPBJ</th>
-                <th className="p-4 border-r border-[#133863]">NILAI KONTRAK</th>
-                <th className="p-4 border-r border-[#133863]">TANGGAL MULAI</th>
-                <th className="p-4 border-r border-[#133863]">TANGGAL AKHIR</th>
+              <tr className="app-table-head text-white font-bold uppercase tracking-wider text-[11px] border-b">
+                <th className="p-4 text-center w-16 border-r">NO</th>
+                <th className="p-4 border-r">NAMA PEKERJAAN</th>
+                <th className="p-4 border-r">NO SURAT PERJANJIAN / SPBJ</th>
+                <th className="p-4 border-r">NILAI KONTRAK</th>
+                <th className="p-4 border-r">TANGGAL MULAI</th>
+                <th className="p-4 border-r">TANGGAL AKHIR</th>
                 <th className="p-4 text-center">STATUS / RANGKUMAN SPBJ</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
-              {filteredSpbj.map((spbj, index) => {
-                const daysLeft = calculateDaysRemaining(spbj.contractEndDate);
+              {filteredSpbj.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="p-10 text-center text-slate-500 dark:text-slate-400">
+                    <div className="max-w-sm mx-auto space-y-2">
+                      <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                        Tidak ada kontrak SPBJ yang sesuai filter
+                      </p>
+                      <p className="text-xs">
+                        Ubah kata kunci pencarian atau tekan tombol Reset untuk menampilkan seluruh data kontrak.
+                      </p>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                filteredSpbj.map((spbj, index) => {
+                  return (
+                    <tr 
+                      key={spbj.id} 
+                      className={`group hover:bg-[var(--app-accent-soft)] transition-colors ${
+                        index % 2 === 1 ? 'bg-slate-50/75 dark:bg-slate-900/50' : 'bg-white dark:bg-slate-900'
+                      }`}
+                    >
+                      <td className="p-4 text-center font-mono font-bold tabular-nums text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800">
+                        {index + 1}
+                      </td>
 
-                return (
-                  <tr 
-                    key={spbj.id} 
-                    className={`hover:bg-amber-50/50 dark:hover:bg-slate-800/60 transition-colors ${
-                      index % 2 === 1 ? 'bg-slate-50/80 dark:bg-slate-900/50' : 'bg-white dark:bg-slate-900'
-                    }`}
-                  >
-                    <td className="p-4 text-center font-mono font-bold text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800">
-                      {index + 1}
-                    </td>
-
-                    <td className="p-4 font-medium text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800 leading-relaxed">
-                      {spbj.projectName}
-                      <span className="block text-[10px] text-amber-600 dark:text-amber-400 font-mono mt-0.5">
-                        UP3: {spbj.up3Name}
-                      </span>
-                    </td>
-
-                    <td className="p-4 font-mono font-bold text-slate-800 dark:text-slate-200 border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
-                      {spbj.spbjNumber}
-                    </td>
-
-                    <td className="p-4 font-mono font-bold text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
-                      {spbj.contractValue}
-                    </td>
-
-                    <td className="p-4 font-mono text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
-                      {formatDateDisplay(spbj.startDate || '2026-08-19')}
-                    </td>
-
-                    <td className="p-4 font-mono font-bold text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
-                      {formatDateDisplay(spbj.contractEndDate)}
-                    </td>
-
-                    <td className="p-4 text-center whitespace-nowrap">
-                      <div className="flex items-center justify-center gap-2">
-                        {getStatusBadge(spbj.contractEndDate, spbj.status)}
-                        
-                        <button
-                          onClick={() => handleOpenSpbjSummary(spbj.id)}
-                          className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-lg text-xs transition-all shadow-xs flex items-center gap-1.5"
-                          title="Lihat Rangkuman Konsolidasi SPBJ ini"
+                      <td className="p-4 font-medium text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800 leading-relaxed">
+                        {spbj.projectName}
+                        <span
+                          className="block text-[11px] font-mono font-semibold mt-0.5"
+                          style={{ color: 'var(--app-accent-text)' }}
                         >
-                          <Layers className="w-3.5 h-3.5 text-slate-950" />
-                          <span>Rangkuman 360°</span>
-                        </button>
+                          UP3: {spbj.up3Name}
+                        </span>
+                      </td>
 
-                        <button
-                          onClick={() => {
-                            setEditingSpbj(spbj);
-                            setEditDateInput(spbj.contractEndDate);
-                          }}
-                          className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded text-[10px] transition-colors border border-slate-700"
-                          title="Perpanjang / Addendum Tanggal Akhir"
-                        >
-                          Addendum
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                      <td className="p-4 font-mono font-bold text-slate-800 dark:text-slate-200 border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
+                        {spbj.spbjNumber}
+                      </td>
+
+                      <td className="p-4 font-mono font-bold tabular-nums text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
+                        {spbj.contractValue}
+                      </td>
+
+                      <td className="p-4 font-mono tabular-nums text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
+                        {formatDateDisplay(spbj.startDate || '2026-08-19')}
+                      </td>
+
+                      <td className="p-4 font-mono font-bold tabular-nums text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
+                        {formatDateDisplay(spbj.contractEndDate)}
+                      </td>
+
+                      <td className="p-4 text-center whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-2">
+                          {getStatusBadge(spbj.contractEndDate, spbj.status)}
+                          
+                          <button
+                            onClick={() => handleOpenSpbjSummary(spbj.id)}
+                            className="px-3 py-1.5 app-accent-btn font-bold rounded-lg text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                            title="Lihat Rangkuman Konsolidasi SPBJ ini"
+                          >
+                            <Layers className="w-3.5 h-3.5" />
+                            <span>Rangkuman 360°</span>
+                          </button>
+
+                          <button
+                            onClick={() => {
+                              setEditingSpbj(spbj);
+                              setEditDateInput(spbj.contractEndDate);
+                            }}
+                            className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold rounded-lg text-[11px] transition-colors border border-slate-700 cursor-pointer whitespace-nowrap shrink-0"
+                            title="Perpanjang / Addendum Tanggal Akhir"
+                          >
+                            Addendum
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
@@ -616,7 +738,7 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
               <button
                 type="button"
                 onClick={handleSaveEditDate}
-                className="px-4 py-2 text-xs bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold rounded-lg"
+                className="px-4 py-2 text-xs app-accent-btn font-semibold rounded-lg cursor-pointer"
               >
                 Simpan Tanggal Akhir
               </button>

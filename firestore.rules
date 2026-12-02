@@ -215,6 +215,43 @@ service cloud.firestore {
       allow delete: if isValidId(pickupId);
     }
 
+    function isValidAsbuiltDrawingSheet(data) {
+      return data.keys().hasAll(['id', 'sheetTitle', 'companyName', 'companyAddress', 'companyCity', 'drawingTitle', 'locationName', 'drawnBy', 'checkedBy', 'approvedBy', 'drawingDate', 'northAngle', 'canvasWidth', 'canvasHeight', 'nodes', 'lines', 'stays', 'annotations', 'legendItems', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'sheetTitle', 'spbjId', 'spbjNumber', 'companyName', 'companyAddress', 'companyCity', 'showLogo', 'drawingTitle', 'locationName', 'drawnBy', 'checkedBy', 'approvedBy', 'drawingDate', 'northAngle', 'northLabel', 'canvasWidth', 'canvasHeight', 'nodes', 'lines', 'stays', 'annotations', 'legendItems', 'updatedAt', 'createdBy', 'notes'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.sheetTitle is string && data.sheetTitle.size() >= 1 && data.sheetTitle.size() <= 300
+        && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))
+        && (!('spbjNumber' in data) || (data.spbjNumber is string && data.spbjNumber.size() <= 128))
+        && data.companyName is string && data.companyName.size() <= 200
+        && data.companyAddress is string && data.companyAddress.size() <= 300
+        && data.companyCity is string && data.companyCity.size() <= 120
+        && (!('showLogo' in data) || data.showLogo is bool)
+        && data.drawingTitle is string && data.drawingTitle.size() <= 300
+        && data.locationName is string && data.locationName.size() <= 200
+        && data.drawnBy is string && data.drawnBy.size() <= 150
+        && data.checkedBy is string && data.checkedBy.size() <= 150
+        && data.approvedBy is string && data.approvedBy.size() <= 150
+        && data.drawingDate is string && data.drawingDate.size() <= 64
+        && data.northAngle is number && data.northAngle >= -360 && data.northAngle <= 360
+        && (!('northLabel' in data) || (data.northLabel is string && data.northLabel.size() <= 16))
+        && data.canvasWidth is number && data.canvasWidth >= 200 && data.canvasWidth <= 5000
+        && data.canvasHeight is number && data.canvasHeight >= 200 && data.canvasHeight <= 5000
+        && data.nodes is list && data.nodes.size() <= 300 && (data.nodes.size() == 0 || data.nodes[0] is map)
+        && data.lines is list && data.lines.size() <= 400 && (data.lines.size() == 0 || data.lines[0] is map)
+        && data.stays is list && data.stays.size() <= 300 && (data.stays.size() == 0 || data.stays[0] is map)
+        && data.annotations is list && data.annotations.size() <= 200 && (data.annotations.size() == 0 || data.annotations[0] is map)
+        && data.legendItems is list && data.legendItems.size() <= 50 && (data.legendItems.size() == 0 || data.legendItems[0] is map)
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 32
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000));
+    }
+
+    match /asbuiltDrawings/{drawingId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(drawingId) && isValidAsbuiltDrawingSheet(request.resource.data);
+      allow delete: if isValidId(drawingId);
+    }
+
     match /test/{docId} {
       allow read, write: if true;
     }

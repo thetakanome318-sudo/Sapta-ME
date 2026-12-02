@@ -372,6 +372,40 @@
         "items": { "type": "array" }
       },
       "required": ["id", "docCategory", "docCode", "documentNumber", "pickupDate", "warehouseName", "locationName", "receiverName", "photoUrls", "updatedAt", "items"]
+    },
+    "AsbuiltDrawingSheet": {
+      "title": "AsbuiltDrawingSheet",
+      "description": "Lembar gambar As-Built Drawing jaringan distribusi lengkap dengan node tiang/gardu, jalur SUTM/SUTR, topang, anotasi, etiket, dan legenda",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sheetTitle": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "spbjNumber": { "type": "string", "maxLength": 128 },
+        "companyName": { "type": "string", "maxLength": 200 },
+        "companyAddress": { "type": "string", "maxLength": 300 },
+        "companyCity": { "type": "string", "maxLength": 120 },
+        "showLogo": { "type": "boolean" },
+        "drawingTitle": { "type": "string", "maxLength": 300 },
+        "locationName": { "type": "string", "maxLength": 200 },
+        "drawnBy": { "type": "string", "maxLength": 150 },
+        "checkedBy": { "type": "string", "maxLength": 150 },
+        "approvedBy": { "type": "string", "maxLength": 150 },
+        "drawingDate": { "type": "string", "maxLength": 64 },
+        "northAngle": { "type": "number" },
+        "northLabel": { "type": "string", "maxLength": 16 },
+        "canvasWidth": { "type": "number" },
+        "canvasHeight": { "type": "number" },
+        "nodes": { "type": "array" },
+        "lines": { "type": "array" },
+        "stays": { "type": "array" },
+        "annotations": { "type": "array" },
+        "legendItems": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "sheetTitle", "companyName", "companyAddress", "companyCity", "drawingTitle", "locationName", "drawnBy", "checkedBy", "approvedBy", "drawingDate", "northAngle", "canvasWidth", "canvasHeight", "nodes", "lines", "stays", "annotations", "legendItems", "updatedAt"]
     }
   },
   "firestore": {
@@ -454,6 +488,10 @@
     "/materialPickups/{pickupId}": {
       "schema": "MaterialPickupRecord",
       "description": "Catatan pengambilan material PLN KODE 1-7 dan TUG 1-10 beserta PDF, foto, tanggal ambil, dan selisih kurang/lebih"
+    },
+    "/asbuiltDrawings/{drawingId}": {
+      "schema": "AsbuiltDrawingSheet",
+      "description": "Lembar gambar As-Built Drawing CAD distribusi listrik dengan etiket dan legenda yang dapat diedit"
     }
   }
 }

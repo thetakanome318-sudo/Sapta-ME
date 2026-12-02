@@ -479,3 +479,116 @@ export interface MaterialPickupRecord {
   updatedAt: string;
   items: MaterialPickupItem[];
 }
+
+export type AsbuiltWorkStatus = 'baru' | 'rehab' | 'bongkar' | 'existing';
+
+export type AsbuiltNodeKind =
+  | 'tiang-tm'
+  | 'tiang-tr'
+  | 'gardu-cantol'
+  | 'gardu-portal';
+
+export type AsbuiltLineKind = 'sutm' | 'sutr';
+
+export type AsbuiltStayKind = 'topang-tarik' | 'topang-tekan';
+
+export type AsbuiltLegendSymbol =
+  | 'color-box'
+  | 'tiang-tm'
+  | 'tiang-tr'
+  | 'kabel-sutm'
+  | 'kabel-sutr'
+  | 'gardu-cantol'
+  | 'gardu-portal'
+  | 'topang-tarik'
+  | 'topang-tekan'
+  | 'grounding';
+
+export interface AsbuiltNode {
+  id: string;
+  kind: AsbuiltNodeKind;
+  workStatus: AsbuiltWorkStatus;
+  x: number;
+  y: number;
+  code: string;
+  poleIndex?: string;
+  poleTotal?: string;
+  label?: string;
+  hasGrounding?: boolean;
+  groundingDir?: 'left' | 'right' | 'top' | 'bottom';
+  calloutDx?: number;
+  calloutDy?: number;
+}
+
+export interface AsbuiltLine {
+  id: string;
+  kind: AsbuiltLineKind;
+  workStatus: AsbuiltWorkStatus;
+  fromNodeId?: string;
+  toNodeId?: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  label?: string;
+  lengthMeters?: number;
+}
+
+export interface AsbuiltStay {
+  id: string;
+  kind: AsbuiltStayKind;
+  workStatus: AsbuiltWorkStatus;
+  nodeId?: string;
+  x: number;
+  y: number;
+  angleDeg: number;
+  length: number;
+}
+
+export interface AsbuiltAnnotation {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  fontSize: number;
+  color: string;
+  bold?: boolean;
+}
+
+export interface AsbuiltLegendItem {
+  id: string;
+  symbolType: AsbuiltLegendSymbol;
+  label: string;
+  color: string;
+  order: number;
+}
+
+export interface AsbuiltDrawingSheet {
+  id: string;
+  sheetTitle: string;
+  spbjId?: string;
+  spbjNumber?: string;
+  companyName: string;
+  companyAddress: string;
+  companyCity: string;
+  showLogo?: boolean;
+  drawingTitle: string;
+  locationName: string;
+  drawnBy: string;
+  checkedBy: string;
+  approvedBy: string;
+  drawingDate: string;
+  northAngle: number;
+  northLabel?: string;
+  canvasWidth: number;
+  canvasHeight: number;
+  nodes: AsbuiltNode[];
+  lines: AsbuiltLine[];
+  stays: AsbuiltStay[];
+  annotations: AsbuiltAnnotation[];
+  legendItems: AsbuiltLegendItem[];
+  updatedAt: string;
+  createdBy?: string;
+  notes?: string;
+}
+

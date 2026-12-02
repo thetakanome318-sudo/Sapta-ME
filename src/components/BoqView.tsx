@@ -150,16 +150,24 @@ export const BoqView: React.FC<BoqViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex bg-slate-200 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold">
+          <div className="flex bg-slate-200/80 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700/80">
             <button
               onClick={() => setViewMode('table')}
-              className={`px-3 py-1.5 rounded-lg transition-colors ${viewMode === 'table' ? 'bg-blue-900 text-white font-bold shadow-xs' : 'text-slate-600 dark:text-slate-300'}`}
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                viewMode === 'table'
+                  ? 'app-accent-btn font-bold'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
             >
               Tabel Standar
             </button>
             <button
               onClick={() => setViewMode('live-paper')}
-              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${viewMode === 'live-paper' ? 'bg-blue-900 text-white font-bold shadow-xs' : 'text-slate-600 dark:text-slate-300'}`}
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                viewMode === 'live-paper'
+                  ? 'app-accent-btn font-bold'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>Live Paper Kertas Kerja</span>
@@ -168,7 +176,7 @@ export const BoqView: React.FC<BoqViewProps> = ({
 
           <button
             onClick={() => exportBoqPDF(boqItems, spbjList, selectedSpbjId)}
-            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition-colors shadow-sm"
+            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition-colors shadow-sm cursor-pointer whitespace-nowrap shrink-0"
           >
             <Download className="w-4 h-4" />
             <span>Export PDF</span>
@@ -176,7 +184,7 @@ export const BoqView: React.FC<BoqViewProps> = ({
 
           <button
             onClick={() => setIsAddModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white font-bold rounded-xl text-xs transition-colors shadow-sm"
+            className="flex items-center gap-2 px-4 py-2 app-accent-btn font-bold rounded-xl text-xs cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>+ Item BOQ</span>
@@ -456,7 +464,7 @@ export const BoqView: React.FC<BoqViewProps> = ({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-[#002060] text-white uppercase text-[11px] font-bold">
+              <tr className="app-table-head text-white uppercase text-[11px] font-bold">
                 <th className="p-3.5 text-center">NO</th>
                 <th className="p-3.5">KODE</th>
                 <th className="p-3.5">KATEGORI & URAIAN PEKERJAAN</th>

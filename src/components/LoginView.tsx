@@ -59,7 +59,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ users, onLoginSuccess }) =
               alt="PT Sapta Manunggal Karya" 
               className="h-28 sm:h-36 w-auto max-w-[340px] sm:max-w-[420px] object-contain drop-shadow-md mx-auto"
             />
-            <span className="text-xs sm:text-sm text-amber-300 font-mono font-semibold block tracking-wide">
+            <span
+              className="text-xs sm:text-sm font-mono font-semibold block tracking-wide"
+              style={{ color: 'var(--app-sidebar-icon)' }}
+            >
               Sistem Informasi Monitoring Pekerjaan ME
             </span>
           </div>
@@ -116,7 +119,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ users, onLoginSuccess }) =
 
             <button
               type="submit"
-              className="w-full py-3.5 px-4 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-xl text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 shadow-lg shadow-amber-400/10 cursor-pointer"
+              className="w-full py-3.5 px-4 app-accent-btn font-bold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
             >
               <span>Masuk ke Aplikasi</span>
               <ArrowRight className="w-4 h-4" />

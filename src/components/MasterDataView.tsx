@@ -38,6 +38,7 @@ export const APP_MENUS: AppMenuOption[] = [
   { id: 'perhitungan-manual', label: 'Perhitungan Manual Pekerjaan', category: 'Kontrak & Dokumen', description: 'Perhitungan manual deviasi atau surplus nilai kontrak berdasarkan material terpasang dan jumlah harga' },
   { id: 'alokasi-material', label: 'Alokasi Material', category: 'Kontrak & Dokumen', description: 'Matriks alokasi material MDU per wilayah/lokasi pekerjaan (RAB & Revisi)' },
   { id: 'pengambilan-material', label: 'Pengambilan Material (KODE 1-7 / TUG 1-10)', category: 'Logistik & Armada', description: 'Catatan pengambilan material PLN KODE 1-7 / TUG 1-10 dengan PDF, tanggal ambil, foto & selisih kurang/lebih' },
+  { id: 'asbuilt-drawing', label: 'As-Built Drawing (CAD & Etiket)', category: 'Operasional Lapangan', description: 'Pembuatan dan pengeditan As-Built Drawing jaringan distribusi lengkap dengan tiang TM/TR, kabel SUTM/SUTR, gardu, topang, etiket, legenda, & ekspor PDF' },
   { id: 'mandor', label: 'Mandor Pekerjaan', category: 'Operasional Lapangan', description: 'Data mandor, daftar manpower, dan pemetaan multi-lokasi' },
   { id: 'bop', label: 'BOP (Biaya Operasional)', category: 'Keuangan & Logistik', description: 'Menu Utama Biaya Operasional Proyek' },
   { id: 'bop-angkutan', label: 'BOP - Angkutan', category: 'Keuangan & Logistik', description: 'Biaya angkut logistik, mobilisasi trafo, tiang & sewa crane' },
@@ -57,9 +58,9 @@ export const APP_MENUS: AppMenuOption[] = [
 
 export const ROLE_PRESETS: Record<string, string[]> = {
   'Admin': APP_MENUS.map(m => m.id),
-  'Project Manager': ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'perhitungan-manual', 'alokasi-material', 'pengambilan-material', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'monitoring-pekerjaan', 'map-maker', 'presentation', 'whatsapp-report'],
-  'Supervisor ME': ['spbj', 'spbj-list', 'spbj-summary', 'perhitungan-manual', 'alokasi-material', 'pengambilan-material', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'monitoring-pekerjaan', 'map-maker', 'whatsapp-report'],
-  'Teknisi': ['mandor', 'monitoring-pekerjaan', 'map-maker', 'whatsapp-report'],
+  'Project Manager': ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'perhitungan-manual', 'alokasi-material', 'pengambilan-material', 'asbuilt-drawing', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'monitoring-pekerjaan', 'map-maker', 'presentation', 'whatsapp-report'],
+  'Supervisor ME': ['spbj', 'spbj-list', 'spbj-summary', 'perhitungan-manual', 'alokasi-material', 'pengambilan-material', 'asbuilt-drawing', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'monitoring-pekerjaan', 'map-maker', 'whatsapp-report'],
+  'Teknisi': ['mandor', 'asbuilt-drawing', 'monitoring-pekerjaan', 'map-maker', 'whatsapp-report'],
   'Gudang': ['alokasi-material', 'pengambilan-material', 'bop', 'bop-angkutan', 'bop-buruh', 'bop-sewa-mobil', 'warehouse', 'whatsapp-report'],
   'Finance & BOP': ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'perhitungan-manual', 'alokasi-material', 'pengambilan-material', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'presentation'],
 };
