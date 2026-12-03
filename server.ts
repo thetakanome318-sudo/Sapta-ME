@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, Type, FunctionDeclaration } from '@google/genai';
 
 dotenv.config();
 
@@ -14,7 +14,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '25mb' }));
 
 // Temporary in-memory file & PDF download store for Android WebView / APK DownloadManager & Mobile Browser compatibility
 interface TempFileEntry {
@@ -183,11 +183,13 @@ app.head('/api/pdf/download/:token/:filename?', handleTempFileDownload);
 app.get('/api/file/download/:token/:filename?', handleTempFileDownload);
 app.head('/api/file/download/:token/:filename?', handleTempFileDownload);
 
+const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+
 // Shared Gemini Client
 const getAiClient = () => {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not set in environment variables');
+    throw new Error('GEMINI_API_KEY belum dikonfigurasi pada panel Settings > Secrets.');
   }
   return new GoogleGenAI({
     apiKey,
@@ -199,17 +201,179 @@ const getAiClient = () => {
   });
 };
 
+const AI_BOT_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
+  {
+    name: 'navigate_to_menu',
+    description:
+      'Buka atau pindahkan halaman aplikasi ke menu tertentu sesuai permintaan pengguna.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        menuId: {
+          type: Type.STRING,
+          description:
+            'ID menu tujuan: spbj-list, persiapan-pekerjaan, spbj-summary, boq, perhitungan-manual, alokasi-material, pengambilan-material, asbuilt-drawing, mandor, bop-angkutan, bop-buruh, wage-advance, bop-operasional, bop-sewa-mobil, operasional-pm-laporan, monitoring-pekerjaan, monitoring-manpower, monitoring-realisasi, monitoring-tagging, monitoring-timeline, monitoring-alat, monitoring-apd, monitoring-mdu, monitoring-nonmdu, monitoring-bongkar, map-maker, warehouse-ambon, warehouse-tual, presentation, whatsapp-report, master-data',
+        },
+      },
+      required: ['menuId'],
+    },
+  },
+  {
+    name: 'create_spbj_contract',
+    description: 'Tambahkan kontrak SPBJ PLN baru ke Daftar SPBJ Kontrak.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        spbjNumber: { type: Type.STRING, description: 'Nomor surat perjanjian/SPBJ' },
+        projectName: { type: Type.STRING, description: 'Nama pekerjaan/proyek' },
+        up3Name: { type: Type.STRING, description: 'Nama UP3 PLN (misal UP3 Tual, UP3 Ambon)' },
+        contractValue: { type: Type.STRING, description: 'Nilai kontrak berformat Rp...' },
+        startDate: { type: Type.STRING, description: 'Tanggal mulai (misal 01-Dec-2026)' },
+        contractEndDate: { type: Type.STRING, description: 'Tanggal berakhir (misal 31-Dec-2026)' },
+        scopeOfWork: { type: Type.STRING, description: 'Lingkup pekerjaan singkat' },
+      },
+      required: ['spbjNumber', 'projectName', 'up3Name', 'contractValue'],
+    },
+  },
+  {
+    name: 'create_boq_item',
+    description: 'Tambahkan item pekerjaan atau material baru ke Bill of Quantities (BOQ).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        spbjId: { type: Type.STRING, description: 'ID SPBJ terkait jika ada (misal SPBJ-001)' },
+        category: { type: Type.STRING, description: 'Kategori: MDU JTM, MDU JTR, MDU Gardu, Jasa Pasang, atau Sipil' },
+        materialName: { type: Type.STRING, description: 'Uraian pekerjaan / nama material' },
+        unit: { type: Type.STRING, description: 'Satuan (btg, mtr, set, unit, bh, kms)' },
+        rabVolume: { type: Type.NUMBER, description: 'Volume RAB/Kontrak' },
+        unitPrice: { type: Type.NUMBER, description: 'Harga satuan dalam Rupiah (angka saja)' },
+      },
+      required: ['category', 'materialName', 'unit', 'rabVolume', 'unitPrice'],
+    },
+  },
+  {
+    name: 'add_operational_pm_entry',
+    description:
+      'Catat transaksi kas Debet (uang masuk) atau Kredit (pengeluaran) pada menu Laporan Operasional PM milik user yang sedang login.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        type: { type: Type.STRING, description: 'Debet atau Kredit' },
+        date: { type: Type.STRING, description: 'Tanggal format YYYY-MM-DD' },
+        description: { type: Type.STRING, description: 'Uraian transaksi / pengeluaran' },
+        amount: { type: Type.NUMBER, description: 'Nominal dalam Rupiah (angka positif)' },
+        pekerjaan: { type: Type.STRING, description: 'Nama pekerjaan / lokasi terkait' },
+        keterangan: { type: Type.STRING, description: 'Catatan tambahan seperti Nota / Bukti TF' },
+        spbjId: { type: Type.STRING, description: 'ID SPBJ opsional' },
+      },
+      required: ['type', 'description', 'amount', 'pekerjaan'],
+    },
+  },
+  {
+    name: 'create_manual_calculation',
+    description:
+      'Buat lembar Perhitungan Manual Pekerjaan baru lengkap dengan daftar material terpasang vs kontrak untuk menghitung deviasi/surplus otomatis.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        jobName: { type: Type.STRING, description: 'Nama pekerjaan' },
+        location: { type: Type.STRING, description: 'Lokasi pekerjaan' },
+        spbjId: { type: Type.STRING, description: 'ID SPBJ opsional' },
+        items: {
+          type: Type.ARRAY,
+          description: 'Daftar item material yang dihitung',
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              itemCode: { type: Type.STRING },
+              category: { type: Type.STRING },
+              materialName: { type: Type.STRING },
+              unit: { type: Type.STRING },
+              unitPrice: { type: Type.NUMBER },
+              contractQty: { type: Type.NUMBER },
+              installedQty: { type: Type.NUMBER },
+            },
+            required: ['materialName', 'unit', 'unitPrice', 'contractQty', 'installedQty'],
+          },
+        },
+      },
+      required: ['jobName', 'items'],
+    },
+  },
+  {
+    name: 'add_asbuilt_element',
+    description:
+      'Tambahkan tiang, gardu, jalur kabel, atau teks keterangan ke sheet As-Built Drawing aktif atau buat sheet As-Built Drawing baru.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        targetSheetTitle: {
+          type: Type.STRING,
+          description: 'Judul sheet baru jika ingin membuat sheet baru, atau kosongkan untuk menambah ke sheet aktif.',
+        },
+        locationName: { type: Type.STRING, description: 'Nama lokasi untuk etiket jika membuat sheet baru' },
+        nodes: {
+          type: Type.ARRAY,
+          description: 'Daftar tiang/gardu baru yang ditambahkan',
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              kind: { type: Type.STRING, description: 'tiang-tm | tiang-tr | gardu-cantol | gardu-portal' },
+              workStatus: { type: Type.STRING, description: 'baru | rehab | bongkar | existing' },
+              code: { type: Type.STRING, description: 'Kode tiang misal TR3, TM1' },
+              poleIndex: { type: Type.STRING },
+              poleTotal: { type: Type.STRING },
+              x: { type: Type.NUMBER, description: 'Koordinat X antara 80 sampai 920' },
+              y: { type: Type.NUMBER, description: 'Koordinat Y antara 80 sampai 680' },
+              hasGrounding: { type: Type.BOOLEAN },
+            },
+            required: ['kind', 'workStatus', 'code', 'x', 'y'],
+          },
+        },
+        annotations: {
+          type: Type.ARRAY,
+          description: 'Daftar teks keterangan pada gambar',
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              text: { type: Type.STRING },
+              x: { type: Type.NUMBER },
+              y: { type: Type.NUMBER },
+            },
+            required: ['text', 'x', 'y'],
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'export_document_file',
+    description:
+      'Buat dan langsung unduh dokumen PDF, CSV, TXT, atau Markdown berisi dokumen, surat, BOQ, jadwal, kode, atau laporan yang diminta pengguna (berfungsi lancar di Web dan Android).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        format: { type: Type.STRING, description: 'pdf | csv | txt | md | json' },
+        filename: { type: Type.STRING, description: 'Nama file tanpa atau dengan ekstensi' },
+        title: { type: Type.STRING, description: 'Judul utama dokumen' },
+        content: { type: Type.STRING, description: 'Isi lengkap dokumen yang akan diekspor' },
+      },
+      required: ['format', 'filename', 'title', 'content'],
+    },
+  },
+];
+
 // 1. Endpoint JSA & Risk Analysis
 app.post('/api/gemini/jsa-analyze', async (req, res) => {
   try {
-    const { taskTitle, location, voltageLevel, ppeList } = req.body;
+    const { taskTitle, location, voltageLevel, ppeList } = req.body || {};
     const ai = getAiClient();
 
     const prompt = `Analisis Keselamatan Kerja (Job Safety Analysis - JSA) untuk pekerjaan Mekanikal Elektrikal:
 - Judul Pekerjaan: ${taskTitle}
 - Lokasi Proyek: ${location}
 - Tingkat Tegangan / Bahaya: ${voltageLevel}
-- APD Terpasang: ${ppeList ? ppeList.join(', ') : 'Belum ditentukan'}
+- APD Terpasang: ${Array.isArray(ppeList) ? ppeList.join(', ') : 'Belum ditentukan'}
 
 Berikan rekomendasi JSA komprehensif berstandar K3 Kelistrikan (PUIL 2020 / SNI) dalam format JSON terstruktur dengan properti:
 - riskLevel: String ("Rendah" | "Sedang" | "Tinggi" | "Kritis")
@@ -220,7 +384,7 @@ Berikan rekomendasi JSA komprehensif berstandar K3 Kelistrikan (PUIL 2020 / SNI)
 - puilReference: String (Referensi pasal/pasal PUIL 2020 atau norma K3 terkait)`;
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+      model: DEFAULT_GEMINI_MODEL,
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -261,7 +425,7 @@ Berikan rekomendasi JSA komprehensif berstandar K3 Kelistrikan (PUIL 2020 / SNI)
 // 2. Endpoint Executive Daily Site Report Generator
 app.post('/api/gemini/site-report', async (req, res) => {
   try {
-    const { projectName, projectLocation, date, workersCount, tasksSummary, safetyIncidents, equipmentNotes } = req.body;
+    const { projectName, projectLocation, date, workersCount, tasksSummary, safetyIncidents, equipmentNotes } = req.body || {};
     const ai = getAiClient();
 
     const prompt = `Buatkan Laporan Eksekutif Harian Proyek Divisi Mekanikal Elektrikal PT Sapta Manunggal Karya:
@@ -276,7 +440,7 @@ app.post('/api/gemini/site-report', async (req, res) => {
 Tulis laporan resmi yang rapi, profesional, terstruktur dengan header PT Sapta Manunggal Karya, pembagian seksi (1. Ringkasan Progres, 2. Kehadiran & SDM, 3. Status K3 Elektrikal, 4. Hasil Pengujian Alat/Megger, 5. Rencana Pekerjaan Besok). Format dengan Markdown yang bersih.`;
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+      model: DEFAULT_GEMINI_MODEL,
       contents: prompt,
       config: {
         systemInstruction: 'Anda adalah Senior Project Manager & Ahli Utama ME PT Sapta Manunggal Karya yang bertugas menyusun laporan proyek kelistrikan resmi.',
@@ -296,20 +460,28 @@ Tulis laporan resmi yang rapi, profesional, terstruktur dengan header PT Sapta M
 // 3. Endpoint Assistant K3 & Teknik ME
 app.post('/api/gemini/assistant', async (req, res) => {
   try {
-    const { message, conversationHistory } = req.body;
+    const { message, conversationHistory } = req.body || {};
+    if (typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ success: false, error: 'Pesan pertanyaan tidak boleh kosong.' });
+    }
     const ai = getAiClient();
 
-    const contents = [];
+    const contents: any[] = [];
     if (Array.isArray(conversationHistory)) {
-      for (const item of conversationHistory) {
-        contents.push({ role: item.role === 'user' ? 'user' : 'model', parts: [{ text: item.text }] });
+      for (const item of conversationHistory.slice(-20)) {
+        if (item && typeof item.text === 'string' && item.text.trim()) {
+          contents.push({
+            role: item.role === 'user' ? 'user' : 'model',
+            parts: [{ text: item.text }],
+          });
+        }
       }
     }
     contents.push({ role: 'user', parts: [{ text: message }] });
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
-      contents: message,
+      model: DEFAULT_GEMINI_MODEL,
+      contents,
       config: {
         systemInstruction: `Anda adalah "Asisten AI Teknik ME PT Sapta Manunggal Karya", pakar kelistrikan dan mekanikal lapangan.
 Anda menguasai Standar PUIL 2020, SNI Kelistrikan, Prosedur LOTO (Lockout Tagout), Pengujian Tahanan Isolasi (Megger), Grounding (< 1 Ohm), Pemasangan Busduct, Panel MDP/LDP, Trafo 20kV, Genset, dan Regulasi K3 Kemnaker.
@@ -317,12 +489,179 @@ Jawablah dengan jelas, sopan, teknis namun mudah dipahami, serta utamakan kesela
       },
     });
 
-    return res.json({ success: true, reply: response.text });
+    return res.json({ success: true, reply: response.text || '' });
   } catch (error: any) {
     console.error('Error in AI Assistant:', error);
     return res.status(500).json({
       success: false,
       error: error.message || 'Gagal memproses pertanyaan asisten AI',
+    });
+  }
+});
+
+// 4. Universal AI Bot Endpoint (Multimodal + Search Grounding + App Automation Function Calling)
+app.post('/api/gemini/bot', async (req, res) => {
+  try {
+    const {
+      message,
+      history,
+      attachments,
+      appContext,
+      useWebSearch,
+      enableAppTools,
+      pendingToolTurn,
+    } = req.body || {};
+
+    const ai = getAiClient();
+
+    const systemInstruction = `Anda adalah "AI Bot Asisten Serba Bisa" di aplikasi Monitoring Proyek ME PT Sapta Manunggal Karya.
+Anda dapat melakukan APA SAJA sesuai prompt pengguna, antara lain:
+1. Menjawab pertanyaan apa pun secara umum maupun teknis (kelistrikan PUIL 2020, JTM/JTR 20kV, Gardu Distribusi, perhitungan RAB/BOQ, manajemen proyek, penulisan surat resmi/BAST/SPK/WhatsApp, pemrograman, analisis data, terjemahan, matematika, dan lainnya).
+2. Menganalisis file atau foto yang dilampirkan pengguna (gambar lapangan, foto nota/TUG, PDF kontrak/BOQ, CSV, JSON, atau teks).
+3. Mengoperasikan aplikasi secara langsung melalui tool/function calling bila diminta pengguna: membuka menu, menambah SPBJ, menambah item BOQ, mencatat Debet/Kredit Operasional PM, membuat Perhitungan Manual, menambah elemen As-Built Drawing, serta mengekspor & mengunduh file PDF/CSV/TXT/Markdown.
+4. Mencari informasi terkini dari web apabila fitur Pencarian Web aktif.
+
+Aturan respons:
+- Gunakan Bahasa Indonesia yang jelas, terstruktur, ramah, dan langsung pada solusi (atau gunakan bahasa sesuai prompt pengguna bila pengguna menulis dalam bahasa lain).
+- Untuk angka keuangan/teknis gunakan format rapi.
+- Jika pengguna meminta tindakan di aplikasi (misal "buka menu...", "buatkan SPBJ...", "catat pengeluaran...", "export PDF..."), panggil fungsi tool yang sesuai secara akurat.
+- Konteks data aplikasi saat ini (real-time):
+${appContext ? JSON.stringify(appContext).slice(0, 14000) : 'Tidak ada konteks tambahan.'}`;
+
+    const tools: any[] = [];
+    if (useWebSearch) {
+      tools.push({ googleSearch: {} });
+    }
+    if (enableAppTools !== false) {
+      tools.push({ functionDeclarations: AI_BOT_FUNCTION_DECLARATIONS });
+    }
+
+    const config: any = {
+      systemInstruction,
+    };
+    if (tools.length > 0) {
+      config.tools = tools;
+      if (useWebSearch && enableAppTools !== false) {
+        config.toolConfig = { includeServerSideToolInvocations: true };
+      }
+    }
+
+    const contents: any[] = [];
+    if (Array.isArray(history)) {
+      for (const item of history.slice(-24)) {
+        if (item && typeof item.text === 'string' && item.text.trim()) {
+          contents.push({
+            role: item.role === 'user' ? 'user' : 'model',
+            parts: [{ text: item.text }],
+          });
+        }
+      }
+    }
+
+    if (pendingToolTurn?.modelContent && Array.isArray(pendingToolTurn?.toolResults)) {
+      const userParts: any[] = [];
+      if (typeof message === 'string' && message.trim()) {
+        userParts.push({ text: message });
+      }
+      if (Array.isArray(attachments)) {
+        for (const att of attachments.slice(0, 4)) {
+          if (att?.base64Data && att?.mimeType) {
+            userParts.push({
+              inlineData: {
+                mimeType: att.mimeType,
+                data: att.base64Data,
+              },
+            });
+          } else if (att?.textContent) {
+            userParts.push({
+              text: `\n[Lampiran ${att.name || 'file'}]:\n${String(att.textContent).slice(0, 20000)}`,
+            });
+          }
+        }
+      }
+      if (userParts.length > 0) {
+        contents.push({ role: 'user', parts: userParts });
+      }
+      contents.push(pendingToolTurn.modelContent);
+      contents.push({
+        role: 'user',
+        parts: pendingToolTurn.toolResults.map((tr: any) => ({
+          functionResponse: {
+            id: tr.id,
+            name: tr.name,
+            response: tr.response,
+          },
+        })),
+      });
+    } else {
+      const hasAttachment = Array.isArray(attachments) && attachments.length > 0;
+      if ((typeof message !== 'string' || !message.trim()) && !hasAttachment) {
+        return res.status(400).json({
+          success: false,
+          error: 'Silakan masukkan prompt atau lampirkan file terlebih dahulu.',
+        });
+      }
+
+      const currentParts: any[] = [];
+      if (typeof message === 'string' && message.trim()) {
+        currentParts.push({ text: message.trim() });
+      } else {
+        currentParts.push({ text: 'Tolong analisis file terlampir ini dan jelaskan isinya.' });
+      }
+
+      if (hasAttachment) {
+        for (const att of attachments.slice(0, 4)) {
+          if (att?.base64Data && att?.mimeType) {
+            currentParts.push({
+              inlineData: {
+                mimeType: att.mimeType,
+                data: att.base64Data,
+              },
+            });
+          } else if (att?.textContent) {
+            currentParts.push({
+              text: `\n[Lampiran ${att.name || 'file'}]:\n${String(att.textContent).slice(0, 20000)}`,
+            });
+          }
+        }
+      }
+
+      contents.push({ role: 'user', parts: currentParts });
+    }
+
+    const response = await ai.models.generateContent({
+      model: DEFAULT_GEMINI_MODEL,
+      contents,
+      config,
+    });
+
+    const groundingChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    const groundingSources = groundingChunks
+      .filter((c: any) => c?.web?.uri)
+      .map((c: any) => ({
+        title: c.web.title || c.web.uri,
+        uri: c.web.uri,
+      }));
+
+    return res.json({
+      success: true,
+      reply: response.text || '',
+      functionCalls: response.functionCalls || [],
+      modelContent: response.candidates?.[0]?.content || null,
+      groundingSources,
+    });
+  } catch (error: any) {
+    console.error('Error in AI Bot:', error);
+    const msg = error?.message || 'Gagal memproses permintaan AI Bot.';
+    const status =
+      msg.includes('GEMINI_API_KEY') || msg.includes('API_KEY')
+        ? 400
+        : msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')
+        ? 429
+        : 500;
+    return res.status(status).json({
+      success: false,
+      error: msg,
     });
   }
 });

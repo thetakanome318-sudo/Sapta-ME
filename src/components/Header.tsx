@@ -51,6 +51,7 @@ export const Header: React.FC<HeaderProps> = ({
       case 'spbj': return 'Daftar & Rangkuman 360° SPBJ';
       case 'spbj-list': return 'Daftar SPBJ Kontrak';
       case 'spbj-summary': return 'Rangkuman 360° per SPBJ';
+      case 'persiapan-pekerjaan': return 'Persiapan Pekerjaan & Kesiapan Lapangan';
       case 'boq': return 'Bill of Quantities (BOQ) & RAB Pekerjaan';
       case 'perhitungan-manual': return 'Perhitungan Manual Pekerjaan (Deviasi & Surplus)';
       case 'alokasi-material': return 'Alokasi Material Per Lokasi Pekerjaan';
@@ -85,6 +86,7 @@ export const Header: React.FC<HeaderProps> = ({
       case 'warehouse-ambon': return 'Manajemen Gudang Ambon';
       case 'warehouse-tual': return 'Manajemen Gudang Tual';
       case 'master-data': return 'Master Data User & Akses';
+      case 'ai-bot': return 'AI Bot Asisten Serba Bisa';
       case 'tasks': return 'Penugasan & Analisis JSA K3';
       case 'equipment': return 'Alat Pengujian & Kalibrasi';
       default: return 'Monitoring Proyek ME';

@@ -1,4 +1,4 @@
-import { Worker, Project, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, WageAdvance, LogisticsLaborCost, ManpowerRecord, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet } from '../types';
+import { Worker, Project, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, WageAdvance, LogisticsLaborCost, ManpowerRecord, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet, WorkPreparationItem } from '../types';
 
 export const INITIAL_SPBJ_CONTRACTS: SpbjContract[] = [
   {
@@ -1874,5 +1874,81 @@ export const INITIAL_ASBUILT_DRAWINGS: AsbuiltDrawingSheet[] = [
     ],
   },
 ];
+
+export const INITIAL_WORK_PREPARATIONS: WorkPreparationItem[] = [
+  {
+    id: 'PREP-001',
+    spbjId: 'SPBJ-001',
+    spbjNumber: '0009.SPBJ/DIS.01.01/F17070000/2026',
+    jobName: 'Pembangunan & Pemasangan Jaringan Distribusi Lisdes Desa Tamangil',
+    contractValue: 2085339668,
+    workLocation: 'Desa Tamangil, Kec. Kei Besar Selatan (UP3 Tual)',
+    mduAvailability: 'Lengkap / Siap',
+    mduNotes: 'Tiang besi 12M, konduktor A3C-S 70mm2, & trafo 50 kVA sudah tersedia di Gudang Tual (TUG 9).',
+    mduItems: [
+      { id: 'PMDU-1', materialName: 'Tiang Besi 12 Mtr 200 daN', unit: 'btg', requiredQty: 142, availableQty: 142 },
+      { id: 'PMDU-2', materialName: 'Konduktor A3C-S 70 mm²', unit: 'kms', requiredQty: 13.02, availableQty: 13.02 },
+      { id: 'PMDU-3', materialName: 'Trafo 50 kVA 3 Phase + FCO', unit: 'unit', requiredQty: 3, availableQty: 3 },
+    ],
+    mandorId: 'MND-01',
+    mandorName: 'Bapak Karmin Suhartono',
+    mandorPhone: '+62 812-9900-1122',
+    workerCount: 8,
+    readinessStatus: 'Sudah Berjalan',
+    plannedStartDate: '2026-08-20',
+    notes: 'Tim sudah mobilisasi dan survey jalur titik tiang bersama pengawas PLN.',
+    updatedAt: '2026-12-01',
+    createdBy: 'Kayum Umarella',
+  },
+  {
+    id: 'PREP-002',
+    spbjId: 'SPBJ-002',
+    spbjNumber: '0010.SPBJ/DIS.01.01/F17070000/2026',
+    jobName: 'Pembangunan & Pemasangan Jaringan Distribusi Lisdes Desa Hoko',
+    contractValue: 1207424253,
+    workLocation: 'Desa Hoko, Kei Besar (UP3 Tual)',
+    mduAvailability: 'Sebagian Tersedia',
+    mduNotes: 'Konduktor dan isolator sudah di lokasi; kekurangan 4 unit Cut Out 20kV dalam pengiriman.',
+    mduItems: [
+      { id: 'PMDU-4', materialName: 'Konduktor A3C-S 70 mm²', unit: 'mtr', requiredQty: 4001, availableQty: 4001 },
+      { id: 'PMDU-5', materialName: 'Cut Out 20 kV + Fuse Link', unit: 'bh', requiredQty: 6, availableQty: 2 },
+      { id: 'PMDU-6', materialName: 'Trafo 50 kVA 3 Phase', unit: 'unit', requiredQty: 1, availableQty: 1 },
+    ],
+    mandorId: 'MND-02',
+    mandorName: 'Bapak Wawan Kurnia',
+    mandorPhone: '+62 813-8877-6655',
+    workerCount: 6,
+    readinessStatus: 'Persiapan',
+    plannedStartDate: '2026-09-05',
+    notes: 'Menunggu pelengkapan MDU Cut Out sebelum penarikan akhir.',
+    updatedAt: '2026-12-01',
+    createdBy: 'Kayum Umarella',
+  },
+  {
+    id: 'PREP-003',
+    spbjId: 'SPBJ-003',
+    spbjNumber: '0011.SPBJ/DIS.01.01/F17070000/2026',
+    jobName: 'Pembangunan & Pemasangan Jaringan Distribusi Lisdes Desa Ngurko',
+    contractValue: 1122883824,
+    workLocation: 'Desa Ngurko, Kei Besar (UP3 Tual)',
+    mduAvailability: 'Lengkap / Siap',
+    mduNotes: 'Seluruh MDU JTM & Gardu sudah lengkap di staging area Ngurko.',
+    mduItems: [
+      { id: 'PMDU-7', materialName: 'Tiang Besi 12 Mtr 200 daN', unit: 'btg', requiredQty: 10, availableQty: 10 },
+      { id: 'PMDU-8', materialName: 'Isolator Tumpu (Pin Post)', unit: 'bh', requiredQty: 136, availableQty: 136 },
+      { id: 'PMDU-9', materialName: 'Lemari Bagi (LVSB 250 A)', unit: 'unit', requiredQty: 1, availableQty: 1 },
+    ],
+    mandorId: 'MND-03',
+    mandorName: 'Bapak Zaenal Arifin',
+    mandorPhone: '+62 857-4433-2211',
+    workerCount: 7,
+    readinessStatus: 'Siap Mobilisasi',
+    plannedStartDate: '2026-09-12',
+    notes: 'Alat kerja, APD 20kV, dan transportasi kapal kayu sudah terjadwal.',
+    updatedAt: '2026-12-01',
+    createdBy: 'Kayum Umarella',
+  },
+];
+
 
 

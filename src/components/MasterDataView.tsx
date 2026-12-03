@@ -34,6 +34,7 @@ export const APP_MENUS: AppMenuOption[] = [
   { id: 'spbj', label: 'Daftar & Rangkuman SPBJ', category: 'Kontrak & Dokumen', description: 'Surat perjanjian pengadaan barang jasa & konsolidasi 360° per SPBJ' },
   { id: 'spbj-list', label: 'SPBJ - Daftar Kontrak', category: 'Kontrak & Dokumen', description: 'Daftar surat perjanjian pengadaan barang jasa & tanggal berakhir' },
   { id: 'spbj-summary', label: 'SPBJ - Rangkuman 360°', category: 'Kontrak & Dokumen', description: 'Rangkuman lengkap terintegrasi dari seluruh menu dalam 1 SPBJ' },
+  { id: 'persiapan-pekerjaan', label: 'Persiapan Pekerjaan', category: 'Kontrak & Dokumen', description: 'Pencatatan persiapan pekerjaan mencakup NO SPBJ, nilai pekerjaan, lokasi pekerjaan, ketersediaan MDU, dan mandor pelaksana' },
   { id: 'boq', label: 'Bill of Quantities (BOQ)', category: 'Kontrak & Dokumen', description: 'RAB dan rincian volume serta harga satuan pekerjaan' },
   { id: 'perhitungan-manual', label: 'Perhitungan Manual Pekerjaan', category: 'Kontrak & Dokumen', description: 'Perhitungan manual deviasi atau surplus nilai kontrak berdasarkan material terpasang dan jumlah harga' },
   { id: 'alokasi-material', label: 'Alokasi Material', category: 'Kontrak & Dokumen', description: 'Matriks alokasi material MDU per wilayah/lokasi pekerjaan (RAB & Revisi)' },
@@ -54,15 +55,16 @@ export const APP_MENUS: AppMenuOption[] = [
   { id: 'presentation', label: 'Presentasi Deck', category: 'Laporan & Eksekutif', description: 'Slide presentasi laporan eksekutif dan progres kerja' },
   { id: 'whatsapp-report', label: 'Pelaporan WhatsApp', category: 'Laporan & Eksekutif', description: 'Generator format pelaporan cepat ke grup WhatsApp pengawas' },
   { id: 'master-data', label: 'Master Data User & Akses', category: 'Administrasi Sistem', description: 'Pendaftaran akun, pembagian hak akses menu, dan peranan sistem' },
+  { id: 'ai-bot', label: 'AI Bot Asisten Serba Bisa', category: 'Administrasi Sistem', description: 'Asisten AI serba bisa untuk konsultasi, analisis foto/PDF, otomasi input data, dan ekspor dokumen sesuai prompt pengguna' },
 ];
 
 export const ROLE_PRESETS: Record<string, string[]> = {
   'Admin': APP_MENUS.map(m => m.id),
-  'Project Manager': ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'perhitungan-manual', 'alokasi-material', 'pengambilan-material', 'asbuilt-drawing', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'monitoring-pekerjaan', 'map-maker', 'presentation', 'whatsapp-report'],
-  'Supervisor ME': ['spbj', 'spbj-list', 'spbj-summary', 'perhitungan-manual', 'alokasi-material', 'pengambilan-material', 'asbuilt-drawing', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'monitoring-pekerjaan', 'map-maker', 'whatsapp-report'],
-  'Teknisi': ['mandor', 'asbuilt-drawing', 'monitoring-pekerjaan', 'map-maker', 'whatsapp-report'],
-  'Gudang': ['alokasi-material', 'pengambilan-material', 'bop', 'bop-angkutan', 'bop-buruh', 'bop-sewa-mobil', 'warehouse', 'whatsapp-report'],
-  'Finance & BOP': ['spbj', 'spbj-list', 'spbj-summary', 'boq', 'perhitungan-manual', 'alokasi-material', 'pengambilan-material', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'presentation'],
+  'Project Manager': ['spbj', 'spbj-list', 'spbj-summary', 'persiapan-pekerjaan', 'boq', 'perhitungan-manual', 'alokasi-material', 'pengambilan-material', 'asbuilt-drawing', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'monitoring-pekerjaan', 'map-maker', 'presentation', 'whatsapp-report', 'ai-bot'],
+  'Supervisor ME': ['spbj', 'spbj-list', 'spbj-summary', 'persiapan-pekerjaan', 'perhitungan-manual', 'alokasi-material', 'pengambilan-material', 'asbuilt-drawing', 'mandor', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'monitoring-pekerjaan', 'map-maker', 'whatsapp-report', 'ai-bot'],
+  'Teknisi': ['persiapan-pekerjaan', 'mandor', 'asbuilt-drawing', 'monitoring-pekerjaan', 'map-maker', 'whatsapp-report', 'ai-bot'],
+  'Gudang': ['persiapan-pekerjaan', 'alokasi-material', 'pengambilan-material', 'bop', 'bop-angkutan', 'bop-buruh', 'bop-sewa-mobil', 'warehouse', 'whatsapp-report', 'ai-bot'],
+  'Finance & BOP': ['spbj', 'spbj-list', 'spbj-summary', 'persiapan-pekerjaan', 'boq', 'perhitungan-manual', 'alokasi-material', 'pengambilan-material', 'bop', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'operasional-pm-laporan', 'presentation', 'ai-bot'],
 };
 
 interface MasterDataViewProps {

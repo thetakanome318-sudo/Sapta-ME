@@ -33,7 +33,9 @@ import {
   Layers,
   Calculator,
   ClipboardCheck,
-  PenTool
+  PenTool,
+  Bot,
+  ClipboardList
 } from 'lucide-react';
 import { UserAccount } from '../types';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -78,6 +80,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const navItems = [
     { id: 'spbj-list', label: 'Daftar SPBJ Kontrak', icon: FileText },
+    { id: 'persiapan-pekerjaan', label: 'Persiapan Pekerjaan', icon: ClipboardList },
     { id: 'boq', label: 'Bill of Quantities (BOQ)', icon: FileSpreadsheet },
     { id: 'perhitungan-manual', label: 'Perhitungan Manual', icon: Calculator },
     { id: 'alokasi-material', label: 'Alokasi Material', icon: Layers },
@@ -126,6 +129,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'presentation', label: 'Presentasi Deck', icon: Presentation },
     { id: 'whatsapp-report', label: 'Pelaporan WhatsApp', icon: MessageSquare },
     { id: 'master-data', label: 'Master Data', icon: Database },
+    { id: 'ai-bot', label: 'AI Bot Asisten', icon: Bot },
   ];
 
   // Robust permission check helper supporting backward compatibility
@@ -181,7 +185,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id === 'perhitungan-manual' ||
       id === 'alokasi-material' ||
       id === 'pengambilan-material' ||
-      id === 'asbuilt-drawing'
+      id === 'asbuilt-drawing' ||
+      id === 'persiapan-pekerjaan' ||
+      id === 'ai-bot'
     ) {
       return true;
     }

@@ -406,6 +406,32 @@
         "notes": { "type": "string", "maxLength": 1000 }
       },
       "required": ["id", "sheetTitle", "companyName", "companyAddress", "companyCity", "drawingTitle", "locationName", "drawnBy", "checkedBy", "approvedBy", "drawingDate", "northAngle", "canvasWidth", "canvasHeight", "nodes", "lines", "stays", "annotations", "legendItems", "updatedAt"]
+    },
+    "WorkPreparationItem": {
+      "title": "WorkPreparationItem",
+      "description": "Data persiapan pekerjaan proyek mencakup NO SPBJ, nilai pekerjaan, lokasi pekerjaan, status & rincian ketersediaan MDU, dan mandor pelaksana",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "spbjNumber": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "jobName": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "contractValue": { "type": "number" },
+        "workLocation": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "mduAvailability": { "type": "string", "enum": ["Lengkap / Siap", "Sebagian Tersedia", "Menunggu Pengiriman", "Belum Tersedia"] },
+        "mduNotes": { "type": "string", "maxLength": 1000 },
+        "mduItems": { "type": "array" },
+        "mandorId": { "type": "string", "maxLength": 128 },
+        "mandorName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "mandorPhone": { "type": "string", "maxLength": 64 },
+        "workerCount": { "type": "number" },
+        "readinessStatus": { "type": "string", "enum": ["Siap Mobilisasi", "Persiapan", "Terkendala MDU", "Sudah Berjalan"] },
+        "plannedStartDate": { "type": "string", "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "spbjNumber", "jobName", "contractValue", "workLocation", "mduAvailability", "mduItems", "mandorName", "readinessStatus", "updatedAt"]
     }
   },
   "firestore": {
@@ -492,6 +518,10 @@
     "/asbuiltDrawings/{drawingId}": {
       "schema": "AsbuiltDrawingSheet",
       "description": "Lembar gambar As-Built Drawing CAD distribusi listrik dengan etiket dan legenda yang dapat diedit"
+    },
+    "/workPreparations/{prepId}": {
+      "schema": "WorkPreparationItem",
+      "description": "Daftar persiapan pekerjaan per SPBJ mencakup nilai pekerjaan, lokasi pekerjaan, ketersediaan MDU, dan mandor pelaksana"
     }
   }
 }

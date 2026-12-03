@@ -67,3 +67,62 @@ export async function askAiAssistantApi(
   const result = await response.json();
   return result.reply || 'Maaf, terjadi kesalahan saat memproses jawaban.';
 }
+
+export interface AiBotAttachmentPayload {
+  name: string;
+  mimeType: string;
+  base64Data?: string;
+  textContent?: string;
+}
+
+export interface AiBotFunctionCall {
+  id?: string;
+  name: string;
+  args: Record<string, any>;
+}
+
+export interface AiBotGroundingSource {
+  title: string;
+  uri: string;
+}
+
+export interface AiBotApiResponse {
+  success: boolean;
+  reply: string;
+  functionCalls: AiBotFunctionCall[];
+  modelContent: any;
+  groundingSources: AiBotGroundingSource[];
+}
+
+export async function sendAiBotPromptApi(params: {
+  message: string;
+  history: Array<{ role: 'user' | 'model'; text: string }>;
+  attachments?: AiBotAttachmentPayload[];
+  appContext?: Record<string, any>;
+  useWebSearch?: boolean;
+  enableAppTools?: boolean;
+  pendingToolTurn?: {
+    modelContent: any;
+    toolResults: Array<{ id?: string; name: string; response: any }>;
+  };
+}): Promise<AiBotApiResponse> {
+  const response = await fetch('/api/gemini/bot', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.success) {
+    throw new Error(result.error || 'Gagal memproses permintaan AI Bot.');
+  }
+
+  return {
+    success: true,
+    reply: result.reply || '',
+    functionCalls: Array.isArray(result.functionCalls) ? result.functionCalls : [],
+    modelContent: result.modelContent || null,
+    groundingSources: Array.isArray(result.groundingSources) ? result.groundingSources : [],
+  };
+}
+

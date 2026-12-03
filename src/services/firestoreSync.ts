@@ -29,7 +29,8 @@ import {
   ManualJobCalculation,
   MaterialAllocationSheet,
   MaterialPickupRecord,
-  AsbuiltDrawingSheet
+  AsbuiltDrawingSheet,
+  WorkPreparationItem
 } from '../types';
 import { 
   INITIAL_SPBJ_CONTRACTS, 
@@ -47,7 +48,8 @@ import {
   INITIAL_MANUAL_JOB_CALCULATIONS,
   INITIAL_MATERIAL_ALLOCATIONS,
   INITIAL_MATERIAL_PICKUPS,
-  INITIAL_ASBUILT_DRAWINGS
+  INITIAL_ASBUILT_DRAWINGS,
+  INITIAL_WORK_PREPARATIONS
 } from '../data/mockData';
 
 // Helper to sanitize Firestore document data (remove undefined)
@@ -1087,4 +1089,95 @@ export async function deleteAsbuiltDrawing(id: string) {
     handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
   }
 }
+
+// 22. Work Preparations (Persiapan Pekerjaan: NO SPBJ, Nilai, Lokasi, Ketersediaan MDU, Mandor Pelaksana)
+const WORK_PREP_SEEDED_KEY = 'sm_work_prep_seeded_v1';
+
+function sanitizeWorkPreparation(item: WorkPreparationItem): WorkPreparationItem {
+  return {
+    id: (item.id || `PREP-${Date.now()}`).slice(0, 128),
+    spbjId: item.spbjId ? item.spbjId.slice(0, 128) : undefined,
+    spbjNumber: (item.spbjNumber || '-').slice(0, 128),
+    jobName: (item.jobName || 'Pekerjaan Baru').slice(0, 300),
+    contractValue: Math.max(0, Number(item.contractValue) || 0),
+    workLocation: (item.workLocation || '-').slice(0, 250),
+    mduAvailability: item.mduAvailability || 'Sebagian Tersedia',
+    mduNotes: item.mduNotes ? item.mduNotes.slice(0, 1000) : undefined,
+    mduItems: (item.mduItems || []).slice(0, 200),
+    mandorId: item.mandorId ? item.mandorId.slice(0, 128) : undefined,
+    mandorName: (item.mandorName || '-').slice(0, 150),
+    mandorPhone: item.mandorPhone ? item.mandorPhone.slice(0, 64) : undefined,
+    workerCount: item.workerCount !== undefined ? Math.max(0, Number(item.workerCount) || 0) : undefined,
+    readinessStatus: item.readinessStatus || 'Persiapan',
+    plannedStartDate: item.plannedStartDate ? item.plannedStartDate.slice(0, 32) : undefined,
+    notes: item.notes ? item.notes.slice(0, 1000) : undefined,
+    updatedAt: (item.updatedAt || new Date().toISOString().split('T')[0]).slice(0, 32),
+    createdBy: item.createdBy ? item.createdBy.slice(0, 128) : undefined,
+  };
+}
+
+export function subscribeWorkPreparations(callback: (data: WorkPreparationItem[]) => void) {
+  const path = 'workPreparations';
+  return onSnapshot(
+    collection(db, path),
+    async (snapshot) => {
+      if (snapshot.empty) {
+        let alreadySeeded = false;
+        try {
+          alreadySeeded = localStorage.getItem(WORK_PREP_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
+        }
+
+        if (!alreadySeeded) {
+          try {
+            localStorage.setItem(WORK_PREP_SEEDED_KEY, '1');
+            const batch = writeBatch(db);
+            INITIAL_WORK_PREPARATIONS.forEach((item) => {
+              batch.set(doc(db, path, item.id), cleanData(sanitizeWorkPreparation(item)));
+            });
+            await batch.commit();
+            callback(INITIAL_WORK_PREPARATIONS);
+            return;
+          } catch (err) {
+            console.warn('Seed WorkPreparations failed:', err);
+          }
+        }
+
+        callback([]);
+        return;
+      }
+
+      try {
+        localStorage.setItem(WORK_PREP_SEEDED_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      const items: WorkPreparationItem[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as WorkPreparationItem));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function upsertWorkPreparation(item: WorkPreparationItem) {
+  const path = 'workPreparations';
+  const sanitized = sanitizeWorkPreparation(item);
+  try {
+    await setDoc(doc(db, path, sanitized.id), cleanData(sanitized));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${sanitized.id}`);
+  }
+}
+
+export async function deleteWorkPreparation(id: string) {
+  const path = 'workPreparations';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
+  }
+}
+
 

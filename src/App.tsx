@@ -22,9 +22,10 @@ import {
   INITIAL_MANUAL_JOB_CALCULATIONS,
   INITIAL_MATERIAL_ALLOCATIONS,
   INITIAL_MATERIAL_PICKUPS,
-  INITIAL_ASBUILT_DRAWINGS
+  INITIAL_ASBUILT_DRAWINGS,
+  INITIAL_WORK_PREPARATIONS
 } from './data/mockData';
-import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet } from './types';
+import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet, WorkPreparationItem } from './types';
 import { testFirestoreConnection } from './firebase';
 import {
   subscribeSpbjContracts,
@@ -71,7 +72,10 @@ import {
   deleteMaterialPickup,
   subscribeAsbuiltDrawings,
   upsertAsbuiltDrawing,
-  deleteAsbuiltDrawing
+  deleteAsbuiltDrawing,
+  subscribeWorkPreparations,
+  upsertWorkPreparation,
+  deleteWorkPreparation
 } from './services/firestoreSync';
 
 import { Sidebar } from './components/Sidebar';
@@ -114,6 +118,9 @@ import { ManualCalculationView } from './components/ManualCalculationView';
 import { MaterialAllocationView } from './components/MaterialAllocationView';
 import { MaterialPickupView } from './components/MaterialPickupView';
 import { AsbuiltDrawingView } from './components/AsbuiltDrawingView';
+import { WorkPreparationView } from './components/WorkPreparationView';
+import { AiBotView, AddAsbuiltElementsPayload } from './components/AiBotView';
+import { Bot } from 'lucide-react';
 import {
   AppColorTheme,
   COLOR_THEME_STORAGE_KEY,
@@ -263,6 +270,18 @@ export default function App() {
       // Ignore cache read error
     }
     return INITIAL_ASBUILT_DRAWINGS;
+  });
+  const [workPreparations, setWorkPreparations] = useState<WorkPreparationItem[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_work_prep_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return INITIAL_WORK_PREPARATIONS;
   });
   const [locationTags, setLocationTags] = useState<LocationTag[]>([]);
   const [selectedSummarySpbjId, setSelectedSummarySpbjId] = useState<string>('');
@@ -429,6 +448,17 @@ export default function App() {
       }
     });
 
+    const unsubWorkPreparations = subscribeWorkPreparations((data) => {
+      if (data) {
+        setWorkPreparations(data);
+        try {
+          localStorage.setItem('sm_work_prep_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
+    });
+
     return () => {
       unsubSpbj();
       unsubBoq();
@@ -448,6 +478,7 @@ export default function App() {
       unsubMaterialAlloc();
       unsubMaterialPickups();
       unsubAsbuiltDrawings();
+      unsubWorkPreparations();
     };
   }, []);
 
@@ -481,7 +512,9 @@ export default function App() {
         activeTab === 'perhitungan-manual' ||
         activeTab === 'alokasi-material' ||
         activeTab === 'pengambilan-material' ||
-        activeTab === 'asbuilt-drawing'
+        activeTab === 'asbuilt-drawing' ||
+        activeTab === 'persiapan-pekerjaan' ||
+        activeTab === 'ai-bot'
       ) {
         return;
       }
@@ -884,6 +917,215 @@ export default function App() {
       console.error('Delete AsbuiltDrawing error:', err)
     );
   };
+
+  // Work Preparation (Persiapan Pekerjaan) Actions (Cloud Synchronized)
+  const syncWorkPrepCache = (next: WorkPreparationItem[]) => {
+    try {
+      localStorage.setItem('sm_work_prep_cache_v1', JSON.stringify(next));
+      localStorage.setItem('sm_work_prep_seeded_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleUpsertWorkPreparation = (item: WorkPreparationItem) => {
+    setWorkPreparations((prev) => {
+      const exists = prev.some((p) => p.id === item.id);
+      const next = exists
+        ? prev.map((p) => (p.id === item.id ? item : p))
+        : [item, ...prev];
+      syncWorkPrepCache(next);
+      return next;
+    });
+    upsertWorkPreparation(item).catch((err) =>
+      console.error('Upsert WorkPreparation error:', err)
+    );
+  };
+
+  const handleDeleteWorkPreparation = (id: string) => {
+    setWorkPreparations((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      syncWorkPrepCache(next);
+      return next;
+    });
+    deleteWorkPreparation(id).catch((err) =>
+      console.error('Delete WorkPreparation error:', err)
+    );
+  };
+
+  const handleAddAsbuiltElements = (payload: AddAsbuiltElementsPayload) => {
+    const incomingNodes = Array.isArray(payload.nodes) ? payload.nodes : [];
+    const incomingAnnotations = Array.isArray(payload.annotations) ? payload.annotations : [];
+    const nowDate = new Date().toISOString().slice(0, 10);
+
+    const mappedNodes = incomingNodes.map((n, idx) => ({
+      id: `N-AI-${Date.now()}-${idx}`,
+      kind: n.kind || 'tiang-tr',
+      workStatus: n.workStatus || 'baru',
+      x: Math.max(40, Math.min(960, Number(n.x) || 240)),
+      y: Math.max(40, Math.min(720, Number(n.y) || 240)),
+      code: String(n.code || `N${idx + 1}`),
+      poleIndex: n.poleIndex ? String(n.poleIndex) : undefined,
+      poleTotal: n.poleTotal ? String(n.poleTotal) : undefined,
+      hasGrounding: Boolean(n.hasGrounding),
+      groundingDir: 'bottom' as const,
+      calloutDx: 26,
+      calloutDy: -14,
+    }));
+
+    const mappedAnnotations = incomingAnnotations.map((a, idx) => ({
+      id: `A-AI-${Date.now()}-${idx}`,
+      x: Math.max(40, Math.min(940, Number(a.x) || 200)),
+      y: Math.max(40, Math.min(700, Number(a.y) || 200)),
+      text: String(a.text || ''),
+      fontSize: 14,
+      color: '#0F172A',
+      bold: true,
+    }));
+
+    const existing = asbuiltDrawings[0];
+    if (payload.targetSheetTitle?.trim() || !existing) {
+      const title = payload.targetSheetTitle?.trim() || 'As-Built Drawing AI';
+      const defaultLegend =
+        existing?.legendItems && existing.legendItems.length > 0
+          ? existing.legendItems
+          : INITIAL_ASBUILT_DRAWINGS[0]?.legendItems || [];
+      const newSheet: AsbuiltDrawingSheet = {
+        id: `ABD-${Date.now().toString().slice(-6)}`,
+        sheetTitle: title,
+        spbjId: spbjContracts[0]?.id,
+        spbjNumber: spbjContracts[0]?.spbjNumber,
+        companyName: 'PT. SAPTA MANUNGGAL KARYA',
+        companyAddress: 'Jl.Passo Indah Blok C1/15',
+        companyCity: 'AMBON',
+        showLogo: true,
+        drawingTitle: 'AS-BUILT DRAWING JARINGAN DISTRIBUSI',
+        locationName: payload.locationName?.trim() || title.toUpperCase(),
+        drawnBy: currentUser?.name || 'AI Bot',
+        checkedBy: '',
+        approvedBy: '',
+        drawingDate: nowDate,
+        northAngle: 0,
+        northLabel: 'U',
+        canvasWidth: 1000,
+        canvasHeight: 760,
+        nodes: mappedNodes,
+        lines: [],
+        stays: [],
+        annotations: mappedAnnotations,
+        legendItems: defaultLegend,
+        updatedAt: nowDate,
+        createdBy: currentUser?.name || 'AI Bot',
+      };
+      handleUpsertAsbuiltDrawing(newSheet);
+      return {
+        sheetTitle: newSheet.sheetTitle,
+        addedNodes: mappedNodes.length,
+        addedAnnotations: mappedAnnotations.length,
+      };
+    }
+
+    const updatedSheet: AsbuiltDrawingSheet = {
+      ...existing,
+      nodes: [...existing.nodes, ...mappedNodes],
+      annotations: [...existing.annotations, ...mappedAnnotations],
+      updatedAt: nowDate,
+    };
+    handleUpsertAsbuiltDrawing(updatedSheet);
+    return {
+      sheetTitle: updatedSheet.sheetTitle,
+      addedNodes: mappedNodes.length,
+      addedAnnotations: mappedAnnotations.length,
+    };
+  };
+
+  const aiBotContext = React.useMemo(() => {
+    const opmDebet = userScopedOperationalPmItems
+      .filter((i) => i.type === 'Debet')
+      .reduce((acc, i) => acc + (i.amount || 0), 0);
+    const opmKredit = userScopedOperationalPmItems
+      .filter((i) => i.type === 'Kredit')
+      .reduce((acc, i) => acc + (i.amount || 0), 0);
+    const totalBoqContract = boqItems.reduce((acc, b) => acc + (b.totalPrice || 0), 0);
+    const totalBoqRealized = boqItems.reduce((acc, b) => acc + (b.realizedPrice || 0), 0);
+
+    return {
+      currentUser: currentUser
+        ? { id: currentUser.id, name: currentUser.name, role: currentUser.role }
+        : null,
+      activeTab,
+      spbjContracts: spbjContracts.slice(0, 15).map((s) => ({
+        id: s.id,
+        spbjNumber: s.spbjNumber,
+        projectName: s.projectName,
+        up3Name: s.up3Name,
+        contractValue: s.contractValue,
+        contractEndDate: s.contractEndDate,
+        status: s.status,
+      })),
+      boqSummary: {
+        totalItems: boqItems.length,
+        totalContractValueRp: totalBoqContract,
+        totalRealizedValueRp: totalBoqRealized,
+        sampleItems: boqItems.slice(0, 12).map((b) => ({
+          id: b.id,
+          spbjId: b.spbjId,
+          category: b.category,
+          materialOrWork: b.materialOrWork,
+          unit: b.unit,
+          contractVolume: b.contractVolume,
+          realizedVolume: b.realizedVolume,
+          unitPrice: b.unitPrice,
+        })),
+      },
+      manualJobCalculations: manualJobCalculations.slice(0, 10).map((m) => ({
+        id: m.id,
+        jobName: m.jobName,
+        spbjNumber: m.spbjNumber,
+        location: m.location,
+        itemCount: m.items.length,
+      })),
+      materialAllocations: materialAllocations.slice(0, 8).map((a) => ({
+        id: a.id,
+        title: a.title,
+        spbjNumber: a.spbjNumber,
+        siteCount: a.sites.length,
+        rowCount: a.rows.length,
+      })),
+      materialPickupsCount: materialPickups.length,
+      asbuiltDrawings: asbuiltDrawings.slice(0, 8).map((d) => ({
+        id: d.id,
+        sheetTitle: d.sheetTitle,
+        locationName: d.locationName,
+        nodeCount: d.nodes.length,
+        lineCount: d.lines.length,
+      })),
+      operationalPmSummary: {
+        totalEntries: userScopedOperationalPmItems.length,
+        totalDebetRp: opmDebet,
+        totalKreditRp: opmKredit,
+        saldoRp: opmDebet - opmKredit,
+      },
+      mandorsCount: mandors.length,
+      bopItemsCount: bopItems.length,
+      manpowerCount: manpowerRecords.length,
+      workPreparationsCount: workPreparations.length,
+    };
+  }, [
+    currentUser,
+    activeTab,
+    spbjContracts,
+    boqItems,
+    manualJobCalculations,
+    materialAllocations,
+    materialPickups,
+    asbuiltDrawings,
+    userScopedOperationalPmItems,
+    mandors,
+    bopItems,
+    manpowerRecords,
+    workPreparations,
+  ]);
 
   // Actions
   const handleSelectProject = (projectId: string) => {
@@ -1384,6 +1626,19 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'persiapan-pekerjaan' && (
+            <WorkPreparationView
+              preparations={workPreparations}
+              spbjList={spbjContracts}
+              mandors={mandors}
+              mduMaterials={mduMaterials}
+              boqItems={boqItems}
+              currentUser={currentUser}
+              onUpsertPreparation={handleUpsertWorkPreparation}
+              onDeletePreparation={handleDeleteWorkPreparation}
+            />
+          )}
+
           {activeTab === 'equipment' && (
             <EquipmentView
               equipment={equipment}
@@ -1392,8 +1647,35 @@ export default function App() {
               onUpdateEquipmentStatus={handleUpdateEquipmentStatus}
             />
           )}
+
+          {activeTab === 'ai-bot' && (
+            <AiBotView
+              currentUser={currentUser}
+              appContext={aiBotContext}
+              spbjList={spbjContracts}
+              onNavigateTab={(menuId) => setActiveTab(menuId)}
+              onCreateSpbj={handleAddSpbj}
+              onCreateBoqItem={handleAddBoqItem}
+              onAddOperationalPmItem={handleAddOperationalPmItem}
+              onUpsertManualCalculation={handleUpsertManualCalculation}
+              onAddAsbuiltElements={handleAddAsbuiltElements}
+            />
+          )}
         </main>
       </div>
+
+      {/* Bottom Quick-Launch AI Bot Shortcut */}
+      {activeTab !== 'ai-bot' && (
+        <button
+          type="button"
+          onClick={() => setActiveTab('ai-bot')}
+          className="app-accent-btn fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 px-4 py-3 rounded-2xl text-xs font-bold shadow-xl transition-transform hover:scale-105 cursor-pointer whitespace-nowrap"
+          title="Buka AI Bot Asisten Serba Bisa"
+        >
+          <Bot className="w-4 h-4 shrink-0" />
+          <span>AI Bot</span>
+        </button>
+      )}
 
       {/* Modals */}
       <WorkerDetailModal

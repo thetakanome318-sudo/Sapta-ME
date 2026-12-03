@@ -592,3 +592,46 @@ export interface AsbuiltDrawingSheet {
   notes?: string;
 }
 
+export type MduAvailabilityStatus =
+  | 'Lengkap / Siap'
+  | 'Sebagian Tersedia'
+  | 'Menunggu Pengiriman'
+  | 'Belum Tersedia';
+
+export type WorkPreparationReadiness =
+  | 'Siap Mobilisasi'
+  | 'Persiapan'
+  | 'Terkendala MDU'
+  | 'Sudah Berjalan';
+
+export interface WorkPreparationMduItem {
+  id: string;
+  materialName: string;
+  unit: string;
+  requiredQty: number;
+  availableQty: number;
+  notes?: string;
+}
+
+export interface WorkPreparationItem {
+  id: string;
+  spbjId?: string;
+  spbjNumber: string;
+  jobName: string;
+  contractValue: number;
+  workLocation: string;
+  mduAvailability: MduAvailabilityStatus;
+  mduNotes?: string;
+  mduItems: WorkPreparationMduItem[];
+  mandorId?: string;
+  mandorName: string;
+  mandorPhone?: string;
+  workerCount?: number;
+  readinessStatus: WorkPreparationReadiness;
+  plannedStartDate?: string;
+  notes?: string;
+  updatedAt: string;
+  createdBy?: string;
+}
+
+

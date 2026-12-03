@@ -252,6 +252,35 @@ service cloud.firestore {
       allow delete: if isValidId(drawingId);
     }
 
+    function isValidWorkPreparation(data) {
+      return data.keys().hasAll(['id', 'spbjNumber', 'jobName', 'contractValue', 'workLocation', 'mduAvailability', 'mduItems', 'mandorName', 'readinessStatus', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'spbjId', 'spbjNumber', 'jobName', 'contractValue', 'workLocation', 'mduAvailability', 'mduNotes', 'mduItems', 'mandorId', 'mandorName', 'mandorPhone', 'workerCount', 'readinessStatus', 'plannedStartDate', 'notes', 'updatedAt', 'createdBy'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))
+        && data.spbjNumber is string && data.spbjNumber.size() >= 1 && data.spbjNumber.size() <= 128
+        && data.jobName is string && data.jobName.size() >= 1 && data.jobName.size() <= 300
+        && data.contractValue is number && data.contractValue >= 0
+        && data.workLocation is string && data.workLocation.size() >= 1 && data.workLocation.size() <= 250
+        && data.mduAvailability in ['Lengkap / Siap', 'Sebagian Tersedia', 'Menunggu Pengiriman', 'Belum Tersedia']
+        && (!('mduNotes' in data) || (data.mduNotes is string && data.mduNotes.size() <= 1000))
+        && data.mduItems is list && data.mduItems.size() <= 200 && (data.mduItems.size() == 0 || data.mduItems[0] is map)
+        && (!('mandorId' in data) || (data.mandorId is string && data.mandorId.size() <= 128))
+        && data.mandorName is string && data.mandorName.size() >= 1 && data.mandorName.size() <= 150
+        && (!('mandorPhone' in data) || (data.mandorPhone is string && data.mandorPhone.size() <= 64))
+        && (!('workerCount' in data) || (data.workerCount is number && data.workerCount >= 0))
+        && data.readinessStatus in ['Siap Mobilisasi', 'Persiapan', 'Terkendala MDU', 'Sudah Berjalan']
+        && (!('plannedStartDate' in data) || (data.plannedStartDate is string && data.plannedStartDate.size() <= 32))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 32
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128));
+    }
+
+    match /workPreparations/{prepId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(prepId) && isValidWorkPreparation(request.resource.data);
+      allow delete: if isValidId(prepId);
+    }
+
     match /test/{docId} {
       allow read, write: if true;
     }
