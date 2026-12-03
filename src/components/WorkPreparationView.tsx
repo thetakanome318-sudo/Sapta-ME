@@ -591,7 +591,7 @@ export const WorkPreparationView: React.FC<WorkPreparationViewProps> = ({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="app-table-head text-[10px] font-bold uppercase tracking-wider">
+              <tr className="app-table-head text-white text-[10px] font-bold uppercase tracking-wider divide-x divide-white/10">
                 <th className="py-3.5 px-3 text-center w-12">NO</th>
                 <th className="py-3.5 px-4 min-w-[230px]">NO SPBJ &amp; PEKERJAAN</th>
                 <th className="py-3.5 px-4 text-right whitespace-nowrap">NILAI PEKERJAAN</th>

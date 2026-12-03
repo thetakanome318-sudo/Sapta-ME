@@ -243,6 +243,7 @@ textarea:focus-visible {
 .app-table-head {
   background-color: var(--app-table-head);
   border-color: var(--app-table-head-border);
+  color: #ffffff;
 }
 
 .app-table-head th {
