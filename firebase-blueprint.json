@@ -396,6 +396,8 @@
         "northLabel": { "type": "string", "maxLength": 16 },
         "canvasWidth": { "type": "number" },
         "canvasHeight": { "type": "number" },
+        "defaultCalloutStyle": { "type": "string", "enum": ["kotak", "balon"] },
+        "roads": { "type": "array" },
         "nodes": { "type": "array" },
         "lines": { "type": "array" },
         "stays": { "type": "array" },

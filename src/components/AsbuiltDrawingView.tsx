@@ -25,6 +25,9 @@ import {
   Sparkles,
   Loader2,
   Eraser,
+  Upload,
+  Route,
+  Circle,
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import {
@@ -34,6 +37,8 @@ import {
   AsbuiltStay,
   AsbuiltAnnotation,
   AsbuiltLegendItem,
+  AsbuiltRoadPath,
+  AsbuiltCalloutStyle,
   AsbuiltWorkStatus,
   AsbuiltNodeKind,
   AsbuiltLineKind,
@@ -43,6 +48,11 @@ import {
   UserAccount,
 } from '../types';
 import { exportPdfCrossPlatform } from '../utils/pdfDownload';
+import {
+  parseAsbuiltKmlOrKmzFile,
+  convertKmlPreviewToAsbuilt,
+  ParsedKmlPreview,
+} from '../utils/asbuiltKmlImporter';
 import companyLogoPng from '../assets/images/logo_pt_sapta_manunggal_karya.png';
 
 interface AsbuiltDrawingViewProps {
@@ -63,13 +73,15 @@ type ToolMode =
   | 'add-sutr'
   | 'add-topang-tarik'
   | 'add-topang-tekan'
+  | 'add-road'
   | 'add-annotation';
 
-type InspectorTab = 'selected' | 'nodes' | 'lines' | 'stays-text' | 'etiket' | 'legend';
+type InspectorTab = 'selected' | 'nodes' | 'lines' | 'roads' | 'stays-text' | 'etiket' | 'legend';
 
 type SelectedEntity =
   | { type: 'node'; id: string }
   | { type: 'line'; id: string }
+  | { type: 'road'; id: string }
   | { type: 'stay'; id: string }
   | { type: 'annotation'; id: string }
   | null;
@@ -197,6 +209,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     nodeId?: string;
     label?: string;
   } | null>(null);
+  const [pendingRoadPoints, setPendingRoadPoints] = useState<Array<{ x: number; y: number }>>([]);
   const [undoStack, setUndoStack] = useState<AsbuiltDrawingSheet[]>([]);
   const [confirmDeleteSheetId, setConfirmDeleteSheetId] = useState<string | null>(null);
   const [confirmClearCanvas, setConfirmClearCanvas] = useState<boolean>(false);
@@ -207,10 +220,28 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
+  // KML / KMZ Import Modal State
+  const kmlInputRef = useRef<HTMLInputElement | null>(null);
+  const [isParsingKml, setIsParsingKml] = useState<boolean>(false);
+  const [kmlImportError, setKmlImportError] = useState<string | null>(null);
+  const [kmlPreview, setKmlPreview] = useState<ParsedKmlPreview | null>(null);
+  const [kmlImportTargetMode, setKmlImportTargetMode] = useState<'new-sheet' | 'append' | 'replace'>('new-sheet');
+  const [kmlNewSheetTitle, setKmlNewSheetTitle] = useState<string>('');
+  const [kmlCalloutStyle, setKmlCalloutStyle] = useState<AsbuiltCalloutStyle>('balon');
+  const [kmlBalloonColor, setKmlBalloonColor] = useState<string>('#B91C1C');
+  const [kmlNodeKind, setKmlNodeKind] = useState<AsbuiltNodeKind>('tiang-tm');
+  const [kmlLineKind, setKmlLineKind] = useState<AsbuiltLineKind>('sutm');
+  const [kmlWorkStatus, setKmlWorkStatus] = useState<AsbuiltWorkStatus>('baru');
+  const [kmlDefaultHeight, setKmlDefaultHeight] = useState<string>('12');
+  const [kmlAutoRoad, setKmlAutoRoad] = useState<boolean>(true);
+  const [kmlAutoSpan, setKmlAutoSpan] = useState<boolean>(true);
+  const [kmlPolesFromLines, setKmlPolesFromLines] = useState<boolean>(true);
+  const [kmlConnectSeq, setKmlConnectSeq] = useState<boolean>(true);
+
   // Dragging state on SVG canvas
   const svgRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef<{
-    type: 'node' | 'annotation' | 'stay';
+    type: 'node' | 'annotation' | 'stay' | 'callout';
     id: string;
     offsetX: number;
     offsetY: number;
@@ -303,6 +334,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         kind === 'tiang-tm' || kind === 'gardu-cantol' || kind === 'gardu-portal'
           ? 'TM1'
           : 'TR1';
+      const defaultCallout = activeSheet.defaultCalloutStyle || 'kotak';
       const newNode: AsbuiltNode = {
         id: `N-${Date.now().toString().slice(-5)}`,
         kind,
@@ -311,11 +343,13 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         y,
         code: defaultCode,
         poleIndex: nextIndex,
-        poleTotal: nextIndex,
+        poleTotal: defaultCallout === 'balon' ? '12' : nextIndex,
         hasGrounding: false,
         groundingDir: 'bottom',
-        calloutDx: 28,
-        calloutDy: -10,
+        calloutDx: defaultCallout === 'balon' ? 0 : 28,
+        calloutDy: defaultCallout === 'balon' ? -34 : -10,
+        calloutStyle: defaultCallout,
+        balloonColor: '#B91C1C',
       };
       commitSheet({
         ...activeSheet,
@@ -359,6 +393,12 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         setInspectorTab('selected');
         flashNotice(`${lineKind === 'sutm' ? 'Kabel SUTM' : 'Kabel SUTR'} ditambahkan`);
       }
+      return;
+    }
+
+    if (toolMode === 'add-road') {
+      setPendingRoadPoints((prev) => [...prev, { x, y }]);
+      flashNotice(`Titik jalan ke-${pendingRoadPoints.length + 1} ditambahkan. Klik titik lanjut atau tekan "Selesai Garis Jalan".`);
       return;
     }
 
@@ -407,17 +447,63 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     }
   };
 
+  const handleFinishRoadPath = () => {
+    if (!activeSheet) return;
+    if (pendingRoadPoints.length < 2) {
+      setPendingRoadPoints([]);
+      setToolMode('select');
+      flashNotice('Garis jalan membutuhkan minimal 2 titik.');
+      return;
+    }
+    const existingRoads = activeSheet.roads || [];
+    const newRoad: AsbuiltRoadPath = {
+      id: `RD-${Date.now().toString().slice(-5)}`,
+      name: `Jalan ${existingRoads.length + 1}`,
+      points: pendingRoadPoints,
+      width: 24,
+      showCenterline: true,
+      color: '#E2E8F0',
+    };
+    commitSheet({
+      ...activeSheet,
+      roads: [...existingRoads, newRoad],
+    });
+    setPendingRoadPoints([]);
+    setToolMode('select');
+    setSelectedEntity({ type: 'road', id: newRoad.id });
+    setInspectorTab('selected');
+    flashNotice('Bentangan garis jalan ditambahkan');
+  };
+
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!draggingRef.current || !activeSheet) return;
     const { x, y } = getSvgCoords(e);
     const drag = draggingRef.current;
-    const nx = Math.round(Math.max(20, Math.min(activeSheet.canvasWidth - 20, x - drag.offsetX)));
-    const ny = Math.round(Math.max(20, Math.min(activeSheet.canvasHeight - 20, y - drag.offsetY)));
 
     const shouldPushUndo = !drag.hasSnapshot;
     if (shouldPushUndo) {
       drag.hasSnapshot = true;
     }
+
+    if (drag.type === 'callout') {
+      const targetNode = activeSheet.nodes.find((n) => n.id === drag.id);
+      if (!targetNode) return;
+      const dx = Math.round(Math.max(-140, Math.min(140, x - drag.offsetX - targetNode.x)));
+      const dy = Math.round(Math.max(-140, Math.min(140, y - drag.offsetY - targetNode.y)));
+      commitSheet(
+        {
+          ...activeSheet,
+          nodes: activeSheet.nodes.map((n) =>
+            n.id === drag.id ? { ...n, calloutDx: dx, calloutDy: dy } : n
+          ),
+        },
+        shouldPushUndo
+      );
+      return;
+    }
+
+    const nx = Math.round(Math.max(20, Math.min(activeSheet.canvasWidth - 20, x - drag.offsetX)));
+    const ny = Math.round(Math.max(20, Math.min(activeSheet.canvasHeight - 20, y - drag.offsetY)));
 
     if (drag.type === 'node') {
       const nextNodes = activeSheet.nodes.map((n) =>
@@ -700,6 +786,189 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     });
   };
 
+  const updateRoad = (id: string, patch: Partial<AsbuiltRoadPath>) => {
+    if (!activeSheet) return;
+    commitSheet({
+      ...activeSheet,
+      roads: (activeSheet.roads || []).map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    });
+  };
+
+  const deleteRoad = (id: string) => {
+    if (!activeSheet) return;
+    commitSheet({
+      ...activeSheet,
+      roads: (activeSheet.roads || []).filter((r) => r.id !== id),
+    });
+    if (selectedEntity?.type === 'road' && selectedEntity.id === id) {
+      setSelectedEntity(null);
+    }
+    flashNotice('Bentangan garis jalan dihapus');
+  };
+
+  const handleGenerateRoadFromNodes = () => {
+    if (!activeSheet || activeSheet.nodes.length < 2) {
+      flashNotice('Butuh minimal 2 tiang untuk membuat bentangan garis jalan otomatis.');
+      return;
+    }
+    const existingRoads = activeSheet.roads || [];
+    const newRoad: AsbuiltRoadPath = {
+      id: `RD-${Date.now().toString().slice(-5)}`,
+      name: `Jalan Jalur ${existingRoads.length + 1}`,
+      points: activeSheet.nodes.map((n) => ({ x: n.x, y: n.y })),
+      width: 24,
+      showCenterline: true,
+      color: '#E2E8F0',
+    };
+    commitSheet({
+      ...activeSheet,
+      roads: [...existingRoads, newRoad],
+    });
+    setSelectedEntity({ type: 'road', id: newRoad.id });
+    flashNotice('Bentangan garis jalan otomatis dibuat mengikuti jalur tiang');
+  };
+
+  const applyCalloutStyleToAllNodes = (style: AsbuiltCalloutStyle) => {
+    if (!activeSheet) return;
+    const nextNodes = activeSheet.nodes.map((n, idx) => {
+      const side = idx % 2 === 0 ? -1 : 1;
+      return {
+        ...n,
+        calloutStyle: style,
+        poleTotal: style === 'balon' && !n.poleTotal ? '12' : n.poleTotal,
+        balloonColor: n.balloonColor || '#B91C1C',
+        calloutDx: style === 'balon' ? n.calloutDx ?? 0 : n.calloutDx ?? 28,
+        calloutDy: style === 'balon' ? (n.calloutDy === undefined || n.calloutDy === 0 ? side * 35 : n.calloutDy) : n.calloutDy ?? 0,
+      };
+    });
+    commitSheet({
+      ...activeSheet,
+      defaultCalloutStyle: style,
+      nodes: nextNodes,
+    });
+    flashNotice(
+      style === 'balon'
+        ? 'Seluruh label tiang diubah menjadi Balon Bulat'
+        : 'Seluruh label tiang diubah menjadi Kotak Pil'
+    );
+  };
+
+  const handlePickKmlFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsParsingKml(true);
+    setKmlImportError(null);
+    try {
+      const preview = await parseAsbuiltKmlOrKmzFile(file);
+      setKmlPreview(preview);
+      const baseTitle = file.name.replace(/\.(kml|kmz|xml)$/i, '').replace(/[_-]+/g, ' ').trim();
+      setKmlNewSheetTitle(baseTitle || 'Asbuilt Import KML');
+      setKmlImportTargetMode(activeSheet ? 'new-sheet' : 'new-sheet');
+      setKmlCalloutStyle('balon');
+      setKmlPolesFromLines(preview.points.length === 0 && preview.networkLineCount > 0);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membaca file KML/KMZ';
+      setKmlImportError(msg);
+      flashNotice(msg);
+    } finally {
+      setIsParsingKml(false);
+    }
+  };
+
+  const handleConfirmKmlImport = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!kmlPreview) return;
+
+    const canvasW = activeSheet?.canvasWidth || 1000;
+    const canvasH = activeSheet?.canvasHeight || 760;
+
+    const converted = convertKmlPreviewToAsbuilt(kmlPreview, {
+      canvasWidth: canvasW,
+      canvasHeight: canvasH,
+      workStatus: kmlWorkStatus,
+      defaultNodeKind: kmlNodeKind,
+      defaultLineKind: kmlLineKind,
+      calloutStyle: kmlCalloutStyle,
+      defaultPoleHeight: kmlDefaultHeight.trim() || '12',
+      balloonColor: kmlBalloonColor,
+      autoGenerateRoad: kmlAutoRoad,
+      createPolesFromLineVertices: kmlPolesFromLines,
+      connectPolesSequentially: kmlConnectSeq,
+      autoSpanMeters: kmlAutoSpan,
+    });
+
+    const todayStr = new Date().toISOString().split('T')[0];
+
+    if (kmlImportTargetMode === 'new-sheet' || !activeSheet) {
+      const id = `ABD-${Date.now()}`;
+      const title = kmlNewSheetTitle.trim() || 'As-Built Drawing KML';
+      const newSheet: AsbuiltDrawingSheet = {
+        id,
+        sheetTitle: title,
+        spbjId: activeSheet?.spbjId || spbjList[0]?.id,
+        spbjNumber: activeSheet?.spbjNumber || spbjList[0]?.spbjNumber,
+        companyName: activeSheet?.companyName || 'PT. SAPTA MANUNGGAL KARYA',
+        companyAddress: activeSheet?.companyAddress || 'Jl.Passo Indah Blok C1/15',
+        companyCity: activeSheet?.companyCity || 'AMBON',
+        showLogo: true,
+        drawingTitle: title.toUpperCase(),
+        locationName: (activeSheet?.locationName || title).toUpperCase(),
+        drawnBy: (currentUser?.name || 'TEKNISI LAPANGAN').toUpperCase(),
+        checkedBy: '',
+        approvedBy: '',
+        drawingDate: todayStr,
+        northAngle: 0,
+        northLabel: 'U',
+        canvasWidth: canvasW,
+        canvasHeight: canvasH,
+        defaultCalloutStyle: kmlCalloutStyle,
+        roads: converted.roads,
+        nodes: converted.nodes,
+        lines: converted.lines,
+        stays: [],
+        annotations: [],
+        legendItems: DEFAULT_LEGEND_ITEMS.map((item) => ({ ...item })),
+        updatedAt: todayStr,
+        createdBy: currentUser?.name || 'User',
+        notes: `Diimpor dari ${kmlPreview.fileName}`,
+      };
+      onUpsertDrawing(newSheet);
+      setSelectedSheetId(id);
+      setSelectedEntity(null);
+      setKmlPreview(null);
+      flashNotice(
+        `Berhasil impor ${converted.nodes.length} tiang, ${converted.lines.length} bentangan (${converted.totalMeters} m), dan ${converted.roads.length} garis jalan`
+      );
+      return;
+    }
+
+    if (kmlImportTargetMode === 'replace') {
+      commitSheet({
+        ...activeSheet,
+        defaultCalloutStyle: kmlCalloutStyle,
+        roads: converted.roads,
+        nodes: converted.nodes,
+        lines: converted.lines,
+        stays: [],
+      });
+    } else {
+      commitSheet({
+        ...activeSheet,
+        defaultCalloutStyle: kmlCalloutStyle,
+        roads: [...(activeSheet.roads || []), ...converted.roads],
+        nodes: [...activeSheet.nodes, ...converted.nodes],
+        lines: [...activeSheet.lines, ...converted.lines],
+      });
+    }
+    setSelectedEntity(null);
+    setKmlPreview(null);
+    flashNotice(
+      `Berhasil impor ${converted.nodes.length} tiang, ${converted.lines.length} bentangan, dan ${converted.roads.length} garis jalan`
+    );
+  };
+
   // Export High-Fidelity CAD Landscape PDF
   const handleDownloadPdf = async () => {
     if (!activeSheet) return;
@@ -824,6 +1093,66 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         true
       );
 
+      // 1b. Road Corridors (Bentangan Garis Jalan)
+      for (const road of activeSheet.roads || []) {
+        if (!road.points || road.points.length < 2) continue;
+        const rWidthMm = Math.max(2.2, mapLen(road.width || 24));
+        const edgeRgb = hexToRgb('#94A3B8');
+        const fillRgb = hexToRgb('#F1F5F9');
+
+        // Outer road edge stroke
+        doc.setDrawColor(edgeRgb[0], edgeRgb[1], edgeRgb[2]);
+        doc.setLineWidth(rWidthMm + 0.55);
+        doc.setLineCap('round');
+        doc.setLineJoin('round');
+        for (let i = 1; i < road.points.length; i++) {
+          doc.line(
+            mapX(road.points[i - 1].x),
+            mapY(road.points[i - 1].y),
+            mapX(road.points[i].x),
+            mapY(road.points[i].y)
+          );
+        }
+
+        // Inner road fill stroke
+        doc.setDrawColor(fillRgb[0], fillRgb[1], fillRgb[2]);
+        doc.setLineWidth(rWidthMm);
+        for (let i = 1; i < road.points.length; i++) {
+          doc.line(
+            mapX(road.points[i - 1].x),
+            mapY(road.points[i - 1].y),
+            mapX(road.points[i].x),
+            mapY(road.points[i].y)
+          );
+        }
+
+        // Optional road centerline dash
+        if (road.showCenterline !== false) {
+          doc.setDrawColor(203, 213, 225);
+          doc.setLineWidth(0.25);
+          for (let i = 1; i < road.points.length; i++) {
+            const x1 = mapX(road.points[i - 1].x);
+            const y1 = mapY(road.points[i - 1].y);
+            const x2 = mapX(road.points[i].x);
+            const y2 = mapY(road.points[i].y);
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 0.2) {
+              const ux = dx / dist;
+              const uy = dy / dist;
+              let pos = 0;
+              while (pos < dist) {
+                const seg = Math.min(2.2, dist - pos);
+                doc.line(x1 + ux * pos, y1 + uy * pos, x1 + ux * (pos + seg), y1 + uy * (pos + seg));
+                pos += 3.8;
+              }
+            }
+          }
+        }
+        doc.setLineCap('butt');
+      }
+
       // 2. Lines (Cables SUTM & SUTR)
       for (const line of activeSheet.lines) {
         const rgb = hexToRgb(WORK_STATUS_COLORS[line.workStatus]);
@@ -832,7 +1161,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         const x2 = mapX(line.x2);
         const y2 = mapY(line.y2);
         doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
-        doc.setLineWidth(0.32);
+        doc.setLineWidth(0.35);
 
         if (line.kind === 'sutm') {
           // Dash-dot pattern drawn cleanly
@@ -859,9 +1188,14 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         }
 
         if (line.label || line.lengthMeters) {
-          const midX = (x1 + x2) / 2;
-          const midY = (y1 + y2) / 2 - 1.2;
-          const txt = [line.label, line.lengthMeters ? `${line.lengthMeters}m` : '']
+          const dx = x2 - x1;
+          const dy = y2 - y1;
+          const dist = Math.hypot(dx, dy) || 1;
+          const nx = -dy / dist;
+          const ny = dx / dist;
+          const midX = (x1 + x2) / 2 + nx * 2.2;
+          const midY = (y1 + y2) / 2 + ny * 2.2;
+          const txt = [line.label, line.lengthMeters ? `${line.lengthMeters} m` : '']
             .filter(Boolean)
             .join(' ');
           if (txt) {
@@ -903,7 +1237,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         );
       }
 
-      // 4. Nodes (Poles, Gardu, Grounding, Callouts)
+      // 4. Nodes (Poles, Gardu, Grounding, Callouts / Balloons)
       for (const node of activeSheet.nodes) {
         const rgb = hexToRgb(WORK_STATUS_COLORS[node.workStatus]);
         const cx = mapX(node.x);
@@ -965,35 +1299,71 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           doc.circle(cx, cy, 1.1, 'S');
         }
 
-        // Callout Pill Box
-        if (node.code || node.poleIndex || node.poleTotal) {
-          const boxCx = mapX(node.x + (node.calloutDx ?? 28));
-          const boxCy = mapY(node.y + (node.calloutDy ?? 0));
-          const hasParts = Boolean(node.poleIndex || node.poleTotal);
-          const pillW = hasParts ? 11.4 : 6.6;
-          const pillH = 4.0;
-          const rx = boxCx - pillW / 2;
-          const ry = boxCy - pillH / 2;
+        // Callout (Circular Balon OR Rectangular Pill)
+        if (node.code || node.poleIndex || node.poleTotal || node.balloonBottomText) {
+          const effectiveStyle = node.calloutStyle || activeSheet.defaultCalloutStyle || 'kotak';
+          const boxCx = mapX(node.x + (node.calloutDx ?? (effectiveStyle === 'balon' ? 0 : 28)));
+          const boxCy = mapY(node.y + (node.calloutDy ?? (effectiveStyle === 'balon' ? -35 : 0)));
 
-          doc.setFillColor(255, 255, 255);
-          doc.setDrawColor(0, 0, 0);
-          doc.setLineWidth(0.22);
-          doc.roundedRect(rx, ry, pillW, pillH, 1.3, 1.3, 'FD');
+          if (effectiveStyle === 'balon') {
+            const br = 4.0;
+            const bRgb = hexToRgb(node.balloonColor || '#B91C1C');
+            // Subtle leader line
+            doc.setDrawColor(bRgb[0], bRgb[1], bRgb[2]);
+            doc.setLineWidth(0.2);
+            doc.line(cx, cy, boxCx, boxCy);
 
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(5.2);
-          doc.setTextColor(0, 0, 0);
+            // Balloon Circle
+            doc.setFillColor(255, 255, 255);
+            doc.setDrawColor(bRgb[0], bRgb[1], bRgb[2]);
+            doc.setLineWidth(0.32);
+            doc.circle(boxCx, boxCy, br, 'FD');
 
-          if (hasParts) {
-            const c1 = rx + 5.2;
-            const c2 = rx + 8.1;
-            doc.line(c1, ry, c1, ry + pillH);
-            doc.line(c2, ry, c2, ry + pillH);
-            doc.text((node.code || '').slice(0, 6), rx + 2.6, boxCy + 0.7, { align: 'center' });
-            doc.text((node.poleIndex || '').slice(0, 3), rx + 6.65, boxCy + 0.7, { align: 'center' });
-            doc.text((node.poleTotal || '').slice(0, 3), rx + 9.75, boxCy + 0.7, { align: 'center' });
+            // Horizontal middle divider & Top vertical divider
+            doc.setLineWidth(0.25);
+            doc.line(boxCx - br, boxCy, boxCx + br, boxCy);
+            doc.line(boxCx, boxCy - br, boxCx, boxCy);
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(5.4);
+            doc.setTextColor(15, 23, 42);
+            const leftVal = (node.poleIndex || node.code || '').slice(0, 4);
+            const rightVal = (node.poleTotal || '12').slice(0, 4);
+            doc.text(leftVal, boxCx - br * 0.45, boxCy - 0.9, { align: 'center' });
+            doc.setFont('helvetica', 'normal');
+            doc.text(rightVal, boxCx + br * 0.45, boxCy - 0.9, { align: 'center' });
+
+            if (node.balloonBottomText) {
+              doc.setFontSize(4.4);
+              doc.text(node.balloonBottomText.slice(0, 8), boxCx, boxCy + 2.4, { align: 'center' });
+            }
           } else {
-            doc.text((node.code || '').slice(0, 8), boxCx, boxCy + 0.7, { align: 'center' });
+            const hasParts = Boolean(node.poleIndex || node.poleTotal);
+            const pillW = hasParts ? 11.4 : 6.6;
+            const pillH = 4.0;
+            const rx = boxCx - pillW / 2;
+            const ry = boxCy - pillH / 2;
+
+            doc.setFillColor(255, 255, 255);
+            doc.setDrawColor(0, 0, 0);
+            doc.setLineWidth(0.22);
+            doc.roundedRect(rx, ry, pillW, pillH, 1.3, 1.3, 'FD');
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(5.2);
+            doc.setTextColor(0, 0, 0);
+
+            if (hasParts) {
+              const c1 = rx + 5.2;
+              const c2 = rx + 8.1;
+              doc.line(c1, ry, c1, ry + pillH);
+              doc.line(c2, ry, c2, ry + pillH);
+              doc.text((node.code || '').slice(0, 6), rx + 2.6, boxCy + 0.7, { align: 'center' });
+              doc.text((node.poleIndex || '').slice(0, 3), rx + 6.65, boxCy + 0.7, { align: 'center' });
+              doc.text((node.poleTotal || '').slice(0, 3), rx + 9.75, boxCy + 0.7, { align: 'center' });
+            } else {
+              doc.text((node.code || '').slice(0, 8), boxCx, boxCy + 0.7, { align: 'center' });
+            }
           }
         }
       }
@@ -1182,6 +1552,254 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     selectedEntity?.type === 'annotation'
       ? activeSheet?.annotations.find((a) => a.id === selectedEntity.id)
       : undefined;
+  const selectedRoad =
+    selectedEntity?.type === 'road'
+      ? (activeSheet?.roads || []).find((r) => r.id === selectedEntity.id)
+      : undefined;
+
+  const kmlFileInput = (
+    <input
+      ref={kmlInputRef}
+      type="file"
+      accept=".kml,.kmz,.xml"
+      onChange={handlePickKmlFile}
+      className="hidden"
+    />
+  );
+
+  const kmlImportModal = kmlPreview && (
+    <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
+      <form
+        onSubmit={handleConfirmKmlImport}
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-xl w-full p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h4 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Upload className="w-4 h-4 text-sky-600" />
+              Impor File KML / KMZ ke As-Built Drawing
+            </h4>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-md">
+              File: <strong className="text-slate-700 dark:text-slate-200">{kmlPreview.fileName}</strong>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setKmlPreview(null)}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Parsed Summary Badges */}
+        <div className="grid grid-cols-3 gap-2.5">
+          <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/60 text-center">
+            <div className="text-base font-bold text-sky-700 dark:text-sky-300 tabular-nums">
+              {kmlPreview.points.length}
+            </div>
+            <div className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+              Titik / Tiang KML
+            </div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-center">
+            <div className="text-base font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+              {kmlPreview.networkLineCount}
+            </div>
+            <div className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+              Jalur Jaringan
+            </div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-center">
+            <div className="text-base font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+              {kmlPreview.roadCount}
+            </div>
+            <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+              Jalur Jalan KML
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Target Impor
+            </label>
+            <select
+              value={activeSheet ? kmlImportTargetMode : 'new-sheet'}
+              onChange={(e) =>
+                setKmlImportTargetMode(e.target.value as 'new-sheet' | 'append' | 'replace')
+              }
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+            >
+              <option value="new-sheet">Buat Sheet Drawing Baru</option>
+              {activeSheet && <option value="replace">Ganti Isi Sheet Aktif</option>}
+              {activeSheet && <option value="append">Gabung ke Sheet Aktif</option>}
+            </select>
+          </div>
+
+          {(kmlImportTargetMode === 'new-sheet' || !activeSheet) && (
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Nama Sheet Baru
+              </label>
+              <input
+                type="text"
+                required
+                value={kmlNewSheetTitle}
+                onChange={(e) => setKmlNewSheetTitle(e.target.value)}
+                placeholder="Nama gambar As-Built"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+              />
+            </div>
+          )}
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Model Label Tiang
+            </label>
+            <select
+              value={kmlCalloutStyle}
+              onChange={(e) => setKmlCalloutStyle(e.target.value as AsbuiltCalloutStyle)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+            >
+              <option value="balon">Balon Bulat Tiang (No / Tinggi)</option>
+              <option value="kotak">Kotak Pil Standar (TR/TM)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Tinggi / Kode Default (Sisi Kanan Balon)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={kmlDefaultHeight}
+                onChange={(e) => setKmlDefaultHeight(e.target.value)}
+                placeholder="12"
+                className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
+              />
+              <input
+                type="color"
+                value={kmlBalloonColor}
+                onChange={(e) => setKmlBalloonColor(e.target.value)}
+                title="Warna Garis Balon"
+                className="h-9 w-11 rounded-lg border border-slate-200 cursor-pointer shrink-0"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Jenis Tiang Default
+            </label>
+            <select
+              value={kmlNodeKind}
+              onChange={(e) => setKmlNodeKind(e.target.value as AsbuiltNodeKind)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+            >
+              <option value="tiang-tm">Tiang TM</option>
+              <option value="tiang-tr">Tiang TR</option>
+              <option value="gardu-cantol">Gardu Cantol</option>
+              <option value="gardu-portal">Gardu Portal</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Jenis Kabel &amp; Status Warna
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                value={kmlLineKind}
+                onChange={(e) => setKmlLineKind(e.target.value as AsbuiltLineKind)}
+                className="px-2 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+              >
+                <option value="sutm">SUTM</option>
+                <option value="sutr">SUTR</option>
+              </select>
+              <select
+                value={kmlWorkStatus}
+                onChange={(e) => setKmlWorkStatus(e.target.value as AsbuiltWorkStatus)}
+                className="px-2 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+              >
+                <option value="baru">Baru</option>
+                <option value="rehab">Rehab</option>
+                <option value="bongkar">Bongkar</option>
+                <option value="existing">Existing</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Auto Options */}
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={kmlAutoRoad}
+              onChange={(e) => setKmlAutoRoad(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            <span className="font-semibold text-slate-700 dark:text-slate-200">
+              Buat bentangan garis jalan otomatis mengikuti rute KML
+            </span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={kmlAutoSpan}
+              onChange={(e) => setKmlAutoSpan(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            <span className="font-semibold text-slate-700 dark:text-slate-200">
+              Hitung otomatis jarak bentangan antar tiang (m)
+            </span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={kmlPolesFromLines}
+              onChange={(e) => setKmlPolesFromLines(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            <span className="font-semibold text-slate-700 dark:text-slate-200">
+              Ekstrak tiang dari titik belokan garis jika Placemark Point tidak tersedia
+            </span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={kmlConnectSeq}
+              onChange={(e) => setKmlConnectSeq(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            <span className="font-semibold text-slate-700 dark:text-slate-200">
+              Sambungkan kabel berurutan antar tiang bila jalur garis KML belum ada
+            </span>
+          </label>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setKmlPreview(null)}
+            className="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 cursor-pointer"
+          >
+            Batal
+          </button>
+          <button
+            type="submit"
+            className="app-accent-btn px-5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Check className="w-3.5 h-3.5" />
+            Impor ke Kanvas
+          </button>
+        </div>
+      </form>
+    </div>
+  );
 
   // Render SVG symbol for Legend items
   const renderLegendSymbolSvg = (leg: AsbuiltLegendItem) => {
@@ -1275,6 +1893,19 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   if (!activeSheet) {
     return (
       <div className="space-y-6">
+        {kmlFileInput}
+        {kmlImportError && (
+          <div className="flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300">
+            <span>{kmlImportError}</span>
+            <button
+              type="button"
+              onClick={() => setKmlImportError(null)}
+              className="p-1 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         <div className="app-interactive-card bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-4">
           <div className="w-14 h-14 mx-auto rounded-2xl app-accent-soft flex items-center justify-center">
             <Compass className="w-7 h-7" />
@@ -1283,16 +1914,31 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             Belum Ada Gambar As-Built Drawing
           </h3>
           <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-            Buat lembar As-Built Drawing jaringan distribusi baru lengkap dengan tiang TM/TR, jalur kabel SUTM/SUTR, gardu, topang, etiket, dan legenda.
+            Buat lembar As-Built Drawing jaringan distribusi baru atau impor langsung dari file koordinat KML / KMZ lengkap dengan bentangan garis jalan dan balon tiang.
           </p>
-          <button
-            type="button"
-            onClick={() => setShowNewSheetModal(true)}
-            className="app-accent-btn px-5 py-2.5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Buat Sheet As-Built Baru
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setShowNewSheetModal(true)}
+              className="app-accent-btn px-5 py-2.5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Buat Sheet As-Built Baru
+            </button>
+            <button
+              type="button"
+              onClick={() => kmlInputRef.current?.click()}
+              disabled={isParsingKml}
+              className="px-5 py-2.5 rounded-xl text-sm font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              {isParsingKml ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Upload className="w-4 h-4" />
+              )}
+              {isParsingKml ? 'Membaca File...' : 'Impor File KML / KMZ'}
+            </button>
+          </div>
         </div>
 
         {showNewSheetModal && (
@@ -1375,6 +2021,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             </form>
           </div>
         )}
+        {kmlImportModal}
       </div>
     );
   }
@@ -1391,11 +2038,25 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     { id: 'add-sutr', label: '+ Kabel SUTR', icon: <GitCommitHorizontal className="w-3.5 h-3.5" /> },
     { id: 'add-topang-tarik', label: '+ Topang Tarik', icon: <Move className="w-3.5 h-3.5" /> },
     { id: 'add-topang-tekan', label: '+ Topang Tekan', icon: <Move className="w-3.5 h-3.5" /> },
+    { id: 'add-road', label: '+ Garis Jalan', icon: <Route className="w-3.5 h-3.5" /> },
     { id: 'add-annotation', label: '+ Teks Label', icon: <Type className="w-3.5 h-3.5" /> },
   ];
 
   return (
     <div className="space-y-4">
+      {kmlFileInput}
+      {kmlImportError && (
+        <div className="flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300">
+          <span>{kmlImportError}</span>
+          <button
+            type="button"
+            onClick={() => setKmlImportError(null)}
+            className="p-1 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       {/* Top Sheet Header & Action Bar */}
       <div className="app-interactive-card bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -1406,6 +2067,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 setSelectedSheetId(e.target.value);
                 setSelectedEntity(null);
                 setPendingLineStart(null);
+                setPendingRoadPoints([]);
               }}
               className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold text-slate-900 dark:text-white max-w-xs sm:max-w-md truncate"
               aria-label="Pilih Sheet As-Built Drawing"
@@ -1419,12 +2081,27 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
             <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               {activeSheet.nodes.length} Tiang · {activeSheet.lines.length} Kabel ·{' '}
-              {activeSheet.stays.length} Topang · {activeSheet.annotations.length} Label
+              {(activeSheet.roads || []).length} Jalan · {activeSheet.stays.length} Topang ·{' '}
+              {activeSheet.annotations.length} Label
               {activeSheet.spbjNumber ? ` · SPBJ ${activeSheet.spbjNumber}` : ''}
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => kmlInputRef.current?.click()}
+              disabled={isParsingKml}
+              className="px-3 py-2 rounded-xl text-xs font-semibold border border-sky-200 dark:border-sky-800/70 bg-sky-50/70 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              {isParsingKml ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" />
+              )}
+              {isParsingKml ? 'Membaca KML/KMZ...' : 'Impor KML / KMZ'}
+            </button>
+
             <button
               type="button"
               onClick={() => setShowNewSheetModal(true)}
@@ -1504,6 +2181,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   onClick={() => {
                     setToolMode(tool.id);
                     setPendingLineStart(null);
+                    if (tool.id !== 'add-road') {
+                      setPendingRoadPoints([]);
+                    }
                   }}
                   className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap border ${
                     active
@@ -1519,6 +2199,38 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Callout Style Quick Toggle (Kotak / Balon) */}
+            <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-0.5">
+                Label:
+              </span>
+              {(['kotak', 'balon'] as AsbuiltCalloutStyle[]).map((style) => {
+                const isActive = (activeSheet.defaultCalloutStyle || 'kotak') === style;
+                return (
+                  <button
+                    key={style}
+                    type="button"
+                    onClick={() => applyCalloutStyleToAllNodes(style)}
+                    title={
+                      style === 'balon'
+                        ? 'Ubah seluruh tiang ke model Balon Bulat'
+                        : 'Ubah seluruh tiang ke model Kotak Pil'
+                    }
+                    className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
+                      isActive
+                        ? 'bg-white dark:bg-slate-900 shadow-xs ring-1 ring-slate-300 dark:ring-slate-600 text-slate-900 dark:text-white'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    <Circle
+                      className={`w-2.5 h-2.5 ${style === 'balon' ? 'text-red-700' : 'text-slate-500'}`}
+                    />
+                    <span className="capitalize">{style}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             {/* Work Status Color Brush */}
             <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
               <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
@@ -1611,6 +2323,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         ...activeSheet,
                         nodes: [],
                         lines: [],
+                        roads: [],
                         stays: [],
                         annotations: [],
                       });
@@ -1644,22 +2357,49 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           </div>
         </div>
 
-        {(pendingLineStart || statusMessage) && (
+        {(pendingLineStart || toolMode === 'add-road' || pendingRoadPoints.length > 0 || statusMessage) && (
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl app-accent-soft text-xs font-semibold">
             <span>
               {pendingLineStart
                 ? `Titik awal kabel dipilih (${pendingLineStart.label || `${pendingLineStart.x},${pendingLineStart.y}`}) — klik titik/tiang tujuan untuk menyambung.`
-                : statusMessage}
+                : toolMode === 'add-road' || pendingRoadPoints.length > 0
+                  ? `Mode Gambar Garis Jalan (${pendingRoadPoints.length} titik). Klik jalur jalan pada kanvas lalu klik "Selesai Garis Jalan" atau double-klik.`
+                  : statusMessage}
             </span>
-            {pendingLineStart && (
-              <button
-                type="button"
-                onClick={() => setPendingLineStart(null)}
-                className="underline text-xs cursor-pointer"
-              >
-                Batal Sambung
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {pendingLineStart && (
+                <button
+                  type="button"
+                  onClick={() => setPendingLineStart(null)}
+                  className="underline text-xs cursor-pointer"
+                >
+                  Batal Sambung
+                </button>
+              )}
+              {(toolMode === 'add-road' || pendingRoadPoints.length > 0) && (
+                <>
+                  {pendingRoadPoints.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={handleFinishRoadPath}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Selesai Garis Jalan ({pendingRoadPoints.length} titik)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingRoadPoints([]);
+                      setToolMode('select');
+                    }}
+                    className="underline text-xs cursor-pointer"
+                  >
+                    Batal Jalan
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -1680,6 +2420,11 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 ref={svgRef}
                 viewBox={`0 0 ${activeSheet.canvasWidth} ${activeSheet.canvasHeight}`}
                 onClick={handleSvgClick}
+                onDoubleClick={() => {
+                  if (toolMode === 'add-road' && pendingRoadPoints.length >= 2) {
+                    handleFinishRoadPath();
+                  }
+                }}
                 onPointerMove={handleSvgPointerMove}
                 onPointerUp={handleSvgPointerUp}
                 onPointerLeave={handleSvgPointerUp}
@@ -1743,6 +2488,127 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   </g>
                 </g>
 
+                {/* 0. Road Corridors (Bentangan Garis Jalan) */}
+                {(activeSheet.roads || []).map((road) => {
+                  if (!road.points || road.points.length < 2) return null;
+                  const ptsAttr = road.points.map((p) => `${p.x},${p.y}`).join(' ');
+                  const rW = road.width || 24;
+                  const isSel =
+                    selectedEntity?.type === 'road' && selectedEntity.id === road.id;
+                  const midIdx = Math.floor((road.points.length - 1) / 2);
+                  const mp1 = road.points[midIdx];
+                  const mp2 = road.points[midIdx + 1] || mp1;
+                  const rMidX = (mp1.x + mp2.x) / 2;
+                  const rMidY = (mp1.y + mp2.y) / 2;
+                  return (
+                    <g
+                      key={road.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedEntity({ type: 'road', id: road.id });
+                        setInspectorTab('selected');
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <polyline
+                        points={ptsAttr}
+                        fill="none"
+                        stroke="transparent"
+                        strokeWidth={rW + 10}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      {isSel && (
+                        <polyline
+                          points={ptsAttr}
+                          fill="none"
+                          stroke="#F97316"
+                          strokeWidth={rW + 7}
+                          strokeOpacity="0.45"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      )}
+                      <polyline
+                        points={ptsAttr}
+                        fill="none"
+                        stroke="#94A3B8"
+                        strokeWidth={rW + 3}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <polyline
+                        points={ptsAttr}
+                        fill="none"
+                        stroke={road.color || '#F1F5F9'}
+                        strokeWidth={rW}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      {road.showCenterline !== false && (
+                        <polyline
+                          points={ptsAttr}
+                          fill="none"
+                          stroke="#CBD5E1"
+                          strokeWidth="1.2"
+                          strokeDasharray="9,7"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      )}
+                      {road.name && (
+                        <text
+                          x={rMidX}
+                          y={rMidY + 3}
+                          textAnchor="middle"
+                          fontSize="8.5"
+                          fontWeight="600"
+                          fill="#64748B"
+                        >
+                          {road.name}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+
+                {/* Pending Road Path Preview */}
+                {pendingRoadPoints.length > 0 && (
+                  <g>
+                    {pendingRoadPoints.length >= 2 && (
+                      <polyline
+                        points={pendingRoadPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                        fill="none"
+                        stroke="#0284C7"
+                        strokeWidth="18"
+                        strokeOpacity="0.22"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    )}
+                    {pendingRoadPoints.length >= 2 && (
+                      <polyline
+                        points={pendingRoadPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                        fill="none"
+                        stroke="#0284C7"
+                        strokeWidth="2"
+                        strokeDasharray="6,4"
+                      />
+                    )}
+                    {pendingRoadPoints.map((p, i) => (
+                      <circle
+                        key={i}
+                        cx={p.x}
+                        cy={p.y}
+                        r="4.5"
+                        fill="#0284C7"
+                        stroke="#FFFFFF"
+                        strokeWidth="1.5"
+                      />
+                    ))}
+                  </g>
+                )}
+
                 {/* Pending line start indicator */}
                 {pendingLineStart && (
                   <circle
@@ -1761,11 +2627,16 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   const color = WORK_STATUS_COLORS[line.workStatus];
                   const isSel =
                     selectedEntity?.type === 'line' && selectedEntity.id === line.id;
-                  const midX = (line.x1 + line.x2) / 2;
-                  const midY = (line.y1 + line.y2) / 2;
+                  const dx = line.x2 - line.x1;
+                  const dy = line.y2 - line.y1;
+                  const dist = Math.hypot(dx, dy) || 1;
+                  const nx = -dy / dist;
+                  const ny = dx / dist;
+                  const midX = (line.x1 + line.x2) / 2 + nx * 10;
+                  const midY = (line.y1 + line.y2) / 2 + ny * 10;
                   const spanLabel = [
                     line.label,
-                    line.lengthMeters ? `${line.lengthMeters}m` : '',
+                    line.lengthMeters ? `${line.lengthMeters} m` : '',
                   ]
                     .filter(Boolean)
                     .join(' ');
@@ -1809,24 +2680,22 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         strokeDasharray={line.kind === 'sutm' ? '12,4,2.5,4' : undefined}
                       />
                       {spanLabel && (
-                        <g transform={`translate(${midX}, ${midY - 6})`}>
+                        <g transform={`translate(${midX}, ${midY})`}>
                           <rect
-                            x={-(spanLabel.length * 3.5 + 4)}
-                            y="-8"
-                            width={spanLabel.length * 7 + 8}
-                            height="13"
+                            x={-(spanLabel.length * 3.3 + 4)}
+                            y="-7.5"
+                            width={spanLabel.length * 6.6 + 8}
+                            height="12"
                             rx="3"
                             fill="#FFFFFF"
-                            fillOpacity="0.9"
-                            stroke={color}
-                            strokeWidth="0.6"
+                            fillOpacity="0.88"
                           />
                           <text
                             textAnchor="middle"
-                            y="1"
+                            y="1.5"
                             fontSize="9.5"
                             fontWeight="700"
-                            fill={color}
+                            fill="#0F172A"
                           >
                             {spanLabel}
                           </text>
@@ -1934,12 +2803,18 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   const geX = node.x + ux * (r + 12);
                   const geY = node.y + uy * (r + 12);
 
-                  // Callout box dimensions
+                  // Callout box / balloon dimensions
+                  const effectiveStyle: AsbuiltCalloutStyle =
+                    node.calloutStyle || activeSheet.defaultCalloutStyle || 'kotak';
                   const hasParts = Boolean(node.poleIndex || node.poleTotal);
                   const pillW = hasParts ? 44 : 26;
                   const pillH = 16;
-                  const boxCx = node.x + (node.calloutDx ?? 28);
-                  const boxCy = node.y + (node.calloutDy ?? 0);
+                  const boxCx =
+                    node.x + (node.calloutDx ?? (effectiveStyle === 'balon' ? 0 : 28));
+                  const boxCy =
+                    node.y + (node.calloutDy ?? (effectiveStyle === 'balon' ? -34 : 0));
+                  const balloonStroke = isSel ? '#F97316' : node.balloonColor || '#B91C1C';
+                  const calloutDist = Math.hypot(boxCx - node.x, boxCy - node.y);
 
                   return (
                     <g
@@ -2143,67 +3018,193 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         </g>
                       )}
 
-                      {/* PLN Callout Box */}
+                      {/* PLN Callout Box / Circular Balon Tiang (Draggable) */}
                       {(node.code || node.poleIndex || node.poleTotal) && (
-                        <g transform={`translate(${boxCx - pillW / 2}, ${boxCy - pillH / 2})`}>
-                          <rect
-                            x="0"
-                            y="0"
-                            width={pillW}
-                            height={pillH}
-                            rx="5"
-                            fill="#FFFFFF"
-                            stroke={isSel ? '#F97316' : '#0F172A'}
-                            strokeWidth={isSel ? '1.5' : '0.9'}
-                          />
-                          {hasParts ? (
-                            <>
-                              <line x1="21" y1="0" x2="21" y2={pillH} stroke="#0F172A" strokeWidth="0.8" />
-                              <line x1="32" y1="0" x2="32" y2={pillH} stroke="#0F172A" strokeWidth="0.8" />
-                              <text
-                                x="10.5"
-                                y="11"
-                                textAnchor="middle"
-                                fontSize="8.5"
-                                fontWeight="600"
-                                fill="#0F172A"
-                              >
-                                {node.code}
-                              </text>
-                              <text
-                                x="26.5"
-                                y="11"
-                                textAnchor="middle"
-                                fontSize="8.5"
-                                fontWeight="600"
-                                fill="#0F172A"
-                              >
-                                {node.poleIndex}
-                              </text>
-                              <text
-                                x="38"
-                                y="11"
-                                textAnchor="middle"
-                                fontSize="8.5"
-                                fontWeight="600"
-                                fill="#0F172A"
-                              >
-                                {node.poleTotal}
-                              </text>
-                            </>
-                          ) : (
-                            <text
-                              x={pillW / 2}
-                              y="11"
-                              textAnchor="middle"
-                              fontSize="8.5"
-                              fontWeight="600"
-                              fill="#0F172A"
-                            >
-                              {node.code}
-                            </text>
+                        <>
+                          {calloutDist > 18 && (
+                            <line
+                              x1={node.x}
+                              y1={node.y}
+                              x2={boxCx}
+                              y2={boxCy}
+                              stroke={effectiveStyle === 'balon' ? balloonStroke : '#64748B'}
+                              strokeOpacity="0.65"
+                              strokeWidth="0.9"
+                            />
                           )}
-                        </g>
+                          {effectiveStyle === 'balon' ? (
+                            <g
+                              transform={`translate(${boxCx}, ${boxCy})`}
+                              onPointerDown={(e) => {
+                                if (toolMode !== 'select') return;
+                                e.stopPropagation();
+                                setSelectedEntity({ type: 'node', id: node.id });
+                                setInspectorTab('selected');
+                                const pt = getSvgCoords(
+                                  e as unknown as React.PointerEvent<SVGSVGElement>
+                                );
+                                draggingRef.current = {
+                                  type: 'callout',
+                                  id: node.id,
+                                  offsetX: pt.x - boxCx,
+                                  offsetY: pt.y - boxCy,
+                                  hasSnapshot: false,
+                                };
+                              }}
+                              className="cursor-grab active:cursor-grabbing"
+                            >
+                              <circle
+                                cx="0"
+                                cy="0"
+                                r="17"
+                                fill="#FFFFFF"
+                                stroke={balloonStroke}
+                                strokeWidth={isSel ? '2' : '1.5'}
+                              />
+                              <line
+                                x1="-17"
+                                y1="0"
+                                x2="17"
+                                y2="0"
+                                stroke={balloonStroke}
+                                strokeWidth="1"
+                              />
+                              <line
+                                x1="0"
+                                y1="-17"
+                                x2="0"
+                                y2="0"
+                                stroke={balloonStroke}
+                                strokeWidth="1"
+                              />
+                              <text
+                                x="-7.5"
+                                y="-4.5"
+                                textAnchor="middle"
+                                fontSize="9"
+                                fontWeight="700"
+                                fill="#0F172A"
+                              >
+                                {node.poleIndex || node.code}
+                              </text>
+                              <text
+                                x="7.5"
+                                y="-4.5"
+                                textAnchor="middle"
+                                fontSize="9"
+                                fontWeight="600"
+                                fill="#0F172A"
+                              >
+                                {node.poleTotal || '12'}
+                              </text>
+                              {node.balloonBottomText && (
+                                <text
+                                  x="0"
+                                  y="10.5"
+                                  textAnchor="middle"
+                                  fontSize="7.5"
+                                  fontWeight="600"
+                                  fill="#0F172A"
+                                >
+                                  {node.balloonBottomText}
+                                </text>
+                              )}
+                            </g>
+                          ) : (
+                            <g
+                              transform={`translate(${boxCx - pillW / 2}, ${boxCy - pillH / 2})`}
+                              onPointerDown={(e) => {
+                                if (toolMode !== 'select') return;
+                                e.stopPropagation();
+                                setSelectedEntity({ type: 'node', id: node.id });
+                                setInspectorTab('selected');
+                                const pt = getSvgCoords(
+                                  e as unknown as React.PointerEvent<SVGSVGElement>
+                                );
+                                draggingRef.current = {
+                                  type: 'callout',
+                                  id: node.id,
+                                  offsetX: pt.x - boxCx,
+                                  offsetY: pt.y - boxCy,
+                                  hasSnapshot: false,
+                                };
+                              }}
+                              className="cursor-grab active:cursor-grabbing"
+                            >
+                              <rect
+                                x="0"
+                                y="0"
+                                width={pillW}
+                                height={pillH}
+                                rx="5"
+                                fill="#FFFFFF"
+                                stroke={isSel ? '#F97316' : '#0F172A'}
+                                strokeWidth={isSel ? '1.5' : '0.9'}
+                              />
+                              {hasParts ? (
+                                <>
+                                  <line
+                                    x1="21"
+                                    y1="0"
+                                    x2="21"
+                                    y2={pillH}
+                                    stroke="#0F172A"
+                                    strokeWidth="0.8"
+                                  />
+                                  <line
+                                    x1="32"
+                                    y1="0"
+                                    x2="32"
+                                    y2={pillH}
+                                    stroke="#0F172A"
+                                    strokeWidth="0.8"
+                                  />
+                                  <text
+                                    x="10.5"
+                                    y="11"
+                                    textAnchor="middle"
+                                    fontSize="8.5"
+                                    fontWeight="600"
+                                    fill="#0F172A"
+                                  >
+                                    {node.code}
+                                  </text>
+                                  <text
+                                    x="26.5"
+                                    y="11"
+                                    textAnchor="middle"
+                                    fontSize="8.5"
+                                    fontWeight="600"
+                                    fill="#0F172A"
+                                  >
+                                    {node.poleIndex}
+                                  </text>
+                                  <text
+                                    x="38"
+                                    y="11"
+                                    textAnchor="middle"
+                                    fontSize="8.5"
+                                    fontWeight="600"
+                                    fill="#0F172A"
+                                  >
+                                    {node.poleTotal}
+                                  </text>
+                                </>
+                              ) : (
+                                <text
+                                  x={pillW / 2}
+                                  y="11"
+                                  textAnchor="middle"
+                                  fontSize="8.5"
+                                  fontWeight="600"
+                                  fill="#0F172A"
+                                >
+                                  {node.code}
+                                </text>
+                              )}
+                            </g>
+                          )}
+                        </>
                       )}
                     </g>
                   );
@@ -2353,6 +3354,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
               { id: 'selected', label: 'Item Terpilih', icon: <MousePointer2 className="w-3.5 h-3.5" /> },
               { id: 'nodes', label: `Tiang & Gardu (${activeSheet.nodes.length})`, icon: <CircleDot className="w-3.5 h-3.5" /> },
               { id: 'lines', label: `Kabel SUTM/SUTR (${activeSheet.lines.length})`, icon: <GitCommitHorizontal className="w-3.5 h-3.5" /> },
+              { id: 'roads', label: `Garis Jalan (${(activeSheet.roads || []).length})`, icon: <Route className="w-3.5 h-3.5" /> },
               { id: 'stays-text', label: `Topang & Teks (${activeSheet.stays.length + activeSheet.annotations.length})`, icon: <Type className="w-3.5 h-3.5" /> },
               { id: 'etiket', label: 'Etiket & Kop Gambar', icon: <FileText className="w-3.5 h-3.5" /> },
               { id: 'legend', label: `Keterangan Gambar (${activeSheet.legendItems.length})`, icon: <ListChecks className="w-3.5 h-3.5" /> },
@@ -2565,7 +3567,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Geser Kotak Label Y
+                        Geser Label Y
                       </label>
                       <input
                         type="number"
@@ -2575,6 +3577,52 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         }
                         className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
                       />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                        Model Label
+                      </label>
+                      <select
+                        value={
+                          selectedNode.calloutStyle ||
+                          activeSheet.defaultCalloutStyle ||
+                          'kotak'
+                        }
+                        onChange={(e) =>
+                          updateNode(selectedNode.id, {
+                            calloutStyle: e.target.value as AsbuiltCalloutStyle,
+                          })
+                        }
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                      >
+                        <option value="kotak">Kotak Pil</option>
+                        <option value="balon">Balon Bulat</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                        Warna &amp; Isi Bawah Balon
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={selectedNode.balloonColor || '#B91C1C'}
+                          onChange={(e) =>
+                            updateNode(selectedNode.id, { balloonColor: e.target.value })
+                          }
+                          title="Warna Garis Balon"
+                          className="h-9 w-10 rounded-lg border border-slate-200 cursor-pointer shrink-0"
+                        />
+                        <input
+                          type="text"
+                          value={selectedNode.balloonBottomText || ''}
+                          onChange={(e) =>
+                            updateNode(selectedNode.id, { balloonBottomText: e.target.value })
+                          }
+                          placeholder="Ket. Bawah"
+                          className="w-full px-2 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2662,6 +3710,91 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         placeholder="45"
                         className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
                       />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {selectedRoad && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Edit Bentangan Garis Jalan ({selectedRoad.name || selectedRoad.id})
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Atur nama ruas jalan, lebar bentangan koridor, warna aspal, atau garis tengah.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteRoad(selectedRoad.id)}
+                      className="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Hapus Jalan
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                        Nama Ruas Jalan
+                      </label>
+                      <input
+                        type="text"
+                        value={selectedRoad.name || ''}
+                        onChange={(e) => updateRoad(selectedRoad.id, { name: e.target.value })}
+                        placeholder="Jl. Akses Utama"
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                        Lebar Bentangan (px)
+                      </label>
+                      <input
+                        type="number"
+                        min={8}
+                        max={80}
+                        value={selectedRoad.width || 24}
+                        onChange={(e) =>
+                          updateRoad(selectedRoad.id, {
+                            width: Math.max(8, Math.min(80, Number(e.target.value) || 24)),
+                          })
+                        }
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                        Warna Badan Jalan
+                      </label>
+                      <input
+                        type="color"
+                        value={selectedRoad.color || '#F1F5F9'}
+                        onChange={(e) => updateRoad(selectedRoad.id, { color: e.target.value })}
+                        className="h-9 w-full rounded-xl border border-slate-200 cursor-pointer"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                        Garis Putus Tengah
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateRoad(selectedRoad.id, {
+                            showCenterline: !(selectedRoad.showCenterline !== false),
+                          })
+                        }
+                        className={`w-full py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
+                          selectedRoad.showCenterline !== false
+                            ? 'app-accent-soft'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                        }`}
+                      >
+                        {selectedRoad.showCenterline !== false ? 'Tampil' : 'Sembunyikan'}
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -2836,32 +3969,52 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
                   Daftar Seluruh Tiang &amp; Gardu ({activeSheet.nodes.length} item)
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextNum = activeSheet.nodes.length + 1;
-                    const newNode: AsbuiltNode = {
-                      id: `N-${Date.now().toString().slice(-5)}`,
-                      kind: 'tiang-tr',
-                      workStatus: activeWorkStatus,
-                      x: 480,
-                      y: 360,
-                      code: 'TR1',
-                      poleIndex: String(nextNum),
-                      poleTotal: String(nextNum),
-                      hasGrounding: false,
-                      groundingDir: 'bottom',
-                      calloutDx: 28,
-                      calloutDy: 0,
-                    };
-                    commitSheet({ ...activeSheet, nodes: [...activeSheet.nodes, newNode] });
-                    setSelectedEntity({ type: 'node', id: newNode.id });
-                  }}
-                  className="app-accent-btn px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Tambah Tiang / Gardu
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => applyCalloutStyleToAllNodes('balon')}
+                    className="px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Circle className="w-3.5 h-3.5" />
+                    Semua Jadi Balon
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyCalloutStyleToAllNodes('kotak')}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                  >
+                    Semua Jadi Kotak
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextNum = activeSheet.nodes.length + 1;
+                      const defaultCallout = activeSheet.defaultCalloutStyle || 'kotak';
+                      const newNode: AsbuiltNode = {
+                        id: `N-${Date.now().toString().slice(-5)}`,
+                        kind: 'tiang-tr',
+                        workStatus: activeWorkStatus,
+                        x: 480,
+                        y: 360,
+                        code: 'TR1',
+                        poleIndex: String(nextNum),
+                        poleTotal: defaultCallout === 'balon' ? '12' : String(nextNum),
+                        hasGrounding: false,
+                        groundingDir: 'bottom',
+                        calloutDx: defaultCallout === 'balon' ? 0 : 28,
+                        calloutDy: defaultCallout === 'balon' ? -34 : 0,
+                        calloutStyle: defaultCallout,
+                        balloonColor: '#B91C1C',
+                      };
+                      commitSheet({ ...activeSheet, nodes: [...activeSheet.nodes, newNode] });
+                      setSelectedEntity({ type: 'node', id: newNode.id });
+                    }}
+                    className="app-accent-btn px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah Tiang / Gardu
+                  </button>
+                </div>
               </div>
               <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                 <table className="w-full text-xs text-left">
@@ -3131,6 +4284,127 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   </tbody>
                 </table>
               </div>
+            </div>
+          )}
+
+          {/* TAB 3b: Bentangan Garis Jalan */}
+          {inspectorTab === 'roads' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Daftar Bentangan Garis Jalan ({(activeSheet.roads || []).length} ruas)
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleGenerateRoadFromNodes}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer hover:bg-slate-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                    Buat Jalan dari Jalur Tiang
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolMode('add-road');
+                      setPendingRoadPoints([]);
+                      flashNotice('Klik titik jalur jalan di kanvas di atas, lalu tekan Selesai Garis Jalan.');
+                    }}
+                    className="app-accent-btn px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Gambar Garis Jalan di Kanvas
+                  </button>
+                </div>
+              </div>
+
+              {(activeSheet.roads || []).length === 0 ? (
+                <div className="p-6 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
+                  Belum ada bentangan garis jalan. Klik <strong>+ Garis Jalan</strong> di toolbar, gunakan tombol <strong>Buat Jalan dari Jalur Tiang</strong>, atau impor file <strong>KML / KMZ</strong>.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                  <table className="w-full text-xs text-left">
+                    <thead className="app-table-head text-[11px]">
+                      <tr>
+                        <th className="px-3 py-2.5">Nama Ruas Jalan</th>
+                        <th className="px-3 py-2.5">Titik Belok</th>
+                        <th className="px-3 py-2.5">Lebar (px)</th>
+                        <th className="px-3 py-2.5">Warna</th>
+                        <th className="px-3 py-2.5">Garis Tengah</th>
+                        <th className="px-3 py-2.5 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {(activeSheet.roads || []).map((road) => (
+                        <tr key={road.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="text"
+                              value={road.name || ''}
+                              onChange={(e) => updateRoad(road.id, { name: e.target.value })}
+                              placeholder="Nama Jalan"
+                              className="w-44 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                            />
+                          </td>
+                          <td className="px-3 py-1.5 font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                            {road.points.length} titik
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="number"
+                              min={8}
+                              max={80}
+                              value={road.width || 24}
+                              onChange={(e) =>
+                                updateRoad(road.id, {
+                                  width: Math.max(8, Math.min(80, Number(e.target.value) || 24)),
+                                })
+                              }
+                              className="w-16 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="color"
+                              value={road.color || '#F1F5F9'}
+                              onChange={(e) => updateRoad(road.id, { color: e.target.value })}
+                              className="h-7 w-10 rounded border border-slate-200 cursor-pointer"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateRoad(road.id, {
+                                  showCenterline: !(road.showCenterline !== false),
+                                })
+                              }
+                              className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                road.showCenterline !== false
+                                  ? 'app-accent-soft'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-400'
+                              }`}
+                            >
+                              {road.showCenterline !== false ? 'Ya' : 'Tidak'}
+                            </button>
+                          </td>
+                          <td className="px-2 py-1.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => deleteRoad(road.id)}
+                              className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
+                              title="Hapus Garis Jalan"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
@@ -3665,6 +4939,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           </form>
         </div>
       )}
+      {kmlImportModal}
     </div>
   );
 };

@@ -217,7 +217,7 @@ service cloud.firestore {
 
     function isValidAsbuiltDrawingSheet(data) {
       return data.keys().hasAll(['id', 'sheetTitle', 'companyName', 'companyAddress', 'companyCity', 'drawingTitle', 'locationName', 'drawnBy', 'checkedBy', 'approvedBy', 'drawingDate', 'northAngle', 'canvasWidth', 'canvasHeight', 'nodes', 'lines', 'stays', 'annotations', 'legendItems', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'sheetTitle', 'spbjId', 'spbjNumber', 'companyName', 'companyAddress', 'companyCity', 'showLogo', 'drawingTitle', 'locationName', 'drawnBy', 'checkedBy', 'approvedBy', 'drawingDate', 'northAngle', 'northLabel', 'canvasWidth', 'canvasHeight', 'nodes', 'lines', 'stays', 'annotations', 'legendItems', 'updatedAt', 'createdBy', 'notes'])
+        && data.keys().hasOnly(['id', 'sheetTitle', 'spbjId', 'spbjNumber', 'companyName', 'companyAddress', 'companyCity', 'showLogo', 'drawingTitle', 'locationName', 'drawnBy', 'checkedBy', 'approvedBy', 'drawingDate', 'northAngle', 'northLabel', 'canvasWidth', 'canvasHeight', 'defaultCalloutStyle', 'roads', 'nodes', 'lines', 'stays', 'annotations', 'legendItems', 'updatedAt', 'createdBy', 'notes'])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.sheetTitle is string && data.sheetTitle.size() >= 1 && data.sheetTitle.size() <= 300
         && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))
@@ -236,6 +236,8 @@ service cloud.firestore {
         && (!('northLabel' in data) || (data.northLabel is string && data.northLabel.size() <= 16))
         && data.canvasWidth is number && data.canvasWidth >= 200 && data.canvasWidth <= 5000
         && data.canvasHeight is number && data.canvasHeight >= 200 && data.canvasHeight <= 5000
+        && (!('defaultCalloutStyle' in data) || data.defaultCalloutStyle in ['kotak', 'balon'])
+        && (!('roads' in data) || (data.roads is list && data.roads.size() <= 100 && (data.roads.size() == 0 || data.roads[0] is map)))
         && data.nodes is list && data.nodes.size() <= 300 && (data.nodes.size() == 0 || data.nodes[0] is map)
         && data.lines is list && data.lines.size() <= 400 && (data.lines.size() == 0 || data.lines[0] is map)
         && data.stays is list && data.stays.size() <= 300 && (data.stays.size() == 0 || data.stays[0] is map)

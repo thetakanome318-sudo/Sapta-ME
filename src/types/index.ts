@@ -504,6 +504,22 @@ export type AsbuiltLegendSymbol =
   | 'topang-tekan'
   | 'grounding';
 
+export type AsbuiltCalloutStyle = 'kotak' | 'balon';
+
+export interface AsbuiltRoadPoint {
+  x: number;
+  y: number;
+}
+
+export interface AsbuiltRoadPath {
+  id: string;
+  name?: string;
+  points: AsbuiltRoadPoint[];
+  width: number;
+  showCenterline?: boolean;
+  color?: string;
+}
+
 export interface AsbuiltNode {
   id: string;
   kind: AsbuiltNodeKind;
@@ -518,6 +534,11 @@ export interface AsbuiltNode {
   groundingDir?: 'left' | 'right' | 'top' | 'bottom';
   calloutDx?: number;
   calloutDy?: number;
+  calloutStyle?: AsbuiltCalloutStyle;
+  balloonBottomText?: string;
+  balloonColor?: string;
+  lat?: number;
+  lng?: number;
 }
 
 export interface AsbuiltLine {
@@ -582,6 +603,8 @@ export interface AsbuiltDrawingSheet {
   northLabel?: string;
   canvasWidth: number;
   canvasHeight: number;
+  defaultCalloutStyle?: AsbuiltCalloutStyle;
+  roads?: AsbuiltRoadPath[];
   nodes: AsbuiltNode[];
   lines: AsbuiltLine[];
   stays: AsbuiltStay[];

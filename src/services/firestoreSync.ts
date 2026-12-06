@@ -104,27 +104,48 @@ export async function deleteWageAdvance(id: string) {
 }
 
 // 1. SPBJ Contracts
+const SPBJ_SEEDED_KEY = 'sm_spbj_seeded_v1';
+
 export function subscribeSpbjContracts(callback: (data: SpbjContract[]) => void) {
   const path = 'spbjContracts';
   return onSnapshot(
     collection(db, path),
     async (snapshot) => {
       if (snapshot.empty) {
-        // Auto seed initial data if remote is empty
+        let alreadySeeded = false;
         try {
-          const batch = writeBatch(db);
-          INITIAL_SPBJ_CONTRACTS.forEach((item) => {
-            batch.set(doc(db, path, item.id), cleanData(item));
-          });
-          await batch.commit();
-        } catch (err) {
-          console.error('Seed SPBJ failed:', err);
+          alreadySeeded = localStorage.getItem(SPBJ_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
         }
-      } else {
-        const items: SpbjContract[] = [];
-        snapshot.forEach((docSnap) => items.push(docSnap.data() as SpbjContract));
-        callback(items);
+
+        if (!alreadySeeded) {
+          try {
+            localStorage.setItem(SPBJ_SEEDED_KEY, '1');
+            const batch = writeBatch(db);
+            INITIAL_SPBJ_CONTRACTS.forEach((item) => {
+              batch.set(doc(db, path, item.id), cleanData(item));
+            });
+            await batch.commit();
+            callback(INITIAL_SPBJ_CONTRACTS);
+            return;
+          } catch (err) {
+            console.error('Seed SPBJ failed:', err);
+          }
+        }
+
+        callback([]);
+        return;
       }
+
+      try {
+        localStorage.setItem(SPBJ_SEEDED_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      const items: SpbjContract[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as SpbjContract));
+      callback(items);
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path)
   );
@@ -136,6 +157,15 @@ export async function upsertSpbjContract(item: SpbjContract) {
     await setDoc(doc(db, path, item.id), cleanData(item));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${path}/${item.id}`);
+  }
+}
+
+export async function deleteSpbjContract(id: string) {
+  const path = 'spbjContracts';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
   }
 }
 
@@ -1015,6 +1045,8 @@ function sanitizeAsbuiltDrawing(sheet: AsbuiltDrawingSheet): AsbuiltDrawingSheet
     northLabel: (sheet.northLabel ?? 'U').slice(0, 16),
     canvasWidth: Math.max(200, Math.min(5000, Number(sheet.canvasWidth) || 1000)),
     canvasHeight: Math.max(200, Math.min(5000, Number(sheet.canvasHeight) || 760)),
+    defaultCalloutStyle: sheet.defaultCalloutStyle || 'kotak',
+    roads: (sheet.roads || []).slice(0, 100),
     nodes: (sheet.nodes || []).slice(0, 300),
     lines: (sheet.lines || []).slice(0, 400),
     stays: (sheet.stays || []).slice(0, 300),

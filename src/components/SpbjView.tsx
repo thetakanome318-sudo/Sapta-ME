@@ -16,7 +16,9 @@ import {
   ChevronRight,
   Layers,
   Eye,
-  ArrowLeft
+  ArrowLeft,
+  Trash2,
+  X
 } from 'lucide-react';
 import { SpbjSummaryView } from './SpbjSummaryView';
 
@@ -25,6 +27,8 @@ interface SpbjViewProps {
   projects: Project[];
   onAddSpbj: (newSpbj: SpbjContract) => void;
   onUpdateSpbjEndDate: (spbjId: string, newEndDate: string, newStatus?: SpbjContract['status']) => void;
+  onUpdateSpbj?: (updatedSpbj: SpbjContract) => void;
+  onDeleteSpbj?: (spbjId: string) => void;
   activeTab?: string;
   setActiveTab?: (tab: string) => void;
   onOpenSummary?: (spbjId: string) => void;
@@ -49,6 +53,8 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
   projects,
   onAddSpbj,
   onUpdateSpbjEndDate,
+  onUpdateSpbj,
+  onDeleteSpbj,
   activeTab,
   setActiveTab,
   onOpenSummary,
@@ -90,18 +96,40 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
   const [editingSpbj, setEditingSpbj] = useState<SpbjContract | null>(null);
   const [editDateInput, setEditDateInput] = useState('');
 
-  const up3Options = [
+  // Full Edit Modal State
+  const [editFullTarget, setEditFullTarget] = useState<SpbjContract | null>(null);
+  const [editSpbjNumber, setEditSpbjNumber] = useState('');
+  const [editUp3Name, setEditUp3Name] = useState('');
+  const [editProjectName, setEditProjectName] = useState('');
+  const [editContractValue, setEditContractValue] = useState('');
+  const [editStartDate, setEditStartDate] = useState('');
+  const [editEndDate, setEditEndDate] = useState('');
+  const [editScopeOfWork, setEditScopeOfWork] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+
+  // Delete Confirmation Modal State
+  const [deleteTarget, setDeleteTarget] = useState<SpbjContract | null>(null);
+
+  const presetUp3Options = [
     'UP3 Tual',
+    'UP3 Ambon',
+    'UP3 Masohi',
+    'UP3 Saumlaki',
+    'UP3 Sorong',
+    'UP3 Jayapura',
     'UP3 Cengkareng',
     'UP3 Bandara Soekarno-Hatta',
     'UP3 Bekasi',
     'UP3 Cikarang',
     'UP3 Kebon Jeruk',
-    'UP3 Ambon',
-    'UP3 Sorong',
-    'UP3 Jayapura',
-    'Lainnya (Custom UP3)',
   ];
+
+  const availableUp3Options = Array.from(
+    new Set([
+      ...presetUp3Options,
+      ...spbjList.map((s) => s.up3Name?.trim()).filter((v): v is string => Boolean(v)),
+    ])
+  );
 
   const calculateDaysRemaining = (endDateStr: string) => {
     const today = new Date();
@@ -167,7 +195,7 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
 
   const handleSubmitSpbj = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!spbjNumber.trim() || !projectNameInput.trim() || !contractEndDate) return;
+    if (!spbjNumber.trim() || !projectNameInput.trim() || !up3Name.trim() || !contractEndDate) return;
 
     const daysLeft = calculateDaysRemaining(contractEndDate);
     let initialStatus: SpbjContract['status'] = 'Aktif';
@@ -177,7 +205,7 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
     const newRecord: SpbjContract = {
       id: `SPBJ-${Date.now().toString().slice(-4)}`,
       spbjNumber: spbjNumber.trim(),
-      up3Name: up3Name,
+      up3Name: up3Name.trim(),
       contractEndDate,
       startDate,
       projectName: projectNameInput.trim(),
@@ -209,6 +237,46 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
     onUpdateSpbjEndDate(editingSpbj.id, editDateInput, newStatus);
     setEditingSpbj(null);
     setEditDateInput('');
+  };
+
+  const openFullEditModal = (spbj: SpbjContract) => {
+    setEditFullTarget(spbj);
+    setEditSpbjNumber(spbj.spbjNumber || '');
+    setEditUp3Name(spbj.up3Name || 'UP3 Tual');
+    setEditProjectName(spbj.projectName || '');
+    setEditContractValue(spbj.contractValue || '');
+    setEditStartDate(spbj.startDate || '2026-08-19');
+    setEditEndDate(spbj.contractEndDate || '2026-12-31');
+    setEditScopeOfWork(spbj.scopeOfWork || '');
+    setEditNotes(spbj.notes || '');
+  };
+
+  const handleSaveFullEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editFullTarget || !editSpbjNumber.trim() || !editProjectName.trim() || !editUp3Name.trim() || !editEndDate) {
+      return;
+    }
+
+    const daysLeft = calculateDaysRemaining(editEndDate);
+    let newStatus: SpbjContract['status'] = 'Aktif';
+    if (daysLeft < 0) newStatus = 'Expired / Addendum';
+    else if (daysLeft <= 30) newStatus = 'Mendekati Expired';
+
+    const updated: SpbjContract = {
+      ...editFullTarget,
+      spbjNumber: editSpbjNumber.trim(),
+      up3Name: editUp3Name.trim(),
+      projectName: editProjectName.trim(),
+      contractValue: editContractValue.trim() || 'Rp 1.000.000.000',
+      startDate: editStartDate,
+      contractEndDate: editEndDate,
+      status: newStatus,
+      scopeOfWork: editScopeOfWork.trim() || editProjectName.trim(),
+      notes: editNotes.trim() || editFullTarget.notes || '',
+    };
+
+    onUpdateSpbj?.(updated);
+    setEditFullTarget(null);
   };
 
   const activeCount = spbjList.filter((s) => calculateDaysRemaining(s.contractEndDate) > 30).length;
@@ -459,17 +527,34 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   UP3 (Unit Pelaksana Pelayanan Pelanggan) <span className="text-rose-500">*</span>
                 </label>
-                <select
-                  value={up3Name}
-                  onChange={(e) => setUp3Name(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
-                >
-                  {up3Options.map((opt, i) => (
-                    <option key={i} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ketik manual nama UP3 (misal: UP3 Tual, UP3 Namlea)..."
+                    value={up3Name}
+                    onChange={(e) => setUp3Name(e.target.value)}
+                    className="flex-1 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                  <select
+                    value={availableUp3Options.includes(up3Name) ? up3Name : ''}
+                    onChange={(e) => {
+                      if (e.target.value) setUp3Name(e.target.value);
+                    }}
+                    aria-label="Pilih preset UP3"
+                    className="sm:w-44 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    <option value="">-- Pilih Preset --</option>
+                    {availableUp3Options.map((opt, i) => (
+                      <option key={i} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Bisa diketik manual langsung atau pilih dari daftar preset di samping.
+                </p>
               </div>
             </div>
 
@@ -566,7 +651,7 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
             className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
           >
             <option value="all">Semua UP3 PLN</option>
-            {up3Options.slice(0, -1).map((u, i) => (
+            {availableUp3Options.map((u, i) => (
               <option key={i} value={u}>
                 {u}
               </option>
@@ -692,6 +777,28 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
                           >
                             Addendum
                           </button>
+
+                          {onUpdateSpbj && (
+                            <button
+                              type="button"
+                              onClick={() => openFullEditModal(spbj)}
+                              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-amber-600 dark:hover:text-amber-400 transition-colors cursor-pointer shrink-0"
+                              title="Edit Kontrak SPBJ"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {onDeleteSpbj && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(spbj)}
+                              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-900/30 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer shrink-0"
+                              title="Hapus Kontrak SPBJ"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -741,6 +848,211 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
                 className="px-4 py-2 text-xs app-accent-btn font-semibold rounded-lg cursor-pointer"
               >
                 Simpan Tanggal Akhir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Full Edit Kontrak SPBJ */}
+      {editFullTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-2xl w-full border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="px-5 py-4 bg-slate-950 text-white flex items-center justify-between border-b border-slate-800">
+              <div className="flex items-center gap-2 min-w-0">
+                <Edit3 className="w-4 h-4 text-amber-400 shrink-0" />
+                <h3 className="text-sm font-bold truncate">
+                  Edit Kontrak SPBJ — {editFullTarget.spbjNumber}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditFullTarget(null)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveFullEdit} className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    NO SURAT PERJANJIAN / SPBJ <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editSpbjNumber}
+                    onChange={(e) => setEditSpbjNumber(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    UP3 (Unit Pelaksana Pelayanan Pelanggan) <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={editUp3Name}
+                      onChange={(e) => setEditUp3Name(e.target.value)}
+                      placeholder="Ketik nama UP3 manual..."
+                      className="flex-1 px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                    <select
+                      value={availableUp3Options.includes(editUp3Name) ? editUp3Name : ''}
+                      onChange={(e) => {
+                        if (e.target.value) setEditUp3Name(e.target.value);
+                      }}
+                      className="sm:w-36 px-2.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    >
+                      <option value="">-- Preset --</option>
+                      {availableUp3Options.map((opt, i) => (
+                        <option key={i} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Nama Pekerjaan <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  value={editProjectName}
+                  onChange={(e) => setEditProjectName(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Nilai Kontrak (Rp)
+                  </label>
+                  <input
+                    type="text"
+                    value={editContractValue}
+                    onChange={(e) => setEditContractValue(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tanggal Mulai
+                  </label>
+                  <input
+                    type="date"
+                    value={editStartDate}
+                    onChange={(e) => setEditStartDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Tanggal Akhir Kontrak <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={editEndDate}
+                    onChange={(e) => setEditEndDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Lingkup Pekerjaan
+                  </label>
+                  <input
+                    type="text"
+                    value={editScopeOfWork}
+                    onChange={(e) => setEditScopeOfWork(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Catatan
+                  </label>
+                  <input
+                    type="text"
+                    value={editNotes}
+                    onChange={(e) => setEditNotes(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEditFullTarget(null)}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-lg text-xs font-bold app-accent-btn cursor-pointer"
+                >
+                  Simpan Perubahan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Hapus Kontrak SPBJ */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-rose-500/10 text-rose-600 shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Hapus Kontrak SPBJ?
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Kontrak <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{deleteTarget.spbjNumber}</span> ({deleteTarget.projectName}) akan dihapus dari daftar SPBJ.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteSpbj?.(deleteTarget.id);
+                  setDeleteTarget(null);
+                }}
+                className="px-4 py-2 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+              >
+                Hapus Permanen
               </button>
             </div>
           </div>

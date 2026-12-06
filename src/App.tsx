@@ -30,6 +30,7 @@ import { testFirestoreConnection } from './firebase';
 import {
   subscribeSpbjContracts,
   upsertSpbjContract,
+  deleteSpbjContract,
   subscribeBoqItems,
   upsertBoqItem,
   deleteBoqItem,
@@ -194,7 +195,7 @@ export default function App() {
       const cached = localStorage.getItem('sm_spbj_cache_v1');
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // Ignore cache read error
@@ -328,7 +329,7 @@ export default function App() {
 
     // 2. Real-time subscriptions
     const unsubSpbj = subscribeSpbjContracts((data) => {
-      if (data && data.length > 0) {
+      if (data) {
         setSpbjContracts(data);
         try {
           localStorage.setItem('sm_spbj_cache_v1', JSON.stringify(data));
@@ -1136,8 +1137,21 @@ export default function App() {
     setProjects([newProj, ...projects]);
   };
 
+  const syncSpbjCache = (next: SpbjContract[]) => {
+    try {
+      localStorage.setItem('sm_spbj_cache_v1', JSON.stringify(next));
+      localStorage.setItem('sm_spbj_seeded_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
   const handleAddSpbj = (newSpbj: SpbjContract) => {
-    setSpbjContracts([newSpbj, ...spbjContracts]);
+    setSpbjContracts((prev) => {
+      const next = [newSpbj, ...prev];
+      syncSpbjCache(next);
+      return next;
+    });
     upsertSpbjContract(newSpbj);
   };
 
@@ -1153,9 +1167,31 @@ export default function App() {
         contractEndDate: newEndDate,
         status: newStatus || target.status,
       };
-      setSpbjContracts(spbjContracts.map((s) => (s.id === spbjId ? updated : s)));
+      setSpbjContracts((prev) => {
+        const next = prev.map((s) => (s.id === spbjId ? updated : s));
+        syncSpbjCache(next);
+        return next;
+      });
       upsertSpbjContract(updated);
     }
+  };
+
+  const handleUpdateSpbj = (updatedSpbj: SpbjContract) => {
+    setSpbjContracts((prev) => {
+      const next = prev.map((s) => (s.id === updatedSpbj.id ? updatedSpbj : s));
+      syncSpbjCache(next);
+      return next;
+    });
+    upsertSpbjContract(updatedSpbj);
+  };
+
+  const handleDeleteSpbj = (spbjId: string) => {
+    setSpbjContracts((prev) => {
+      const next = prev.filter((s) => s.id !== spbjId);
+      syncSpbjCache(next);
+      return next;
+    });
+    deleteSpbjContract(spbjId);
   };
 
   const handleAddMandor = (newMandor: Mandor) => {
@@ -1293,6 +1329,8 @@ export default function App() {
               projects={projects}
               onAddSpbj={handleAddSpbj}
               onUpdateSpbjEndDate={handleUpdateSpbjEndDate}
+              onUpdateSpbj={handleUpdateSpbj}
+              onDeleteSpbj={handleDeleteSpbj}
               activeTab={activeTab}
               setActiveTab={setActiveTab}
               boqItems={boqItems}
