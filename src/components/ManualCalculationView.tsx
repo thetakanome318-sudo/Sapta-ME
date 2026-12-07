@@ -791,7 +791,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
         .slice(0, 48);
       const finalFileName = `perhitungan_${safeName || 'pekerjaan'}_${new Date().toISOString().split('T')[0]}.pdf`;
 
-      const result = await exportPdfCrossPlatform(doc, finalFileName);
+      const result = await exportPdfCrossPlatform(doc, finalFileName, { suppressGlobalSheet: true });
       setReadyPdf((prev) => {
         if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
         return result;
@@ -2367,10 +2367,23 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
               {readyPdf.httpDownloadUrl && (
                 <a
                   href={readyPdf.httpDownloadUrl}
+                  download={readyPdf.filename}
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl shadow-lg shadow-blue-600/20 text-center"
                 >
                   <Download className="w-4 h-4 shrink-0" />
                   <span>Unduh File PDF (Android / Download Manager)</span>
+                </a>
+              )}
+
+              {(readyPdf.chromeIntentUrl || readyPdf.httpDownloadUrl) && (
+                <a
+                  href={readyPdf.chromeIntentUrl || readyPdf.httpDownloadUrl || '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs sm:text-sm rounded-xl text-center"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Buka & Unduh via Chrome / Browser HP</span>
                 </a>
               )}
 
@@ -2397,7 +2410,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => triggerAnchorDownload(readyPdf.blobUrl, readyPdf.filename)}
+                  onClick={() => triggerAnchorDownload(readyPdf.dataUrl || readyPdf.blobUrl, readyPdf.filename)}
                   className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-xs rounded-xl cursor-pointer"
                 >
                   <Download className="w-4 h-4 shrink-0" />

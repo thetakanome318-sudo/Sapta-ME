@@ -121,6 +121,7 @@ import { MaterialPickupView } from './components/MaterialPickupView';
 import { AsbuiltDrawingView } from './components/AsbuiltDrawingView';
 import { WorkPreparationView } from './components/WorkPreparationView';
 import { AiBotView, AddAsbuiltElementsPayload } from './components/AiBotView';
+import { GlobalAndroidDownloadSheet } from './components/GlobalAndroidDownloadSheet';
 import { Bot } from 'lucide-react';
 import {
   AppColorTheme,
@@ -1730,6 +1731,8 @@ export default function App() {
           onSubmitCheckIn={handleSubmitCheckIn}
         />
       )}
+
+      <GlobalAndroidDownloadSheet />
     </div>
   );
 }

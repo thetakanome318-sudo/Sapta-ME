@@ -14,7 +14,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(express.json({ limit: '25mb' }));
+app.use(express.json({ limit: '50mb' }));
 
 // Temporary in-memory file & PDF download store for Android WebView / APK DownloadManager & Mobile Browser compatibility
 interface TempFileEntry {
@@ -25,8 +25,15 @@ interface TempFileEntry {
 }
 
 const tempFileStore = new Map<string, TempFileEntry>();
-const FILE_TTL_MS = 15 * 60 * 1000;
-const FILE_MAX_ENTRIES = 30;
+const FILE_TTL_MS = 30 * 60 * 1000;
+const FILE_MAX_ENTRIES = 100;
+
+const setTempCorsHeaders = (res: express.Response) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, X-Requested-With');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Accept-Ranges');
+};
 
 const pruneTempFileStore = () => {
   const now = Date.now();
@@ -70,6 +77,7 @@ const resolveMimeType = (filename: string, requestedType?: string): string => {
 };
 
 const handleTempFileDownload = (req: express.Request, res: express.Response) => {
+  setTempCorsHeaders(res);
   pruneTempFileStore();
   const token = String(req.params.token || '');
   const entry = tempFileStore.get(token);
@@ -79,19 +87,14 @@ const handleTempFileDownload = (req: express.Request, res: express.Response) => 
 
   const inline = req.query.inline === '1';
   const disposition = inline ? 'inline' : 'attachment';
-  const encodedFilename = encodeURIComponent(entry.filename);
   const totalLength = entry.buffer.length;
 
   res.setHeader('Content-Type', entry.contentType);
   res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader(
-    'Content-Disposition',
-    `${disposition}; filename="${entry.filename}"; filename*=UTF-8''${encodedFilename}`
-  );
+  res.setHeader('Content-Disposition', `${disposition}; filename="${entry.filename}"`);
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Accept-Ranges');
 
   if (req.method === 'HEAD') {
     res.setHeader('Content-Length', String(totalLength));
@@ -117,19 +120,37 @@ const handleTempFileDownload = (req: express.Request, res: express.Response) => 
   return res.status(200).send(entry.buffer);
 };
 
+app.options('/api/pdf/*', (_req, res) => {
+  setTempCorsHeaders(res);
+  return res.status(204).end();
+});
+
+app.options('/api/file/*', (_req, res) => {
+  setTempCorsHeaders(res);
+  return res.status(204).end();
+});
+
 app.post(
   '/api/pdf/temp',
-  express.raw({ type: ['application/pdf', 'application/octet-stream'], limit: '35mb' }),
+  express.raw({ type: '*/*', limit: '50mb' }),
   (req, res) => {
+    setTempCorsHeaders(res);
     try {
-      const body = req.body;
-      if (!Buffer.isBuffer(body) || body.length < 8 || body.subarray(0, 4).toString('ascii') !== '%PDF') {
+      let body: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
+
+      // Also support JSON base64 payload if sent with application/json
+      if (!body && req.body && typeof req.body === 'object' && typeof req.body.base64 === 'string') {
+        const rawB64 = req.body.base64.replace(/^data:[^;]+;base64,/, '');
+        body = Buffer.from(rawB64, 'base64');
+      }
+
+      if (!body || body.length < 8 || body.subarray(0, 4).toString('ascii') !== '%PDF') {
         return res.status(400).json({ success: false, error: 'Payload PDF tidak valid.' });
       }
 
       pruneTempFileStore();
       const token = crypto.randomBytes(16).toString('hex');
-      const filename = sanitizePdfFilename(req.query.filename);
+      const filename = sanitizePdfFilename(req.query.filename || req.body?.filename);
 
       tempFileStore.set(token, {
         buffer: body,
@@ -147,20 +168,60 @@ app.post(
   }
 );
 
+app.post('/api/pdf/temp-base64', express.json({ limit: '60mb' }), (req, res) => {
+  setTempCorsHeaders(res);
+  try {
+    const rawBase64 = typeof req.body?.base64 === 'string' ? req.body.base64 : '';
+    const cleaned = rawBase64.replace(/^data:[^;]+;base64,/, '').trim();
+    if (!cleaned) {
+      return res.status(400).json({ success: false, error: 'Payload base64 PDF kosong.' });
+    }
+    const body = Buffer.from(cleaned, 'base64');
+    if (body.length < 8 || body.subarray(0, 4).toString('ascii') !== '%PDF') {
+      return res.status(400).json({ success: false, error: 'Payload base64 PDF tidak valid.' });
+    }
+
+    pruneTempFileStore();
+    const token = crypto.randomBytes(16).toString('hex');
+    const filename = sanitizePdfFilename(req.body?.filename || req.query.filename);
+
+    tempFileStore.set(token, {
+      buffer: body,
+      filename,
+      contentType: 'application/pdf',
+      expiresAt: Date.now() + FILE_TTL_MS,
+    });
+
+    const downloadUrl = `/api/pdf/download/${token}/${encodeURIComponent(filename)}`;
+    return res.json({ success: true, token, filename, downloadUrl });
+  } catch (error: any) {
+    console.error('Error caching temp base64 PDF:', error);
+    return res.status(500).json({ success: false, error: 'Gagal menyiapkan tautan unduhan PDF.' });
+  }
+});
+
 app.post(
   '/api/file/temp',
-  express.raw({ type: '*/*', limit: '35mb' }),
+  express.raw({ type: '*/*', limit: '50mb' }),
   (req, res) => {
+    setTempCorsHeaders(res);
     try {
-      const body = req.body;
-      if (!Buffer.isBuffer(body) || body.length === 0) {
+      let body: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
+      if (!body && req.body && typeof req.body === 'object' && typeof req.body.base64 === 'string') {
+        const rawB64 = req.body.base64.replace(/^data:[^;]+;base64,/, '');
+        body = Buffer.from(rawB64, 'base64');
+      }
+      if (!body || body.length === 0) {
         return res.status(400).json({ success: false, error: 'Payload file kosong.' });
       }
 
       pruneTempFileStore();
       const token = crypto.randomBytes(16).toString('hex');
-      const filename = sanitizeFilename(req.query.filename, 'unduhan_smk.bin');
-      const contentType = resolveMimeType(filename, typeof req.query.type === 'string' ? req.query.type : undefined);
+      const filename = sanitizeFilename(req.query.filename || req.body?.filename, 'unduhan_smk.bin');
+      const contentType = resolveMimeType(
+        filename,
+        typeof req.query.type === 'string' ? req.query.type : undefined
+      );
 
       tempFileStore.set(token, {
         buffer: body,
@@ -177,6 +238,42 @@ app.post(
     }
   }
 );
+
+app.post('/api/file/temp-base64', express.json({ limit: '60mb' }), (req, res) => {
+  setTempCorsHeaders(res);
+  try {
+    const rawBase64 = typeof req.body?.base64 === 'string' ? req.body.base64 : '';
+    const cleaned = rawBase64.replace(/^data:[^;]+;base64,/, '').trim();
+    if (!cleaned) {
+      return res.status(400).json({ success: false, error: 'Payload base64 file kosong.' });
+    }
+    const body = Buffer.from(cleaned, 'base64');
+    if (body.length === 0) {
+      return res.status(400).json({ success: false, error: 'Payload file kosong.' });
+    }
+
+    pruneTempFileStore();
+    const token = crypto.randomBytes(16).toString('hex');
+    const filename = sanitizeFilename(req.body?.filename || req.query.filename, 'unduhan_smk.bin');
+    const contentType = resolveMimeType(
+      filename,
+      typeof req.body?.type === 'string' ? req.body.type : undefined
+    );
+
+    tempFileStore.set(token, {
+      buffer: body,
+      filename,
+      contentType,
+      expiresAt: Date.now() + FILE_TTL_MS,
+    });
+
+    const downloadUrl = `/api/file/download/${token}/${encodeURIComponent(filename)}`;
+    return res.json({ success: true, token, filename, downloadUrl });
+  } catch (error: any) {
+    console.error('Error caching temp base64 file:', error);
+    return res.status(500).json({ success: false, error: 'Gagal menyiapkan tautan unduhan file.' });
+  }
+});
 
 app.get('/api/pdf/download/:token/:filename?', handleTempFileDownload);
 app.head('/api/pdf/download/:token/:filename?', handleTempFileDownload);
