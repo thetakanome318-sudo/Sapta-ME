@@ -1046,7 +1046,51 @@ function sanitizeAsbuiltDrawing(sheet: AsbuiltDrawingSheet): AsbuiltDrawingSheet
     canvasWidth: Math.max(200, Math.min(5000, Number(sheet.canvasWidth) || 1000)),
     canvasHeight: Math.max(200, Math.min(5000, Number(sheet.canvasHeight) || 760)),
     defaultCalloutStyle: sheet.defaultCalloutStyle || 'kotak',
-    roads: (sheet.roads || []).slice(0, 100),
+    mapAnchor: sheet.mapAnchor
+      ? {
+          enabled: Boolean(sheet.mapAnchor.enabled),
+          showMap: Boolean(sheet.mapAnchor.showMap),
+          centerLat: Math.max(-90, Math.min(90, Number(sheet.mapAnchor.centerLat) || -5.6)),
+          centerLng: Math.max(-180, Math.min(180, Number(sheet.mapAnchor.centerLng) || 132.7)),
+          zoom: Math.max(1, Math.min(22, Number(sheet.mapAnchor.zoom) || 17)),
+          mapTypeId:
+            sheet.mapAnchor.mapTypeId === 'roadmap' ||
+            sheet.mapAnchor.mapTypeId === 'hybrid' ||
+            sheet.mapAnchor.mapTypeId === 'satellite'
+              ? sheet.mapAnchor.mapTypeId
+              : 'satellite',
+          mapOpacity: Math.max(
+            0,
+            Math.min(
+              1,
+              sheet.mapAnchor.mapOpacity !== undefined ? Number(sheet.mapAnchor.mapOpacity) : 0.85
+            )
+          ),
+        }
+      : undefined,
+    roads: (sheet.roads || []).slice(0, 100).map((r) => ({
+      id: (r.id || `RD-${Date.now()}`).slice(0, 128),
+      name: r.name ? r.name.slice(0, 200) : undefined,
+      points: (r.points || []).slice(0, 200).map((p) => ({
+        x: Math.round(Number(p.x) || 0),
+        y: Math.round(Number(p.y) || 0),
+        ...(p.lat !== undefined && Number.isFinite(Number(p.lat))
+          ? { lat: Number(Number(p.lat).toFixed(6)) }
+          : {}),
+        ...(p.lng !== undefined && Number.isFinite(Number(p.lng))
+          ? { lng: Number(Number(p.lng).toFixed(6)) }
+          : {}),
+      })),
+      width: Math.max(6, Math.min(100, Number(r.width) || 24)),
+      showCenterline: r.showCenterline !== false,
+      color: (r.color || '#CBD5E1').slice(0, 32),
+      borderColor: r.borderColor ? r.borderColor.slice(0, 32) : undefined,
+      smoothCurve: r.smoothCurve !== false,
+      opacity:
+        r.opacity !== undefined
+          ? Math.max(0.15, Math.min(1, Number(r.opacity)))
+          : undefined,
+    })),
     nodes: (sheet.nodes || []).slice(0, 300),
     lines: (sheet.lines || []).slice(0, 400),
     stays: (sheet.stays || []).slice(0, 300),

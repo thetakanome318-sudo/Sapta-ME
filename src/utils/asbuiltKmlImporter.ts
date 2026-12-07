@@ -4,12 +4,18 @@ import {
   AsbuiltCalloutStyle,
   AsbuiltLine,
   AsbuiltLineKind,
+  AsbuiltMapGeoAnchor,
   AsbuiltNode,
   AsbuiltNodeKind,
   AsbuiltRoadPath,
   AsbuiltRoadPoint,
   AsbuiltWorkStatus,
 } from '../types';
+import {
+  latLngToWorldPixel,
+  snapSvgPointToRoads,
+  sortNodesByNearestNeighbor,
+} from './geoUtils';
 
 export interface ParsedKmlPointFeature {
   name: string;
@@ -49,6 +55,9 @@ export interface AsbuiltKmlImportOptions {
   createPolesFromLineVertices: boolean;
   connectPolesSequentially: boolean;
   autoSpanMeters: boolean;
+  snapPolesToRoad?: boolean;
+  snapOffsetPx?: number;
+  showMapAfterImport?: boolean;
 }
 
 export interface ConvertedAsbuiltFromKml {
@@ -56,6 +65,7 @@ export interface ConvertedAsbuiltFromKml {
   lines: AsbuiltLine[];
   roads: AsbuiltRoadPath[];
   totalMeters: number;
+  mapAnchor?: AsbuiltMapGeoAnchor;
 }
 
 function haversineMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
@@ -270,19 +280,23 @@ export async function parseAsbuiltKmlOrKmzFile(file: File): Promise<ParsedKmlPre
 }
 
 function downsampleLineForRoad(
-  pts: Array<{ x: number; y: number }>,
+  pts: Array<{ x: number; y: number; lat?: number; lng?: number }>,
   minPxGap = 12
 ): AsbuiltRoadPoint[] {
-  if (pts.length <= 2) return pts.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }));
-  const out: AsbuiltRoadPoint[] = [{ x: Math.round(pts[0].x), y: Math.round(pts[0].y) }];
+  const pick = (p: { x: number; y: number; lat?: number; lng?: number }): AsbuiltRoadPoint => ({
+    x: Math.round(p.x),
+    y: Math.round(p.y),
+    ...(p.lat !== undefined && p.lng !== undefined ? { lat: p.lat, lng: p.lng } : {}),
+  });
+  if (pts.length <= 2) return pts.map(pick);
+  const out: AsbuiltRoadPoint[] = [pick(pts[0])];
   for (let i = 1; i < pts.length - 1; i++) {
     const prev = out[out.length - 1];
     if (Math.hypot(pts[i].x - prev.x, pts[i].y - prev.y) >= minPxGap) {
-      out.push({ x: Math.round(pts[i].x), y: Math.round(pts[i].y) });
+      out.push(pick(pts[i]));
     }
   }
-  const last = pts[pts.length - 1];
-  out.push({ x: Math.round(last.x), y: Math.round(last.y) });
+  out.push(pick(pts[pts.length - 1]));
   return out;
 }
 
@@ -308,25 +322,29 @@ export function convertKmlPreviewToAsbuilt(
     if (c.lng > maxLng) maxLng = c.lng;
   }
 
-  const midLat = (minLat + maxLat) / 2;
-  const lngScale = Math.max(0.15, Math.cos((midLat * Math.PI) / 180));
-  const rawW = Math.max((maxLng - minLng) * lngScale, 1e-5);
-  const rawH = Math.max(maxLat - minLat, 1e-5);
+  const centerLat = allCoords.length > 0 && Number.isFinite(minLat) ? (minLat + maxLat) / 2 : -5.6;
+  const centerLng = allCoords.length > 0 && Number.isFinite(minLng) ? (minLng + maxLng) / 2 : 132.7;
 
-  const padX = 85;
-  const padY = 85;
-  const availW = Math.max(200, canvasWidth - padX * 2);
-  const availH = Math.max(180, canvasHeight - padY * 2);
-  const fitScale = Math.min(availW / rawW, availH / rawH);
-  const usedW = rawW * fitScale;
-  const usedH = rawH * fitScale;
-  const originX = (canvasWidth - usedW) / 2;
-  const originY = (canvasHeight - usedH) / 2;
+  let fitZoom = 17;
+  if (allCoords.length > 0 && Number.isFinite(minLat) && Number.isFinite(maxLng)) {
+    const nw0 = latLngToWorldPixel(maxLat, minLng, 0);
+    const se0 = latLngToWorldPixel(minLat, maxLng, 0);
+    const spanX0 = Math.max(1e-7, Math.abs(se0.x - nw0.x));
+    const spanY0 = Math.max(1e-7, Math.abs(se0.y - nw0.y));
+    const zoomX = Math.log2((canvasWidth * 0.78) / spanX0);
+    const zoomY = Math.log2((canvasHeight * 0.78) / spanY0);
+    const rawFit = Math.min(zoomX, zoomY);
+    fitZoom = Number.isFinite(rawFit) ? Math.max(12, Math.min(19.5, Number(rawFit.toFixed(2)))) : 17;
+  }
 
-  const project = (c: { lat: number; lng: number }): { x: number; y: number } => ({
-    x: Math.round(originX + (c.lng - minLng) * lngScale * fitScale),
-    y: Math.round(originY + (maxLat - c.lat) * fitScale),
-  });
+  const worldCenter = latLngToWorldPixel(centerLat, centerLng, fitZoom);
+  const project = (c: { lat: number; lng: number }): { x: number; y: number } => {
+    const wp = latLngToWorldPixel(c.lat, c.lng, fitZoom);
+    return {
+      x: Math.round(canvasWidth / 2 + (wp.x - worldCenter.x)),
+      y: Math.round(canvasHeight / 2 + (wp.y - worldCenter.y)),
+    };
+  };
 
   const stamp = Date.now().toString().slice(-6);
   const nodes: AsbuiltNode[] = [];
@@ -361,12 +379,18 @@ export function convertKmlPreviewToAsbuilt(
     });
   });
 
-  // 2. Process explicit Road LineStrings
+  // 2. Process explicit Road LineStrings (styled as flexible smooth gray road corridors)
   preview.lines
     .filter((l) => l.isRoad)
     .slice(0, 40)
     .forEach((roadLine, idx) => {
-      const projectedPts = downsampleLineForRoad(roadLine.coords.map(project), 10);
+      const projectedPts = downsampleLineForRoad(
+        roadLine.coords.map((c) => {
+          const p = project(c);
+          return { x: p.x, y: p.y, lat: c.lat, lng: c.lng };
+        }),
+        10
+      );
       if (projectedPts.length >= 2) {
         roads.push({
           id: `RD-KML-${stamp}-${idx + 1}`,
@@ -374,12 +398,15 @@ export function convertKmlPreviewToAsbuilt(
           points: projectedPts,
           width: 24,
           showCenterline: true,
-          color: '#E2E8F0',
+          color: '#CBD5E1',
+          borderColor: '#64748B',
+          smoothCurve: true,
+          opacity: 0.9,
         });
       }
     });
 
-  // 3. Process Network LineStrings
+  // 3. Process Network LineStrings & Auto-Extract Poles if needed
   const networkLines = preview.lines.filter((l) => !l.isRoad);
 
   // If no Point placemarks exist and createPolesFromLineVertices is on, extract pole nodes from track vertices
@@ -427,6 +454,76 @@ export function convertKmlPreviewToAsbuilt(
     });
   }
 
+  // 3b. Ensure flexible gray road corridor exists early so pole auto-snapping can align to it
+  if (options.autoGenerateRoad && roads.length === 0) {
+    if (networkLines.length > 0) {
+      networkLines.slice(0, 15).forEach((nl, idx) => {
+        const roadPts = downsampleLineForRoad(
+          nl.coords.map((c) => {
+            const p = project(c);
+            return { x: p.x, y: p.y, lat: c.lat, lng: c.lng };
+          }),
+          14
+        );
+        if (roadPts.length >= 2) {
+          roads.push({
+            id: `RD-AUTO-${stamp}-${idx + 1}`,
+            name: nl.name || 'Bentangan Jalan Eksisting',
+            points: roadPts,
+            width: 24,
+            showCenterline: true,
+            color: '#CBD5E1',
+            borderColor: '#64748B',
+            smoothCurve: true,
+            opacity: 0.9,
+          });
+        }
+      });
+    } else if (nodes.length >= 2) {
+      const orderedForRoad = sortNodesByNearestNeighbor(nodes);
+      const roadPts = downsampleLineForRoad(
+        orderedForRoad.map((n) => ({ x: n.x, y: n.y, lat: n.lat, lng: n.lng })),
+        14
+      );
+      if (roadPts.length >= 2) {
+        roads.push({
+          id: `RD-AUTO-${stamp}-1`,
+          name: 'Bentangan Jalan Eksisting',
+          points: roadPts,
+          width: 24,
+          showCenterline: true,
+          color: '#CBD5E1',
+          borderColor: '#64748B',
+          smoothCurve: true,
+          opacity: 0.9,
+        });
+      }
+    }
+  }
+
+  // 3c. Auto-Snap Pole Coordinates onto Imported/Generated Road Polylines for Accurate Placement
+  if (options.snapPolesToRoad !== false && roads.length > 0 && nodes.length > 0) {
+    const maxSnapDistPx = Math.max(45, Math.min(canvasWidth, canvasHeight) * 0.14);
+    const snapOffsetPx = options.snapOffsetPx ?? 0;
+    for (let i = 0; i < nodes.length; i++) {
+      const nd = nodes[i];
+      const snapped = snapSvgPointToRoads(
+        { x: nd.x, y: nd.y },
+        roads,
+        maxSnapDistPx,
+        snapOffsetPx
+      );
+      if (snapped) {
+        nd.x = Math.max(20, Math.min(canvasWidth - 20, snapped.x));
+        nd.y = Math.max(20, Math.min(canvasHeight - 20, snapped.y));
+        if (snapped.lat !== undefined && snapped.lng !== undefined) {
+          nd.lat = snapped.lat;
+          nd.lng = snapped.lng;
+        }
+      }
+    }
+  }
+
   // Helper to find closest AsbuiltNode within pixel/meter tolerance
   const findNearestNode = (coord: { lat: number; lng: number }, pos: { x: number; y: number }): AsbuiltNode | undefined => {
     let best: AsbuiltNode | undefined;
@@ -434,13 +531,13 @@ export function convertKmlPreviewToAsbuilt(
     for (const nd of nodes) {
       if (nd.lat !== undefined && nd.lng !== undefined) {
         const dMeters = haversineMeters(coord, { lat: nd.lat, lng: nd.lng });
-        if (dMeters <= 18 && dMeters < bestScore) {
+        if (dMeters <= 28 && dMeters < bestScore) {
           bestScore = dMeters;
           best = nd;
         }
       } else {
         const dPx = Math.hypot(nd.x - pos.x, nd.y - pos.y);
-        if (dPx <= 16 && dPx < bestScore) {
+        if (dPx <= 22 && dPx < bestScore) {
           bestScore = dPx;
           best = nd;
         }
@@ -449,8 +546,10 @@ export function convertKmlPreviewToAsbuilt(
     return best;
   };
 
+  let lineSeq = 1;
+  const connectedNodeIds = new Set<string>();
+
   if (networkLines.length > 0) {
-    let lineSeq = 1;
     networkLines.forEach((nl) => {
       const kind = nl.lineKindHint || options.defaultLineKind;
       // Reduce overly dense GPS vertices while preserving path bends & snapped poles
@@ -495,9 +594,9 @@ export function convertKmlPreviewToAsbuilt(
                   ? haversineMeters(
                       { lat: c1.lat + t * (c2.lat - c1.lat), lng: c1.lng + t * (c2.lng - c1.lng) },
                       { lat: nd.lat, lng: nd.lng }
-                    ) <= 25
+                    ) <= 30
                   : false;
-              if (perpPx <= Math.max(18, segLen * 0.08) || geoClose) {
+              if (perpPx <= Math.max(22, segLen * 0.1) || geoClose) {
                 intermediate.push({ node: nd, t });
               }
             }
@@ -526,6 +625,9 @@ export function convertKmlPreviewToAsbuilt(
           const spanM = Math.round(haversineMeters(prevPt.coord, currPt.coord));
           totalMeters += spanM;
 
+          if (prevPt.node) connectedNodeIds.add(prevPt.node.id);
+          if (currPt.node) connectedNodeIds.add(currPt.node.id);
+
           lines.push({
             id: `L-KML-${stamp}-${lineSeq++}`,
             kind,
@@ -542,41 +644,57 @@ export function convertKmlPreviewToAsbuilt(
         }
       }
     });
-  } else if (options.connectPolesSequentially && nodes.length >= 2) {
-    // Connect consecutive poles sequentially and compute span length in meters
-    for (let i = 1; i < nodes.length && lines.length < 380; i++) {
-      const prev = nodes[i - 1];
-      const curr = nodes[i];
-      const spanM =
-        prev.lat !== undefined &&
-        prev.lng !== undefined &&
-        curr.lat !== undefined &&
-        curr.lng !== undefined
-          ? Math.round(haversineMeters({ lat: prev.lat, lng: prev.lng }, { lat: curr.lat, lng: curr.lng }))
-          : 0;
-      totalMeters += spanM;
-      lines.push({
-        id: `L-KML-${stamp}-${i}`,
-        kind: options.defaultLineKind,
-        workStatus: options.workStatus,
-        fromNodeId: prev.id,
-        toNodeId: curr.id,
-        x1: prev.x,
-        y1: prev.y,
-        x2: curr.x,
-        y2: curr.y,
-        label: '',
-        lengthMeters: options.autoSpanMeters && spanM > 0 ? spanM : undefined,
-      });
+  }
+
+  // Fallback / supplement: connect consecutive ordered poles if no network lines OR unconnected poles remain
+  if (options.connectPolesSequentially && nodes.length >= 2) {
+    const unconnectedNodes =
+      lines.length === 0
+        ? sortNodesByNearestNeighbor(nodes)
+        : sortNodesByNearestNeighbor(nodes.filter((n) => !connectedNodeIds.has(n.id)));
+
+    if (lines.length === 0 && unconnectedNodes.length >= 2) {
+      for (let i = 1; i < unconnectedNodes.length && lines.length < 380; i++) {
+        const prev = unconnectedNodes[i - 1];
+        const curr = unconnectedNodes[i];
+        const spanM =
+          prev.lat !== undefined &&
+          prev.lng !== undefined &&
+          curr.lat !== undefined &&
+          curr.lng !== undefined
+            ? Math.max(
+                1,
+                Math.round(
+                  haversineMeters({ lat: prev.lat, lng: prev.lng }, { lat: curr.lat, lng: curr.lng })
+                )
+              )
+            : 0;
+        totalMeters += spanM;
+        lines.push({
+          id: `L-KML-${stamp}-${lineSeq++}`,
+          kind: options.defaultLineKind,
+          workStatus: options.workStatus,
+          fromNodeId: prev.id,
+          toNodeId: curr.id,
+          x1: prev.x,
+          y1: prev.y,
+          x2: curr.x,
+          y2: curr.y,
+          label: '',
+          lengthMeters: options.autoSpanMeters && spanM > 0 ? spanM : undefined,
+        });
+      }
     }
   }
 
-  // 4. Smart perpendicular balloon offsets along cable direction to avoid overlapping
-  nodes.forEach((node, idx) => {
+  // 4. Smart perpendicular balloon offsets along cable / road direction to avoid overlapping
+  const orderedForCallout = sortNodesByNearestNeighbor(nodes);
+  const offsetMap = new Map<string, { dx: number; dy: number }>();
+  orderedForCallout.forEach((node, idx) => {
     let dirX = 1;
     let dirY = 0;
-    const prev = nodes[idx - 1];
-    const next = nodes[idx + 1];
+    const prev = orderedForCallout[idx - 1];
+    const next = orderedForCallout[idx + 1];
     if (prev && next) {
       dirX = next.x - prev.x;
       dirY = next.y - prev.y;
@@ -592,42 +710,30 @@ export function convertKmlPreviewToAsbuilt(
     const perpY = dirX / mag;
     const side = idx % 2 === 0 ? -1 : 1;
     const dist = options.calloutStyle === 'balon' ? 35 : 30;
-    node.calloutDx = Math.round(perpX * side * dist);
-    node.calloutDy = Math.round(perpY * side * dist);
+    offsetMap.set(node.id, {
+      dx: Math.round(perpX * side * dist),
+      dy: Math.round(perpY * side * dist),
+    });
+  });
+  nodes.forEach((node) => {
+    const off = offsetMap.get(node.id);
+    if (off) {
+      node.calloutDx = off.dx;
+      node.calloutDy = off.dy;
+    }
   });
 
-  // 5. Auto-generate road corridor underneath route if no explicit road was inside KML
-  if (options.autoGenerateRoad && roads.length === 0) {
-    if (networkLines.length > 0) {
-      networkLines.slice(0, 15).forEach((nl, idx) => {
-        const roadPts = downsampleLineForRoad(nl.coords.map(project), 14);
-        if (roadPts.length >= 2) {
-          roads.push({
-            id: `RD-AUTO-${stamp}-${idx + 1}`,
-            name: nl.name || 'Bentangan Jalan Eksisting',
-            points: roadPts,
-            width: 24,
-            showCenterline: true,
-            color: '#E2E8F0',
-          });
-        }
-      });
-    } else if (nodes.length >= 2) {
-      const roadPts = downsampleLineForRoad(
-        nodes.map((n) => ({ x: n.x, y: n.y })),
-        14
-      );
-      if (roadPts.length >= 2) {
-        roads.push({
-          id: `RD-AUTO-${stamp}-1`,
-          name: 'Bentangan Jalan Eksisting',
-          points: roadPts,
-          width: 24,
-          showCenterline: true,
-          color: '#E2E8F0',
-        });
-      }
-    }
+  let mapAnchor: AsbuiltMapGeoAnchor | undefined;
+  if (allCoords.length > 0 && Number.isFinite(minLat) && Number.isFinite(maxLng)) {
+    mapAnchor = {
+      enabled: true,
+      showMap: options.showMapAfterImport !== false,
+      centerLat,
+      centerLng,
+      zoom: fitZoom,
+      mapTypeId: 'satellite',
+      mapOpacity: 0.85,
+    };
   }
 
   return {
@@ -635,5 +741,6 @@ export function convertKmlPreviewToAsbuilt(
     lines,
     roads,
     totalMeters,
+    mapAnchor,
   };
 }

@@ -1658,6 +1658,7 @@ export default function App() {
             <AsbuiltDrawingView
               drawings={asbuiltDrawings}
               spbjList={spbjContracts}
+              locationTags={locationTags}
               currentUser={currentUser}
               onUpsertDrawing={handleUpsertAsbuiltDrawing}
               onDeleteDrawing={handleDeleteAsbuiltDrawing}

@@ -127,3 +127,246 @@ export function latLngToTile(lat: number, lng: number, zoom: number): { x: numbe
 export function metersPerPixel(lat: number, zoom: number): number {
   return (156543.03392 * Math.cos(toRad(lat))) / Math.pow(2, zoom);
 }
+
+export interface SvgPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * Evaluate Catmull-Rom spline points into dense sampled polyline points
+ * (used for smooth PDF export and precise auto-snapping onto curved roads).
+ */
+export function sampleSmoothPolyline<T extends SvgPoint>(
+  points: T[],
+  subdivisionsPerSegment = 8
+): Array<{ x: number; y: number; lat?: number; lng?: number }> {
+  if (points.length <= 2) {
+    return points.map((p) => {
+      const maybeGeo = p as SvgPoint & { lat?: number; lng?: number };
+      return {
+        x: p.x,
+        y: p.y,
+        ...(maybeGeo.lat !== undefined && maybeGeo.lng !== undefined
+          ? { lat: maybeGeo.lat, lng: maybeGeo.lng }
+          : {}),
+      };
+    });
+  }
+
+  const out: Array<{ x: number; y: number; lat?: number; lng?: number }> = [];
+  const n = points.length;
+
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)] as SvgPoint & { lat?: number; lng?: number };
+    const p1 = points[i] as SvgPoint & { lat?: number; lng?: number };
+    const p2 = points[i + 1] as SvgPoint & { lat?: number; lng?: number };
+    const p3 = points[Math.min(n - 1, i + 2)] as SvgPoint & { lat?: number; lng?: number };
+
+    const hasGeo =
+      p1.lat !== undefined &&
+      p1.lng !== undefined &&
+      p2.lat !== undefined &&
+      p2.lng !== undefined;
+
+    for (let step = 0; step < subdivisionsPerSegment; step++) {
+      const t = step / subdivisionsPerSegment;
+      const t2 = t * t;
+      const t3 = t2 * t;
+
+      const x =
+        0.5 *
+        (2 * p1.x +
+          (-p0.x + p2.x) * t +
+          (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+          (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
+      const y =
+        0.5 *
+        (2 * p1.y +
+          (-p0.y + p2.y) * t +
+          (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+          (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
+
+      out.push({
+        x,
+        y,
+        ...(hasGeo
+          ? {
+              lat: p1.lat! + (p2.lat! - p1.lat!) * t,
+              lng: p1.lng! + (p2.lng! - p1.lng!) * t,
+            }
+          : {}),
+      });
+    }
+  }
+
+  const last = points[n - 1] as SvgPoint & { lat?: number; lng?: number };
+  out.push({
+    x: last.x,
+    y: last.y,
+    ...(last.lat !== undefined && last.lng !== undefined
+      ? { lat: last.lat, lng: last.lng }
+      : {}),
+  });
+  return out;
+}
+
+/**
+ * Build smooth SVG path string (`M ... C ...`) passing through all polyline vertices.
+ */
+export function buildSmoothSvgPath(points: SvgPoint[]): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+  if (points.length === 2) {
+    return `M ${points[0].x} ${points[0].y} L ${points[1].x} ${points[1].y}`;
+  }
+
+  let d = `M ${points[0].x} ${points[0].y}`;
+  const n = points.length;
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[Math.min(n - 1, i + 2)];
+
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = p1.y + (p2.y - p0.y) / 6;
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = p2.y - (p3.y - p1.y) / 6;
+
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+export interface RoadSnapCandidate {
+  id: string;
+  points: Array<{ x: number; y: number; lat?: number; lng?: number }>;
+  smoothCurve?: boolean;
+}
+
+export interface SnapSvgResult {
+  x: number;
+  y: number;
+  roadId: string;
+  distancePx: number;
+  lat?: number;
+  lng?: number;
+}
+
+/**
+ * Snap an SVG canvas point onto the nearest point along any road polyline or smooth curve.
+ * `offsetPx`: 0 = right on center line, negative = left shoulder, positive = right shoulder.
+ */
+export function snapSvgPointToRoads(
+  pt: SvgPoint,
+  roads: RoadSnapCandidate[],
+  maxDistancePx = Infinity,
+  offsetPx = 0
+): SnapSvgResult | null {
+  let best: SnapSvgResult | null = null;
+  let bestDist = maxDistancePx;
+
+  for (const road of roads) {
+    if (!road.points || road.points.length < 2) continue;
+    const pts =
+      road.smoothCurve !== false && road.points.length >= 3
+        ? sampleSmoothPolyline(road.points, 6)
+        : road.points;
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq < 1e-6) continue;
+
+      const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lenSq));
+      const projX = a.x + t * dx;
+      const projY = a.y + t * dy;
+      const d = Math.hypot(pt.x - projX, pt.y - projY);
+
+      if (d <= bestDist) {
+        bestDist = d;
+        const len = Math.sqrt(lenSq) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        const finalX = Math.round(projX + nx * offsetPx);
+        const finalY = Math.round(projY + ny * offsetPx);
+
+        const hasGeo =
+          a.lat !== undefined &&
+          a.lng !== undefined &&
+          b.lat !== undefined &&
+          b.lng !== undefined;
+
+        best = {
+          x: finalX,
+          y: finalY,
+          roadId: road.id,
+          distancePx: d,
+          ...(hasGeo && offsetPx === 0
+            ? {
+                lat: Number((a.lat! + t * (b.lat! - a.lat!)).toFixed(6)),
+                lng: Number((a.lng! + t * (b.lng! - a.lng!)).toFixed(6)),
+              }
+            : {}),
+        };
+      }
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Order poles along a natural geographical chain (Nearest-Neighbor starting from an extremity)
+ * so sequential cable spans & automatic roads follow the actual route without criss-crossing.
+ */
+export function sortNodesByNearestNeighbor<
+  T extends { id: string; x: number; y: number; lat?: number; lng?: number }
+>(nodes: T[]): T[] {
+  if (nodes.length <= 2) return [...nodes];
+
+  // Pick a clear geographic/canvas starting endpoint (leftmost-topmost vertex)
+  let startIdx = 0;
+  for (let i = 1; i < nodes.length; i++) {
+    const cur = nodes[i];
+    const best = nodes[startIdx];
+    if (cur.x + cur.y * 0.35 < best.x + best.y * 0.35) {
+      startIdx = i;
+    }
+  }
+
+  const remaining = new Set<number>(nodes.map((_, idx) => idx));
+  const ordered: T[] = [];
+  let currentIdx = startIdx;
+
+  while (remaining.size > 0) {
+    remaining.delete(currentIdx);
+    const cur = nodes[currentIdx];
+    ordered.push(cur);
+
+    let nextIdx = -1;
+    let bestScore = Infinity;
+    for (const candidateIdx of remaining) {
+      const cand = nodes[candidateIdx];
+      const d =
+        cur.lat !== undefined &&
+        cur.lng !== undefined &&
+        cand.lat !== undefined &&
+        cand.lng !== undefined
+          ? calcDistanceMeters({ lat: cur.lat, lng: cur.lng }, { lat: cand.lat, lng: cand.lng })
+          : Math.hypot(cand.x - cur.x, cand.y - cur.y);
+      if (d < bestScore) {
+        bestScore = d;
+        nextIdx = candidateIdx;
+      }
+    }
+    if (nextIdx === -1) break;
+    currentIdx = nextIdx;
+  }
+
+  return ordered;
+}

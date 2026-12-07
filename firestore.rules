@@ -217,7 +217,7 @@ service cloud.firestore {
 
     function isValidAsbuiltDrawingSheet(data) {
       return data.keys().hasAll(['id', 'sheetTitle', 'companyName', 'companyAddress', 'companyCity', 'drawingTitle', 'locationName', 'drawnBy', 'checkedBy', 'approvedBy', 'drawingDate', 'northAngle', 'canvasWidth', 'canvasHeight', 'nodes', 'lines', 'stays', 'annotations', 'legendItems', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'sheetTitle', 'spbjId', 'spbjNumber', 'companyName', 'companyAddress', 'companyCity', 'showLogo', 'drawingTitle', 'locationName', 'drawnBy', 'checkedBy', 'approvedBy', 'drawingDate', 'northAngle', 'northLabel', 'canvasWidth', 'canvasHeight', 'defaultCalloutStyle', 'roads', 'nodes', 'lines', 'stays', 'annotations', 'legendItems', 'updatedAt', 'createdBy', 'notes'])
+        && data.keys().hasOnly(['id', 'sheetTitle', 'spbjId', 'spbjNumber', 'companyName', 'companyAddress', 'companyCity', 'showLogo', 'drawingTitle', 'locationName', 'drawnBy', 'checkedBy', 'approvedBy', 'drawingDate', 'northAngle', 'northLabel', 'canvasWidth', 'canvasHeight', 'defaultCalloutStyle', 'mapAnchor', 'roads', 'nodes', 'lines', 'stays', 'annotations', 'legendItems', 'updatedAt', 'createdBy', 'notes'])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.sheetTitle is string && data.sheetTitle.size() >= 1 && data.sheetTitle.size() <= 300
         && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))
@@ -237,6 +237,18 @@ service cloud.firestore {
         && data.canvasWidth is number && data.canvasWidth >= 200 && data.canvasWidth <= 5000
         && data.canvasHeight is number && data.canvasHeight >= 200 && data.canvasHeight <= 5000
         && (!('defaultCalloutStyle' in data) || data.defaultCalloutStyle in ['kotak', 'balon'])
+        && (!('mapAnchor' in data) || (
+          data.mapAnchor is map
+          && data.mapAnchor.keys().hasAll(['enabled', 'showMap', 'centerLat', 'centerLng', 'zoom'])
+          && data.mapAnchor.keys().hasOnly(['enabled', 'showMap', 'centerLat', 'centerLng', 'zoom', 'mapTypeId', 'mapOpacity'])
+          && data.mapAnchor.enabled is bool
+          && data.mapAnchor.showMap is bool
+          && data.mapAnchor.centerLat is number && data.mapAnchor.centerLat >= -90 && data.mapAnchor.centerLat <= 90
+          && data.mapAnchor.centerLng is number && data.mapAnchor.centerLng >= -180 && data.mapAnchor.centerLng <= 180
+          && data.mapAnchor.zoom is number && data.mapAnchor.zoom >= 1 && data.mapAnchor.zoom <= 22
+          && (!('mapTypeId' in data.mapAnchor) || data.mapAnchor.mapTypeId in ['roadmap', 'satellite', 'hybrid'])
+          && (!('mapOpacity' in data.mapAnchor) || (data.mapAnchor.mapOpacity is number && data.mapAnchor.mapOpacity >= 0 && data.mapAnchor.mapOpacity <= 1))
+        ))
         && (!('roads' in data) || (data.roads is list && data.roads.size() <= 100 && (data.roads.size() == 0 || data.roads[0] is map)))
         && data.nodes is list && data.nodes.size() <= 300 && (data.nodes.size() == 0 || data.nodes[0] is map)
         && data.lines is list && data.lines.size() <= 400 && (data.lines.size() == 0 || data.lines[0] is map)

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import {
   Plus,
   Trash2,
@@ -17,10 +17,8 @@ import {
   Check,
   X,
   FileText,
-  Layers,
   ListChecks,
   Building2,
-  Bookmark,
   CircleDot,
   Sparkles,
   Loader2,
@@ -28,6 +26,15 @@ import {
   Upload,
   Route,
   Circle,
+  Map as MapIcon,
+  Eye,
+  EyeOff,
+  LocateFixed,
+  Search,
+  Navigation,
+  SlidersHorizontal,
+  Magnet,
+  Ruler,
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import {
@@ -38,12 +45,15 @@ import {
   AsbuiltAnnotation,
   AsbuiltLegendItem,
   AsbuiltRoadPath,
+  AsbuiltRoadPoint,
+  AsbuiltMapGeoAnchor,
   AsbuiltCalloutStyle,
   AsbuiltWorkStatus,
   AsbuiltNodeKind,
   AsbuiltLineKind,
   AsbuiltStayKind,
   AsbuiltLegendSymbol,
+  LocationTag,
   SpbjContract,
   UserAccount,
 } from '../types';
@@ -53,11 +63,28 @@ import {
   convertKmlPreviewToAsbuilt,
   ParsedKmlPreview,
 } from '../utils/asbuiltKmlImporter';
+import {
+  latLngToWorldPixel,
+  worldPixelToLatLng,
+  calcDistanceMeters,
+  snapSvgPointToRoads,
+  buildSmoothSvgPath,
+  sampleSmoothPolyline,
+  sortNodesByNearestNeighbor,
+  LatLngPoint,
+} from '../utils/geoUtils';
+import {
+  AsbuiltMapCanvasBridge,
+  HAS_ASBUILT_GOOGLE_MAPS_KEY,
+  MapBridgeHandle,
+  MapSearchResult,
+} from './AsbuiltMapCanvasBridge';
 import companyLogoPng from '../assets/images/logo_pt_sapta_manunggal_karya.png';
 
 interface AsbuiltDrawingViewProps {
   drawings: AsbuiltDrawingSheet[];
   spbjList: SpbjContract[];
+  locationTags?: LocationTag[];
   currentUser?: UserAccount | null;
   onUpsertDrawing: (sheet: AsbuiltDrawingSheet) => void;
   onDeleteDrawing: (id: string) => void;
@@ -65,6 +92,7 @@ interface AsbuiltDrawingViewProps {
 
 type ToolMode =
   | 'select'
+  | 'pan-map'
   | 'add-tiang-tm'
   | 'add-tiang-tr'
   | 'add-gardu-cantol'
@@ -185,9 +213,137 @@ async function loadImageDataUrl(src: string): Promise<string | null> {
   }
 }
 
+function latLngToSvg(
+  lat: number,
+  lng: number,
+  anchor: { centerLat: number; centerLng: number; zoom: number },
+  boxW: number,
+  boxH: number,
+  canvasW: number,
+  canvasH: number
+): { x: number; y: number } {
+  const wc = latLngToWorldPixel(anchor.centerLat, anchor.centerLng, anchor.zoom);
+  const wp = latLngToWorldPixel(lat, lng, anchor.zoom);
+  const scaleX = canvasW / Math.max(1, boxW);
+  const scaleY = canvasH / Math.max(1, boxH);
+  return {
+    x: Math.round(canvasW / 2 + (wp.x - wc.x) * scaleX),
+    y: Math.round(canvasH / 2 + (wp.y - wc.y) * scaleY),
+  };
+}
+
+function svgToLatLng(
+  svgX: number,
+  svgY: number,
+  anchor: { centerLat: number; centerLng: number; zoom: number },
+  boxW: number,
+  boxH: number,
+  canvasW: number,
+  canvasH: number
+): LatLngPoint {
+  const wc = latLngToWorldPixel(anchor.centerLat, anchor.centerLng, anchor.zoom);
+  const dxCss = (svgX - canvasW / 2) * (Math.max(1, boxW) / Math.max(1, canvasW));
+  const dyCss = (svgY - canvasH / 2) * (Math.max(1, boxH) / Math.max(1, canvasH));
+  return worldPixelToLatLng(wc.x + dxCss, wc.y + dyCss, anchor.zoom);
+}
+
+function reprojectSheetFromAnchor(
+  sheet: AsbuiltDrawingSheet,
+  anchor: { centerLat: number; centerLng: number; zoom: number },
+  boxW: number,
+  boxH: number
+): AsbuiltDrawingSheet {
+  const cw = sheet.canvasWidth || 1000;
+  const ch = sheet.canvasHeight || 760;
+
+  const nodePosMap = new Map<string, { x: number; y: number }>();
+  const nextNodes = sheet.nodes.map((node) => {
+    if (node.lat !== undefined && node.lng !== undefined) {
+      const projected = latLngToSvg(node.lat, node.lng, anchor, boxW, boxH, cw, ch);
+      nodePosMap.set(node.id, projected);
+      return { ...node, x: projected.x, y: projected.y };
+    }
+    nodePosMap.set(node.id, { x: node.x, y: node.y });
+    return node;
+  });
+
+  const nextLines = sheet.lines.map((line) => {
+    const p1 = line.fromNodeId ? nodePosMap.get(line.fromNodeId) : undefined;
+    const p2 = line.toNodeId ? nodePosMap.get(line.toNodeId) : undefined;
+    return {
+      ...line,
+      x1: p1 ? p1.x : line.x1,
+      y1: p1 ? p1.y : line.y1,
+      x2: p2 ? p2.x : line.x2,
+      y2: p2 ? p2.y : line.y2,
+    };
+  });
+
+  const nextStays = sheet.stays.map((stay) => {
+    const attached = stay.nodeId ? nodePosMap.get(stay.nodeId) : undefined;
+    return attached ? { ...stay, x: attached.x, y: attached.y } : stay;
+  });
+
+  const nextRoads = (sheet.roads || []).map((road) => ({
+    ...road,
+    points: road.points.map((pt) => {
+      if (pt.lat !== undefined && pt.lng !== undefined) {
+        const projected = latLngToSvg(pt.lat, pt.lng, anchor, boxW, boxH, cw, ch);
+        return { ...pt, x: projected.x, y: projected.y };
+      }
+      return pt;
+    }),
+  }));
+
+  return {
+    ...sheet,
+    nodes: nextNodes,
+    lines: nextLines,
+    stays: nextStays,
+    roads: nextRoads,
+  };
+}
+
+function inferInitialCoords(
+  sheet: AsbuiltDrawingSheet,
+  locationTags: LocationTag[]
+): { lat: number; lng: number; zoom: number } {
+  const geoNodes = sheet.nodes.filter((n) => n.lat !== undefined && n.lng !== undefined);
+  if (geoNodes.length > 0) {
+    const avgLat = geoNodes.reduce((sum, n) => sum + (n.lat || 0), 0) / geoNodes.length;
+    const avgLng = geoNodes.reduce((sum, n) => sum + (n.lng || 0), 0) / geoNodes.length;
+    return { lat: avgLat, lng: avgLng, zoom: 17 };
+  }
+
+  for (const r of sheet.roads || []) {
+    const pt = r.points.find((p) => p.lat !== undefined && p.lng !== undefined);
+    if (pt && pt.lat !== undefined && pt.lng !== undefined) {
+      return { lat: pt.lat, lng: pt.lng, zoom: 17 };
+    }
+  }
+
+  if (sheet.spbjId) {
+    const tag = locationTags.find((t) => t.spbjId === sheet.spbjId);
+    if (tag && Number.isFinite(tag.lat) && Number.isFinite(tag.lng)) {
+      return { lat: tag.lat, lng: tag.lng, zoom: 17 };
+    }
+  }
+
+  const hay = `${sheet.sheetTitle} ${sheet.drawingTitle} ${sheet.locationName}`.toUpperCase();
+  if (hay.includes('SELARU')) return { lat: -8.1742, lng: 130.9855, zoom: 16 };
+  if (hay.includes('SAUMLAKI') || hay.includes('TANIMBAR')) return { lat: -7.9815, lng: 131.3046, zoom: 16 };
+  if (hay.includes('TUAL') || hay.includes('LANGGUR') || hay.includes('KEI')) return { lat: -5.6435, lng: 132.7485, zoom: 16 };
+  if (hay.includes('NAMLEA') || hay.includes('BURU') || hay.includes('YONIF')) return { lat: -3.2747, lng: 127.0942, zoom: 16 };
+  if (hay.includes('DOBO') || hay.includes('ARU')) return { lat: -5.7591, lng: 134.2286, zoom: 16 };
+  if (hay.includes('MASOHI') || hay.includes('SERAM')) return { lat: -3.3065, lng: 128.9602, zoom: 16 };
+  if (hay.includes('BANDA')) return { lat: -4.5245, lng: 129.8998, zoom: 16 };
+  return { lat: -3.6954, lng: 128.1814, zoom: 16 };
+}
+
 export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   drawings,
   spbjList,
+  locationTags = [],
   currentUser,
   onUpsertDrawing,
   onDeleteDrawing,
@@ -209,7 +365,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     nodeId?: string;
     label?: string;
   } | null>(null);
-  const [pendingRoadPoints, setPendingRoadPoints] = useState<Array<{ x: number; y: number }>>([]);
+  const [pendingRoadPoints, setPendingRoadPoints] = useState<AsbuiltRoadPoint[]>([]);
   const [undoStack, setUndoStack] = useState<AsbuiltDrawingSheet[]>([]);
   const [confirmDeleteSheetId, setConfirmDeleteSheetId] = useState<string | null>(null);
   const [confirmClearCanvas, setConfirmClearCanvas] = useState<boolean>(false);
@@ -219,6 +375,38 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   const [newSheetSpbjId, setNewSheetSpbjId] = useState<string>('');
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  // Google Maps <-> Canvas Connection State
+  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
+  const [canvasBoxSize, setCanvasBoxSize] = useState<{ w: number; h: number }>({ w: 920, h: 700 });
+  const mapBridgeRef = useRef<MapBridgeHandle | null>(null);
+  const [liveCamera, setLiveCamera] = useState<{
+    centerLat: number;
+    centerLng: number;
+    zoom: number;
+  } | null>(null);
+  const saveCameraTimerRef = useRef<number | null>(null);
+  const [showMapDrawer, setShowMapDrawer] = useState<boolean>(true);
+  const [roadOnlyStyle, setRoadOnlyStyle] = useState<boolean>(false);
+  const [mapSearchQuery, setMapSearchQuery] = useState<string>('');
+  const [mapSearchResults, setMapSearchResults] = useState<MapSearchResult[]>([]);
+  const [isSearchingMap, setIsSearchingMap] = useState<boolean>(false);
+  const [mapCoordInput, setMapCoordInput] = useState<string>('');
+  const [isComputingRoadRoute, setIsComputingRoadRoute] = useState<boolean>(false);
+  const pendingAutoRoadSheetIdRef = useRef<string | null>(null);
+
+  // Auto-Snapping & Flexible Gray Road Editing State
+  const [autoSnapToRoad, setAutoSnapToRoad] = useState<boolean>(true);
+  const [snapOffsetPx, setSnapOffsetPx] = useState<number>(0);
+  const [snapPreviewPt, setSnapPreviewPt] = useState<{ x: number; y: number } | null>(null);
+  const [draggingRoadDraft, setDraggingRoadDraft] = useState<{
+    roadId: string;
+    points: AsbuiltRoadPoint[];
+  } | null>(null);
+  const draggingRoadDraftRef = useRef<{
+    roadId: string;
+    points: AsbuiltRoadPoint[];
+  } | null>(null);
 
   // KML / KMZ Import Modal State
   const kmlInputRef = useRef<HTMLInputElement | null>(null);
@@ -235,14 +423,18 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   const [kmlDefaultHeight, setKmlDefaultHeight] = useState<string>('12');
   const [kmlAutoRoad, setKmlAutoRoad] = useState<boolean>(true);
   const [kmlAutoSpan, setKmlAutoSpan] = useState<boolean>(true);
+  const [kmlSnapToRoad, setKmlSnapToRoad] = useState<boolean>(true);
+  const [kmlSnapOffset, setKmlSnapOffset] = useState<number>(0);
   const [kmlPolesFromLines, setKmlPolesFromLines] = useState<boolean>(true);
   const [kmlConnectSeq, setKmlConnectSeq] = useState<boolean>(true);
+  const [kmlShowMap, setKmlShowMap] = useState<boolean>(true);
 
   // Dragging state on SVG canvas
   const svgRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef<{
-    type: 'node' | 'annotation' | 'stay' | 'callout';
+    type: 'node' | 'annotation' | 'stay' | 'callout' | 'road-vertex';
     id: string;
+    vertexIndex?: number;
     offsetX: number;
     offsetY: number;
     hasSnapshot: boolean;
@@ -252,8 +444,76 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     setStatusMessage(msg);
     setTimeout(() => {
       setStatusMessage((prev) => (prev === msg ? null : prev));
-    }, 2800);
+    }, 3200);
   };
+
+  // Measure rendered SVG / Map box pixel dimensions cleanly via ResizeObserver
+  useEffect(() => {
+    const el = canvasBoxRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 40 && rect.height > 40) {
+        setCanvasBoxSize({ w: rect.width, h: rect.height });
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const obs = new ResizeObserver(measure);
+      obs.observe(el);
+      return () => obs.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [activeSheet?.id, zoomPercent]);
+
+  // Sync liveCamera when switching sheets or updating persisted mapAnchor
+  useEffect(() => {
+    if (activeSheet?.mapAnchor?.enabled) {
+      setLiveCamera({
+        centerLat: activeSheet.mapAnchor.centerLat,
+        centerLng: activeSheet.mapAnchor.centerLng,
+        zoom: activeSheet.mapAnchor.zoom,
+      });
+    } else {
+      setLiveCamera(null);
+      setToolMode((prev) => (prev === 'pan-map' ? 'select' : prev));
+    }
+  }, [
+    activeSheet?.id,
+    activeSheet?.mapAnchor?.enabled,
+    activeSheet?.mapAnchor?.centerLat,
+    activeSheet?.mapAnchor?.centerLng,
+    activeSheet?.mapAnchor?.zoom,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (saveCameraTimerRef.current) {
+        window.clearTimeout(saveCameraTimerRef.current);
+      }
+    };
+  }, []);
+
+  const effectiveAnchor = useMemo(() => {
+    if (!activeSheet?.mapAnchor?.enabled) return null;
+    if (liveCamera) {
+      return {
+        ...activeSheet.mapAnchor,
+        centerLat: liveCamera.centerLat,
+        centerLng: liveCamera.centerLng,
+        zoom: liveCamera.zoom,
+      };
+    }
+    return activeSheet.mapAnchor;
+  }, [activeSheet?.mapAnchor, liveCamera]);
+
+  // Live re-projected sheet for smooth 60fps map panning & zooming without Firestore churn
+  const displaySheet = useMemo(() => {
+    if (!activeSheet) return null;
+    if (!effectiveAnchor || !effectiveAnchor.showMap) return activeSheet;
+    return reprojectSheetFromAnchor(activeSheet, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h);
+  }, [activeSheet, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h]);
 
   const commitSheet = (updated: AsbuiltDrawingSheet, pushUndo = true) => {
     if (pushUndo && activeSheet) {
@@ -274,6 +534,620 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     flashNotice('Perubahan terakhir dibatalkan (Undo)');
   };
 
+  // Map <-> Canvas Connection Actions
+  const handleCameraChange = useCallback((center: LatLngPoint, zoom: number) => {
+    setLiveCamera({ centerLat: center.lat, centerLng: center.lng, zoom });
+  }, []);
+
+  const persistCameraToSheet = useCallback(
+    (cam: { centerLat: number; centerLng: number; zoom: number }) => {
+      if (!activeSheet?.mapAnchor?.enabled) return;
+      const prev = activeSheet.mapAnchor;
+      const moved =
+        Math.abs(prev.centerLat - cam.centerLat) > 1e-6 ||
+        Math.abs(prev.centerLng - cam.centerLng) > 1e-6 ||
+        Math.abs(prev.zoom - cam.zoom) > 1e-3;
+      if (!moved) return;
+
+      const nextAnchor: AsbuiltMapGeoAnchor = {
+        ...prev,
+        centerLat: cam.centerLat,
+        centerLng: cam.centerLng,
+        zoom: Number(cam.zoom.toFixed(2)),
+      };
+      const projected = reprojectSheetFromAnchor(
+        { ...activeSheet, mapAnchor: nextAnchor },
+        nextAnchor,
+        canvasBoxSize.w,
+        canvasBoxSize.h
+      );
+      commitSheet(projected, false);
+    },
+    [activeSheet, canvasBoxSize.w, canvasBoxSize.h]
+  );
+
+  const handleCameraIdle = useCallback(() => {
+    if (!liveCamera || !activeSheet?.mapAnchor?.enabled) return;
+    if (saveCameraTimerRef.current) {
+      window.clearTimeout(saveCameraTimerRef.current);
+    }
+    const camSnapshot = { ...liveCamera };
+    saveCameraTimerRef.current = window.setTimeout(() => {
+      persistCameraToSheet(camSnapshot);
+    }, 900);
+  }, [liveCamera, activeSheet?.mapAnchor?.enabled, persistCameraToSheet]);
+
+  const computeLineSpanMeters = useCallback(
+    (
+      p1: { x: number; y: number },
+      p2: { x: number; y: number },
+      fromNode?: AsbuiltNode,
+      toNode?: AsbuiltNode,
+      anchor?: { centerLat: number; centerLng: number; zoom: number } | null,
+      cw = 1000,
+      ch = 760
+    ): number | undefined => {
+      if (
+        fromNode?.lat !== undefined &&
+        fromNode?.lng !== undefined &&
+        toNode?.lat !== undefined &&
+        toNode?.lng !== undefined
+      ) {
+        return Math.max(
+          1,
+          Math.round(
+            calcDistanceMeters(
+              { lat: fromNode.lat, lng: fromNode.lng },
+              { lat: toNode.lat, lng: toNode.lng }
+            )
+          )
+        );
+      }
+      if (anchor) {
+        const g1 =
+          fromNode?.lat !== undefined && fromNode?.lng !== undefined
+            ? { lat: fromNode.lat, lng: fromNode.lng }
+            : svgToLatLng(p1.x, p1.y, anchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch);
+        const g2 =
+          toNode?.lat !== undefined && toNode?.lng !== undefined
+            ? { lat: toNode.lat, lng: toNode.lng }
+            : svgToLatLng(p2.x, p2.y, anchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch);
+        return Math.max(1, Math.round(calcDistanceMeters(g1, g2)));
+      }
+      return undefined;
+    },
+    [canvasBoxSize.w, canvasBoxSize.h]
+  );
+
+  const handleConnectMap = () => {
+    if (!activeSheet) return;
+    const init = inferInitialCoords(activeSheet, locationTags);
+    const nextAnchor: AsbuiltMapGeoAnchor = activeSheet.mapAnchor?.enabled
+      ? { ...activeSheet.mapAnchor, showMap: true }
+      : {
+          enabled: true,
+          showMap: true,
+          centerLat: init.lat,
+          centerLng: init.lng,
+          zoom: init.zoom,
+          mapTypeId: 'satellite',
+          mapOpacity: 0.85,
+        };
+    setLiveCamera({
+      centerLat: nextAnchor.centerLat,
+      centerLng: nextAnchor.centerLng,
+      zoom: nextAnchor.zoom,
+    });
+    const projected = reprojectSheetFromAnchor(
+      { ...activeSheet, mapAnchor: nextAnchor },
+      nextAnchor,
+      canvasBoxSize.w,
+      canvasBoxSize.h
+    );
+    commitSheet(projected);
+    setShowMapDrawer(true);
+    setToolMode('pan-map');
+    if ((activeSheet.roads || []).length === 0 && activeSheet.nodes.length >= 2) {
+      pendingAutoRoadSheetIdRef.current = activeSheet.id;
+    }
+    flashNotice(
+      'Kanvas terhubung ke Google Maps. Geser/zoom peta atau cari lokasi, lalu tancapkan tiang & garis jalan abu-abu fleksibel.'
+    );
+  };
+
+  const handleToggleShowMap = (show: boolean) => {
+    if (!activeSheet) return;
+    if (!activeSheet.mapAnchor?.enabled) {
+      if (show) handleConnectMap();
+      return;
+    }
+    const anchorToSave: AsbuiltMapGeoAnchor = {
+      ...activeSheet.mapAnchor,
+      centerLat: liveCamera?.centerLat ?? activeSheet.mapAnchor.centerLat,
+      centerLng: liveCamera?.centerLng ?? activeSheet.mapAnchor.centerLng,
+      zoom: Number((liveCamera?.zoom ?? activeSheet.mapAnchor.zoom).toFixed(2)),
+      showMap: show,
+    };
+    const projected = reprojectSheetFromAnchor(
+      { ...activeSheet, mapAnchor: anchorToSave },
+      anchorToSave,
+      canvasBoxSize.w,
+      canvasBoxSize.h
+    );
+    commitSheet(projected, false);
+    if (!show) {
+      setShowGrid(false);
+      setToolMode((prev) => (prev === 'pan-map' ? 'select' : prev));
+      flashNotice('Peta dihilangkan — tersisa bentangan garis jalan & jaringan As-Built');
+    } else {
+      setShowMapDrawer(true);
+      flashNotice('Peta Google Maps ditampilkan kembali di bawah kanvas');
+    }
+  };
+
+  const handleUpdateMapProps = (patch: Partial<AsbuiltMapGeoAnchor>) => {
+    if (!activeSheet?.mapAnchor?.enabled) return;
+    const nextAnchor: AsbuiltMapGeoAnchor = {
+      ...activeSheet.mapAnchor,
+      centerLat: liveCamera?.centerLat ?? activeSheet.mapAnchor.centerLat,
+      centerLng: liveCamera?.centerLng ?? activeSheet.mapAnchor.centerLng,
+      zoom: Number((liveCamera?.zoom ?? activeSheet.mapAnchor.zoom).toFixed(2)),
+      ...patch,
+    };
+    const projected =
+      patch.centerLat !== undefined || patch.centerLng !== undefined || patch.zoom !== undefined
+        ? reprojectSheetFromAnchor(
+            { ...activeSheet, mapAnchor: nextAnchor },
+            nextAnchor,
+            canvasBoxSize.w,
+            canvasBoxSize.h
+          )
+        : { ...activeSheet, mapAnchor: nextAnchor };
+    if (patch.centerLat !== undefined || patch.centerLng !== undefined || patch.zoom !== undefined) {
+      setLiveCamera({
+        centerLat: nextAnchor.centerLat,
+        centerLng: nextAnchor.centerLng,
+        zoom: nextAnchor.zoom,
+      });
+    }
+    commitSheet(projected, false);
+  };
+
+  const handleAnchorCanvasToMap = () => {
+    if (!activeSheet || !effectiveAnchor) return;
+    const cw = activeSheet.canvasWidth || 1000;
+    const ch = activeSheet.canvasHeight || 760;
+
+    const nextNodes = activeSheet.nodes.map((node) => {
+      const geo = svgToLatLng(node.x, node.y, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch);
+      return {
+        ...node,
+        lat: Number(geo.lat.toFixed(6)),
+        lng: Number(geo.lng.toFixed(6)),
+      };
+    });
+    const nodeMap = new Map(nextNodes.map((n) => [n.id, n]));
+
+    const nextLines = activeSheet.lines.map((line) => {
+      const fn = line.fromNodeId ? nodeMap.get(line.fromNodeId) : undefined;
+      const tn = line.toNodeId ? nodeMap.get(line.toNodeId) : undefined;
+      const autoM = computeLineSpanMeters(
+        { x: fn ? fn.x : line.x1, y: fn ? fn.y : line.y1 },
+        { x: tn ? tn.x : line.x2, y: tn ? tn.y : line.y2 },
+        fn,
+        tn,
+        effectiveAnchor,
+        cw,
+        ch
+      );
+      return {
+        ...line,
+        lengthMeters: autoM ?? line.lengthMeters,
+      };
+    });
+
+    const nextRoads = (activeSheet.roads || []).map((road) => ({
+      ...road,
+      points: road.points.map((pt) => {
+        const geo = svgToLatLng(pt.x, pt.y, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch);
+        return {
+          ...pt,
+          lat: Number(geo.lat.toFixed(6)),
+          lng: Number(geo.lng.toFixed(6)),
+        };
+      }),
+    }));
+
+    commitSheet({
+      ...activeSheet,
+      mapAnchor: {
+        ...effectiveAnchor,
+        zoom: Number(effectiveAnchor.zoom.toFixed(2)),
+      },
+      nodes: nextNodes,
+      lines: nextLines,
+      roads: nextRoads,
+    });
+    flashNotice('Seluruh tiang, jarak bentangan & garis jalan ditancapkan ke koordinat peta saat ini.');
+  };
+
+  const handleComputeRoadFromPolesRoute = useCallback(
+    async (targetRoadId?: string, silent = false) => {
+      if (!activeSheet || !effectiveAnchor) return;
+      const cw = activeSheet.canvasWidth || 1000;
+      const ch = activeSheet.canvasHeight || 760;
+      const currentView = displaySheet || activeSheet;
+
+      let waypoints: LatLngPoint[] = [];
+      let targetRoad: AsbuiltRoadPath | undefined;
+
+      if (targetRoadId) {
+        targetRoad = (currentView.roads || []).find((r) => r.id === targetRoadId);
+        if (!targetRoad || targetRoad.points.length < 2) {
+          if (!silent) flashNotice('Garis jalan terpilih butuh minimal 2 titik untuk mengikuti jalan peta.');
+          return;
+        }
+        waypoints = targetRoad.points.map((pt) =>
+          pt.lat !== undefined && pt.lng !== undefined
+            ? { lat: pt.lat, lng: pt.lng }
+            : svgToLatLng(pt.x, pt.y, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch)
+        );
+      } else {
+        if (currentView.nodes.length < 2) {
+          if (!silent) flashNotice('Minimal butuh 2 tiang di kanvas untuk menarik garis abu-abu mengikuti jalan peta.');
+          return;
+        }
+        const orderedNodes = sortNodesByNearestNeighbor(currentView.nodes);
+        waypoints = orderedNodes.map((n) =>
+          n.lat !== undefined && n.lng !== undefined
+            ? { lat: n.lat, lng: n.lng }
+            : svgToLatLng(n.x, n.y, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch)
+        );
+      }
+
+      if (!mapBridgeRef.current) {
+        if (!silent) flashNotice('Peta masih dimuat. Tunggu sebentar lalu coba lagi.');
+        return;
+      }
+
+      setIsComputingRoadRoute(true);
+      try {
+        let routeCoords: LatLngPoint[];
+        let usedFallback = false;
+        try {
+          routeCoords = await mapBridgeRef.current.computeRoadPathAlongCoords(waypoints);
+        } catch {
+          // Off-road / remote islands without driving roads: gracefully build smooth flexible gray path along poles
+          routeCoords = waypoints;
+          usedFallback = true;
+        }
+
+        const projectedAll = routeCoords.map((pt) => {
+          const svgPt = latLngToSvg(
+            pt.lat,
+            pt.lng,
+            effectiveAnchor,
+            canvasBoxSize.w,
+            canvasBoxSize.h,
+            cw,
+            ch
+          );
+          return {
+            x: svgPt.x,
+            y: svgPt.y,
+            lat: Number(pt.lat.toFixed(6)),
+            lng: Number(pt.lng.toFixed(6)),
+          };
+        });
+
+        // Downsample evenly for crisp flexible vector editing & Firestore compactness
+        const compactPts: AsbuiltRoadPoint[] = [];
+        for (let i = 0; i < projectedAll.length; i++) {
+          const prev = compactPts[compactPts.length - 1];
+          const cur = projectedAll[i];
+          if (
+            i === 0 ||
+            i === projectedAll.length - 1 ||
+            !prev ||
+            Math.hypot(cur.x - prev.x, cur.y - prev.y) >= 8
+          ) {
+            compactPts.push(cur);
+          }
+        }
+
+        const existingRoads = activeSheet.roads || [];
+        if (targetRoadId && targetRoad) {
+          commitSheet({
+            ...activeSheet,
+            roads: existingRoads.map((r) =>
+              r.id === targetRoadId
+                ? {
+                    ...r,
+                    points: compactPts.slice(0, 140),
+                    smoothCurve: true,
+                    color: r.color || '#CBD5E1',
+                    borderColor: r.borderColor || '#64748B',
+                  }
+                : r
+            ),
+          });
+          setSelectedEntity({ type: 'road', id: targetRoadId });
+          if (!silent) {
+            flashNotice(
+              usedFallback
+                ? 'Rute jalan mobil tidak ditemukan — garis abu-abu diselaraskan halus antar titik.'
+                : `Garis abu-abu berhasil diselaraskan ke jalur jalan Google Maps (${compactPts.length} titik).`
+            );
+          }
+        } else {
+          const newRoad: AsbuiltRoadPath = {
+            id: `RD-MAP-${Date.now().toString().slice(-5)}`,
+            name: `Jalan Peta ${existingRoads.length + 1}`,
+            points: compactPts.slice(0, 140),
+            width: 24,
+            showCenterline: true,
+            color: '#CBD5E1',
+            borderColor: '#64748B',
+            smoothCurve: true,
+            opacity: 0.9,
+          };
+          commitSheet({
+            ...activeSheet,
+            roads: [...existingRoads, newRoad],
+          });
+          setSelectedEntity({ type: 'road', id: newRoad.id });
+          if (!silent) {
+            flashNotice(
+              usedFallback
+                ? 'Garis abu-abu fleksibel dibuat mengikuti jalur tiang (area non-jalan raya).'
+                : `Garis abu-abu fleksibel mengikuti jalan Google Maps berhasil dibuat (${newRoad.points.length} titik).`
+            );
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal mengambil jalur jalan dari peta.';
+        if (!silent) flashNotice(msg);
+      } finally {
+        setIsComputingRoadRoute(false);
+      }
+    },
+    [activeSheet, displaySheet, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h]
+  );
+
+  // Trigger automatic flexible gray road extraction once Google Maps bridge finishes mounting
+  useEffect(() => {
+    if (!activeSheet || pendingAutoRoadSheetIdRef.current !== activeSheet.id) return;
+    if (!effectiveAnchor?.enabled || !effectiveAnchor?.showMap) return;
+    const timer = window.setTimeout(() => {
+      if (
+        pendingAutoRoadSheetIdRef.current === activeSheet.id &&
+        mapBridgeRef.current &&
+        (activeSheet.roads || []).length === 0 &&
+        activeSheet.nodes.length >= 2
+      ) {
+        pendingAutoRoadSheetIdRef.current = null;
+        void handleComputeRoadFromPolesRoute(undefined, false);
+      }
+    }, 850);
+    return () => window.clearTimeout(timer);
+  }, [activeSheet, effectiveAnchor, handleComputeRoadFromPolesRoute]);
+
+  const handleSnapAllPolesToRoads = () => {
+    if (!activeSheet) return;
+    const currentView = displaySheet || activeSheet;
+    const activeRoads = currentView.roads || [];
+    if (activeRoads.length === 0) {
+      flashNotice('Belum ada garis jalan di kanvas. Impor KML, gambar jalan, atau ambil dari peta terlebih dahulu.');
+      return;
+    }
+    if (currentView.nodes.length === 0) {
+      flashNotice('Belum ada tiang di kanvas untuk diselaraskan.');
+      return;
+    }
+
+    const cw = activeSheet.canvasWidth || 1000;
+    const ch = activeSheet.canvasHeight || 760;
+    let snappedCount = 0;
+
+    const nextNodes = currentView.nodes.map((node) => {
+      const snapped = snapSvgPointToRoads({ x: node.x, y: node.y }, activeRoads, Infinity, snapOffsetPx);
+      if (!snapped) return node;
+      snappedCount++;
+      const clampedX = Math.max(20, Math.min(cw - 20, snapped.x));
+      const clampedY = Math.max(20, Math.min(ch - 20, snapped.y));
+      let nextLat = node.lat;
+      let nextLng = node.lng;
+      if (snapped.lat !== undefined && snapped.lng !== undefined) {
+        nextLat = snapped.lat;
+        nextLng = snapped.lng;
+      } else if (effectiveAnchor?.enabled) {
+        const g = svgToLatLng(clampedX, clampedY, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch);
+        nextLat = Number(g.lat.toFixed(6));
+        nextLng = Number(g.lng.toFixed(6));
+      }
+      return {
+        ...node,
+        x: clampedX,
+        y: clampedY,
+        ...(nextLat !== undefined && nextLng !== undefined ? { lat: nextLat, lng: nextLng } : {}),
+      };
+    });
+
+    const nodeMap = new Map(nextNodes.map((n) => [n.id, n]));
+    const nextLines = currentView.lines.map((line) => {
+      const fn = line.fromNodeId ? nodeMap.get(line.fromNodeId) : undefined;
+      const tn = line.toNodeId ? nodeMap.get(line.toNodeId) : undefined;
+      const x1 = fn ? fn.x : line.x1;
+      const y1 = fn ? fn.y : line.y1;
+      const x2 = tn ? tn.x : line.x2;
+      const y2 = tn ? tn.y : line.y2;
+      const autoM = computeLineSpanMeters({ x: x1, y: y1 }, { x: x2, y: y2 }, fn, tn, effectiveAnchor, cw, ch);
+      return {
+        ...line,
+        x1,
+        y1,
+        x2,
+        y2,
+        lengthMeters: autoM ?? line.lengthMeters,
+      };
+    });
+
+    const nextStays = currentView.stays.map((stay) => {
+      const attached = stay.nodeId ? nodeMap.get(stay.nodeId) : undefined;
+      return attached ? { ...stay, x: attached.x, y: attached.y } : stay;
+    });
+
+    commitSheet({
+      ...activeSheet,
+      nodes: nextNodes,
+      lines: nextLines,
+      stays: nextStays,
+    });
+    const totalM = nextLines.reduce((acc, l) => acc + (l.lengthMeters || 0), 0);
+    flashNotice(
+      `Penyelarasan selesai: ${snappedCount} tiang diselaraskan ke garis jalan${
+        totalM > 0 ? ` · Total bentangan ${totalM} m` : ''
+      }.`
+    );
+  };
+
+  const handleRecalculateAllLineSpans = () => {
+    if (!activeSheet) return;
+    if (activeSheet.lines.length === 0) {
+      flashNotice('Belum ada jalur kabel untuk dihitung jaraknya.');
+      return;
+    }
+    const cw = activeSheet.canvasWidth || 1000;
+    const ch = activeSheet.canvasHeight || 760;
+    const currentView = displaySheet || activeSheet;
+    const nodeMap = new Map(currentView.nodes.map((n) => [n.id, n]));
+
+    let updatedCount = 0;
+    const nextLines = currentView.lines.map((line) => {
+      const fn = line.fromNodeId ? nodeMap.get(line.fromNodeId) : undefined;
+      const tn = line.toNodeId ? nodeMap.get(line.toNodeId) : undefined;
+      const meters = computeLineSpanMeters(
+        { x: fn ? fn.x : line.x1, y: fn ? fn.y : line.y1 },
+        { x: tn ? tn.x : line.x2, y: tn ? tn.y : line.y2 },
+        fn,
+        tn,
+        effectiveAnchor,
+        cw,
+        ch
+      );
+      if (meters !== undefined) {
+        updatedCount++;
+        return { ...line, lengthMeters: meters };
+      }
+      return line;
+    });
+
+    if (updatedCount === 0) {
+      flashNotice('Hubungkan kanvas ke peta atau impor koordinat KML agar jarak meter otomatis dapat dihitung.');
+      return;
+    }
+
+    commitSheet({
+      ...activeSheet,
+      lines: nextLines,
+    });
+    const totalM = nextLines.reduce((acc, l) => acc + (l.lengthMeters || 0), 0);
+    flashNotice(`Jarak ${updatedCount} bentangan tiang dihitung otomatis (Total ${totalM} m).`);
+  };
+
+  const handleMapSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = mapSearchQuery.trim();
+    if (!q) return;
+    // Also support direct lat,lng input like "-7.9815, 131.3046"
+    const coordMatch = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(q);
+    if (coordMatch) {
+      const lat = Number(coordMatch[1]);
+      const lng = Number(coordMatch[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        handleUpdateMapProps({ centerLat: lat, centerLng: lng, showMap: true });
+        setMapSearchResults([]);
+        flashNotice(`Peta melompat ke koordinat ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+        return;
+      }
+    }
+
+    if (!mapBridgeRef.current) {
+      flashNotice('Layanan pencarian lokasi masih dimuat.');
+      return;
+    }
+    setIsSearchingMap(true);
+    try {
+      const results = await mapBridgeRef.current.searchPlace(q);
+      setMapSearchResults(results);
+      if (results.length === 1) {
+        handleUpdateMapProps({
+          centerLat: results[0].lat,
+          centerLng: results[0].lng,
+          zoom: Math.max(activeSheet?.mapAnchor?.zoom || 16, 17),
+          showMap: true,
+        });
+        setMapSearchResults([]);
+        flashNotice(`Peta diarahkan ke ${results[0].name}`);
+      } else if (results.length === 0) {
+        flashNotice('Lokasi tidak ditemukan. Coba tambah nama kabupaten/kecamatan.');
+      }
+    } catch (err) {
+      flashNotice(err instanceof Error ? err.message : 'Gagal mencari lokasi.');
+    } finally {
+      setIsSearchingMap(false);
+    }
+  };
+
+  const handleJumpCoordInput = () => {
+    const match = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(mapCoordInput);
+    if (!match) {
+      flashNotice('Format koordinat harus: lat, lng (contoh: -7.9815, 131.3046)');
+      return;
+    }
+    const lat = Number(match[1]);
+    const lng = Number(match[2]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      flashNotice('Nilai latitude/longitude di luar batas valid.');
+      return;
+    }
+    handleUpdateMapProps({ centerLat: lat, centerLng: lng, showMap: true });
+    flashNotice(`Peta diarahkan ke ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+  };
+
+  const handleUseMyGps = () => {
+    if (!navigator.geolocation) {
+      flashNotice('Perangkat tidak mendukung GPS browser.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        handleUpdateMapProps({
+          centerLat: pos.coords.latitude,
+          centerLng: pos.coords.longitude,
+          zoom: 18,
+          showMap: true,
+        });
+        flashNotice('Peta diarahkan ke posisi GPS Anda.');
+      },
+      () => {
+        flashNotice('Izin GPS ditolak atau sinyal belum tersedia.');
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
+  const handleDisconnectMap = () => {
+    if (!activeSheet) return;
+    commitSheet({
+      ...activeSheet,
+      mapAnchor: undefined,
+    });
+    setLiveCamera(null);
+    setToolMode('select');
+    flashNotice('Koneksi peta dilepas dari sheet ini.');
+  };
+
   // Convert pointer event to SVG coordinates (0..canvasWidth, 0..canvasHeight)
   const getSvgCoords = (e: React.PointerEvent<SVGSVGElement>): { x: number; y: number } => {
     const svg = svgRef.current;
@@ -287,12 +1161,13 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     };
   };
 
-  // Find closest node within radius
+  // Find closest node within radius (uses live visual view coordinates when map is active)
   const findClosestNode = (x: number, y: number, maxDist = 24): AsbuiltNode | undefined => {
-    if (!activeSheet) return undefined;
+    const sheetSource = displaySheet || activeSheet;
+    if (!sheetSource) return undefined;
     let best: AsbuiltNode | undefined;
     let bestDist = maxDist;
-    for (const node of activeSheet.nodes) {
+    for (const node of sheetSource.nodes) {
       const d = Math.hypot(node.x - x, node.y - y);
       if (d <= bestDist) {
         bestDist = d;
@@ -304,17 +1179,48 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
   const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
     if (!activeSheet) return;
-    if (toolMode === 'select') return;
+    if (toolMode === 'select' || toolMode === 'pan-map') return;
 
     const svg = svgRef.current;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
-    const x = Math.round(
+    let x = Math.round(
       Math.max(24, Math.min(activeSheet.canvasWidth - 24, ((e.clientX - rect.left) / rect.width) * activeSheet.canvasWidth))
     );
-    const y = Math.round(
+    let y = Math.round(
       Math.max(24, Math.min(activeSheet.canvasHeight - 24, ((e.clientY - rect.top) / rect.height) * activeSheet.canvasHeight))
     );
+
+    const currentView = displaySheet || activeSheet;
+    let snappedToRoad = false;
+    if (
+      autoSnapToRoad &&
+      (currentView.roads || []).length > 0 &&
+      (toolMode === 'add-tiang-tm' ||
+        toolMode === 'add-tiang-tr' ||
+        toolMode === 'add-gardu-cantol' ||
+        toolMode === 'add-gardu-portal')
+    ) {
+      const snapRes = snapSvgPointToRoads({ x, y }, currentView.roads || [], 34, snapOffsetPx);
+      if (snapRes) {
+        x = Math.max(20, Math.min(activeSheet.canvasWidth - 20, snapRes.x));
+        y = Math.max(20, Math.min(activeSheet.canvasHeight - 20, snapRes.y));
+        snappedToRoad = true;
+      }
+    }
+
+    const geoAtClick =
+      effectiveAnchor && effectiveAnchor.enabled
+        ? svgToLatLng(
+            x,
+            y,
+            effectiveAnchor,
+            canvasBoxSize.w,
+            canvasBoxSize.h,
+            activeSheet.canvasWidth,
+            activeSheet.canvasHeight
+          )
+        : null;
 
     if (
       toolMode === 'add-tiang-tm' ||
@@ -350,6 +1256,12 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         calloutDy: defaultCallout === 'balon' ? -34 : -10,
         calloutStyle: defaultCallout,
         balloonColor: '#B91C1C',
+        ...(geoAtClick
+          ? {
+              lat: Number(geoAtClick.lat.toFixed(6)),
+              lng: Number(geoAtClick.lng.toFixed(6)),
+            }
+          : {}),
       };
       commitSheet({
         ...activeSheet,
@@ -357,7 +1269,11 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       });
       setSelectedEntity({ type: 'node', id: newNode.id });
       setInspectorTab('selected');
-      flashNotice(`${NODE_KIND_LABELS[kind]} ditambahkan`);
+      flashNotice(
+        `${NODE_KIND_LABELS[kind]} ditambahkan${
+          snappedToRoad ? ' & diselaraskan ke garis jalan' : ''
+        }${geoAtClick ? ' (terikat koordinat peta)' : ''}`
+      );
       return;
     }
 
@@ -372,6 +1288,19 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         flashNotice('Pilih tiang/titik tujuan berikutnya untuk menyambung kabel');
       } else {
         const lineKind: AsbuiltLineKind = toolMode === 'add-sutm' ? 'sutm' : 'sutr';
+        const fn = pendingLineStart.nodeId
+          ? currentView.nodes.find((n) => n.id === pendingLineStart.nodeId)
+          : undefined;
+        const tn = pt.nodeId ? currentView.nodes.find((n) => n.id === pt.nodeId) : undefined;
+        const autoMeters = computeLineSpanMeters(
+          pendingLineStart,
+          pt,
+          fn,
+          tn,
+          effectiveAnchor,
+          activeSheet.canvasWidth,
+          activeSheet.canvasHeight
+        );
         const newLine: AsbuiltLine = {
           id: `L-${Date.now().toString().slice(-5)}`,
           kind: lineKind,
@@ -383,6 +1312,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           x2: pt.x,
           y2: pt.y,
           label: '',
+          ...(autoMeters ? { lengthMeters: autoMeters } : {}),
         };
         commitSheet({
           ...activeSheet,
@@ -391,13 +1321,27 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         setPendingLineStart(null);
         setSelectedEntity({ type: 'line', id: newLine.id });
         setInspectorTab('selected');
-        flashNotice(`${lineKind === 'sutm' ? 'Kabel SUTM' : 'Kabel SUTR'} ditambahkan`);
+        flashNotice(
+          `${lineKind === 'sutm' ? 'Kabel SUTM' : 'Kabel SUTR'} ditambahkan${
+            autoMeters ? ` (${autoMeters} m)` : ''
+          }`
+        );
       }
       return;
     }
 
     if (toolMode === 'add-road') {
-      setPendingRoadPoints((prev) => [...prev, { x, y }]);
+      const nextPt: AsbuiltRoadPoint = {
+        x,
+        y,
+        ...(geoAtClick
+          ? {
+              lat: Number(geoAtClick.lat.toFixed(6)),
+              lng: Number(geoAtClick.lng.toFixed(6)),
+            }
+          : {}),
+      };
+      setPendingRoadPoints((prev) => [...prev, nextPt]);
       flashNotice(`Titik jalan ke-${pendingRoadPoints.length + 1} ditambahkan. Klik titik lanjut atau tekan "Selesai Garis Jalan".`);
       return;
     }
@@ -462,7 +1406,10 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       points: pendingRoadPoints,
       width: 24,
       showCenterline: true,
-      color: '#E2E8F0',
+      color: '#CBD5E1',
+      borderColor: '#64748B',
+      smoothCurve: true,
+      opacity: 0.9,
     };
     commitSheet({
       ...activeSheet,
@@ -472,13 +1419,56 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     setToolMode('select');
     setSelectedEntity({ type: 'road', id: newRoad.id });
     setInspectorTab('selected');
-    flashNotice('Bentangan garis jalan ditambahkan');
+    flashNotice('Garis abu-abu jalan fleksibel ditambahkan');
   };
 
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!draggingRef.current || !activeSheet) return;
     const { x, y } = getSvgCoords(e);
     const drag = draggingRef.current;
+    const currentView = displaySheet || activeSheet;
+
+    if (drag.type === 'road-vertex' && drag.vertexIndex !== undefined) {
+      const vx = Math.round(Math.max(12, Math.min(activeSheet.canvasWidth - 12, x - drag.offsetX)));
+      const vy = Math.round(Math.max(12, Math.min(activeSheet.canvasHeight - 12, y - drag.offsetY)));
+      const basePts =
+        draggingRoadDraftRef.current?.roadId === drag.id
+          ? draggingRoadDraftRef.current.points
+          : (currentView.roads || []).find((r) => r.id === drag.id)?.points || [];
+      if (drag.vertexIndex >= 0 && drag.vertexIndex < basePts.length) {
+        const updatedGeo =
+          effectiveAnchor && effectiveAnchor.enabled
+            ? svgToLatLng(
+                vx,
+                vy,
+                effectiveAnchor,
+                canvasBoxSize.w,
+                canvasBoxSize.h,
+                activeSheet.canvasWidth,
+                activeSheet.canvasHeight
+              )
+            : null;
+        const nextPts = basePts.map((pt, idx) =>
+          idx === drag.vertexIndex
+            ? {
+                ...pt,
+                x: vx,
+                y: vy,
+                ...(updatedGeo
+                  ? {
+                      lat: Number(updatedGeo.lat.toFixed(6)),
+                      lng: Number(updatedGeo.lng.toFixed(6)),
+                    }
+                  : {}),
+              }
+            : pt
+        );
+        const draft = { roadId: drag.id, points: nextPts };
+        draggingRoadDraftRef.current = draft;
+        setDraggingRoadDraft(draft);
+      }
+      return;
+    }
 
     const shouldPushUndo = !drag.hasSnapshot;
     if (shouldPushUndo) {
@@ -486,7 +1476,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     }
 
     if (drag.type === 'callout') {
-      const targetNode = activeSheet.nodes.find((n) => n.id === drag.id);
+      const targetNode = currentView.nodes.find((n) => n.id === drag.id);
       if (!targetNode) return;
       const dx = Math.round(Math.max(-140, Math.min(140, x - drag.offsetX - targetNode.x)));
       const dy = Math.round(Math.max(-140, Math.min(140, y - drag.offsetY - targetNode.y)));
@@ -502,20 +1492,77 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       return;
     }
 
-    const nx = Math.round(Math.max(20, Math.min(activeSheet.canvasWidth - 20, x - drag.offsetX)));
-    const ny = Math.round(Math.max(20, Math.min(activeSheet.canvasHeight - 20, y - drag.offsetY)));
+    let nx = Math.round(Math.max(20, Math.min(activeSheet.canvasWidth - 20, x - drag.offsetX)));
+    let ny = Math.round(Math.max(20, Math.min(activeSheet.canvasHeight - 20, y - drag.offsetY)));
 
     if (drag.type === 'node') {
+      if (autoSnapToRoad && (currentView.roads || []).length > 0) {
+        const snapRes = snapSvgPointToRoads({ x: nx, y: ny }, currentView.roads || [], 26, snapOffsetPx);
+        if (snapRes) {
+          nx = Math.max(20, Math.min(activeSheet.canvasWidth - 20, snapRes.x));
+          ny = Math.max(20, Math.min(activeSheet.canvasHeight - 20, snapRes.y));
+          setSnapPreviewPt({ x: nx, y: ny });
+        } else {
+          setSnapPreviewPt(null);
+        }
+      } else {
+        setSnapPreviewPt(null);
+      }
+
+      const updatedGeo =
+        effectiveAnchor && effectiveAnchor.enabled
+          ? svgToLatLng(
+              nx,
+              ny,
+              effectiveAnchor,
+              canvasBoxSize.w,
+              canvasBoxSize.h,
+              activeSheet.canvasWidth,
+              activeSheet.canvasHeight
+            )
+          : null;
       const nextNodes = activeSheet.nodes.map((n) =>
-        n.id === drag.id ? { ...n, x: nx, y: ny } : n
+        n.id === drag.id
+          ? {
+              ...n,
+              x: nx,
+              y: ny,
+              ...(updatedGeo
+                ? {
+                    lat: Number(updatedGeo.lat.toFixed(6)),
+                    lng: Number(updatedGeo.lng.toFixed(6)),
+                  }
+                : {}),
+            }
+          : n
       );
-      const nextLines = activeSheet.lines.map((l) => ({
-        ...l,
-        x1: l.fromNodeId === drag.id ? nx : l.x1,
-        y1: l.fromNodeId === drag.id ? ny : l.y1,
-        x2: l.toNodeId === drag.id ? nx : l.x2,
-        y2: l.toNodeId === drag.id ? ny : l.y2,
-      }));
+      const nodeMap = new Map(nextNodes.map((n) => [n.id, n]));
+      const nextLines = activeSheet.lines.map((l) => {
+        if (l.fromNodeId !== drag.id && l.toNodeId !== drag.id) return l;
+        const x1 = l.fromNodeId === drag.id ? nx : l.x1;
+        const y1 = l.fromNodeId === drag.id ? ny : l.y1;
+        const x2 = l.toNodeId === drag.id ? nx : l.x2;
+        const y2 = l.toNodeId === drag.id ? ny : l.y2;
+        const fn = l.fromNodeId ? nodeMap.get(l.fromNodeId) : undefined;
+        const tn = l.toNodeId ? nodeMap.get(l.toNodeId) : undefined;
+        const autoM = computeLineSpanMeters(
+          { x: x1, y: y1 },
+          { x: x2, y: y2 },
+          fn,
+          tn,
+          effectiveAnchor,
+          activeSheet.canvasWidth,
+          activeSheet.canvasHeight
+        );
+        return {
+          ...l,
+          x1,
+          y1,
+          x2,
+          y2,
+          ...(autoM !== undefined ? { lengthMeters: autoM } : {}),
+        };
+      });
       const nextStays = activeSheet.stays.map((s) =>
         s.nodeId === drag.id ? { ...s, x: nx, y: ny } : s
       );
@@ -552,7 +1599,14 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   };
 
   const handleSvgPointerUp = () => {
+    if (draggingRoadDraftRef.current && activeSheet) {
+      const draft = draggingRoadDraftRef.current;
+      draggingRoadDraftRef.current = null;
+      setDraggingRoadDraft(null);
+      updateRoad(draft.roadId, { points: draft.points });
+    }
     draggingRef.current = null;
+    setSnapPreviewPt(null);
   };
 
   // Sheet CRUD
@@ -811,21 +1865,73 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       flashNotice('Butuh minimal 2 tiang untuk membuat bentangan garis jalan otomatis.');
       return;
     }
+    const currentView = displaySheet || activeSheet;
+    const ordered = sortNodesByNearestNeighbor(currentView.nodes);
     const existingRoads = activeSheet.roads || [];
     const newRoad: AsbuiltRoadPath = {
       id: `RD-${Date.now().toString().slice(-5)}`,
-      name: `Jalan Jalur ${existingRoads.length + 1}`,
-      points: activeSheet.nodes.map((n) => ({ x: n.x, y: n.y })),
+      name: `Jalan Abu-Abu ${existingRoads.length + 1}`,
+      points: ordered.map((n) => ({
+        x: n.x,
+        y: n.y,
+        ...(n.lat !== undefined && n.lng !== undefined ? { lat: n.lat, lng: n.lng } : {}),
+      })),
       width: 24,
       showCenterline: true,
-      color: '#E2E8F0',
+      color: '#CBD5E1',
+      borderColor: '#64748B',
+      smoothCurve: true,
+      opacity: 0.9,
     };
     commitSheet({
       ...activeSheet,
       roads: [...existingRoads, newRoad],
     });
     setSelectedEntity({ type: 'road', id: newRoad.id });
-    flashNotice('Bentangan garis jalan otomatis dibuat mengikuti jalur tiang');
+    setInspectorTab('selected');
+    flashNotice('Garis abu-abu fleksibel dibuat mengikuti urutan jalur tiang');
+  };
+
+  const insertRoadPointAfter = (roadId: string, afterIdx: number) => {
+    if (!activeSheet) return;
+    const road = (activeSheet.roads || []).find((r) => r.id === roadId);
+    if (!road || afterIdx < 0 || afterIdx >= road.points.length - 1) return;
+    const a = road.points[afterIdx];
+    const b = road.points[afterIdx + 1];
+    const midX = Math.round((a.x + b.x) / 2);
+    const midY = Math.round((a.y + b.y) / 2);
+    const hasGeo =
+      a.lat !== undefined && a.lng !== undefined && b.lat !== undefined && b.lng !== undefined;
+    const midPt: AsbuiltRoadPoint = {
+      x: midX,
+      y: midY,
+      ...(hasGeo
+        ? {
+            lat: Number(((a.lat! + b.lat!) / 2).toFixed(6)),
+            lng: Number(((a.lng! + b.lng!) / 2).toFixed(6)),
+          }
+        : {}),
+    };
+    const nextPts = [
+      ...road.points.slice(0, afterIdx + 1),
+      midPt,
+      ...road.points.slice(afterIdx + 1),
+    ];
+    updateRoad(roadId, { points: nextPts, smoothCurve: true });
+    flashNotice('Titik belok baru ditambahkan — seret titik di kanvas untuk melengkungkan jalan');
+  };
+
+  const deleteRoadPointAt = (roadId: string, pointIdx: number) => {
+    if (!activeSheet) return;
+    const road = (activeSheet.roads || []).find((r) => r.id === roadId);
+    if (!road || road.points.length <= 2) {
+      flashNotice('Garis jalan minimal memiliki 2 titik.');
+      return;
+    }
+    updateRoad(roadId, {
+      points: road.points.filter((_, idx) => idx !== pointIdx),
+    });
+    flashNotice(`Titik jalan #${pointIdx + 1} dihapus`);
   };
 
   const applyCalloutStyleToAllNodes = (style: AsbuiltCalloutStyle) => {
@@ -897,6 +2003,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       createPolesFromLineVertices: kmlPolesFromLines,
       connectPolesSequentially: kmlConnectSeq,
       autoSpanMeters: kmlAutoSpan,
+      snapPolesToRoad: kmlSnapToRoad,
+      snapOffsetPx: kmlSnapOffset,
+      showMapAfterImport: kmlShowMap,
     });
 
     const todayStr = new Date().toISOString().split('T')[0];
@@ -924,6 +2033,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         canvasWidth: canvasW,
         canvasHeight: canvasH,
         defaultCalloutStyle: kmlCalloutStyle,
+        mapAnchor: converted.mapAnchor,
         roads: converted.roads,
         nodes: converted.nodes,
         lines: converted.lines,
@@ -938,6 +2048,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       setSelectedSheetId(id);
       setSelectedEntity(null);
       setKmlPreview(null);
+      if (converted.mapAnchor?.showMap) {
+        setShowMapDrawer(true);
+      }
       flashNotice(
         `Berhasil impor ${converted.nodes.length} tiang, ${converted.lines.length} bentangan (${converted.totalMeters} m), dan ${converted.roads.length} garis jalan`
       );
@@ -948,6 +2061,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       commitSheet({
         ...activeSheet,
         defaultCalloutStyle: kmlCalloutStyle,
+        mapAnchor: converted.mapAnchor || activeSheet.mapAnchor,
         roads: converted.roads,
         nodes: converted.nodes,
         lines: converted.lines,
@@ -957,6 +2071,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       commitSheet({
         ...activeSheet,
         defaultCalloutStyle: kmlCalloutStyle,
+        mapAnchor: activeSheet.mapAnchor || converted.mapAnchor,
         roads: [...(activeSheet.roads || []), ...converted.roads],
         nodes: [...activeSheet.nodes, ...converted.nodes],
         lines: [...activeSheet.lines, ...converted.lines],
@@ -964,6 +2079,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     }
     setSelectedEntity(null);
     setKmlPreview(null);
+    if (converted.mapAnchor?.showMap) {
+      setShowMapDrawer(true);
+    }
     flashNotice(
       `Berhasil impor ${converted.nodes.length} tiang, ${converted.lines.length} bentangan, dan ${converted.roads.length} garis jalan`
     );
@@ -1093,48 +2211,52 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         true
       );
 
-      // 1b. Road Corridors (Bentangan Garis Jalan)
+      // 1b. Flexible Gray Road Corridors (Bentangan Garis Jalan)
       for (const road of activeSheet.roads || []) {
         if (!road.points || road.points.length < 2) continue;
+        const ptsToDraw =
+          road.smoothCurve !== false && road.points.length >= 3
+            ? sampleSmoothPolyline(road.points, 8)
+            : road.points;
         const rWidthMm = Math.max(2.2, mapLen(road.width || 24));
-        const edgeRgb = hexToRgb('#94A3B8');
-        const fillRgb = hexToRgb('#F1F5F9');
+        const edgeRgb = hexToRgb(road.borderColor || '#64748B');
+        const fillRgb = hexToRgb(road.color || '#CBD5E1');
 
         // Outer road edge stroke
         doc.setDrawColor(edgeRgb[0], edgeRgb[1], edgeRgb[2]);
         doc.setLineWidth(rWidthMm + 0.55);
         doc.setLineCap('round');
         doc.setLineJoin('round');
-        for (let i = 1; i < road.points.length; i++) {
+        for (let i = 1; i < ptsToDraw.length; i++) {
           doc.line(
-            mapX(road.points[i - 1].x),
-            mapY(road.points[i - 1].y),
-            mapX(road.points[i].x),
-            mapY(road.points[i].y)
+            mapX(ptsToDraw[i - 1].x),
+            mapY(ptsToDraw[i - 1].y),
+            mapX(ptsToDraw[i].x),
+            mapY(ptsToDraw[i].y)
           );
         }
 
-        // Inner road fill stroke
+        // Inner gray road fill stroke
         doc.setDrawColor(fillRgb[0], fillRgb[1], fillRgb[2]);
         doc.setLineWidth(rWidthMm);
-        for (let i = 1; i < road.points.length; i++) {
+        for (let i = 1; i < ptsToDraw.length; i++) {
           doc.line(
-            mapX(road.points[i - 1].x),
-            mapY(road.points[i - 1].y),
-            mapX(road.points[i].x),
-            mapY(road.points[i].y)
+            mapX(ptsToDraw[i - 1].x),
+            mapY(ptsToDraw[i - 1].y),
+            mapX(ptsToDraw[i].x),
+            mapY(ptsToDraw[i].y)
           );
         }
 
         // Optional road centerline dash
         if (road.showCenterline !== false) {
-          doc.setDrawColor(203, 213, 225);
-          doc.setLineWidth(0.25);
-          for (let i = 1; i < road.points.length; i++) {
-            const x1 = mapX(road.points[i - 1].x);
-            const y1 = mapY(road.points[i - 1].y);
-            const x2 = mapX(road.points[i].x);
-            const y2 = mapY(road.points[i].y);
+          doc.setDrawColor(248, 250, 252);
+          doc.setLineWidth(0.28);
+          for (let i = 1; i < ptsToDraw.length; i++) {
+            const x1 = mapX(ptsToDraw[i - 1].x);
+            const y1 = mapY(ptsToDraw[i - 1].y);
+            const x2 = mapX(ptsToDraw[i].x);
+            const y2 = mapY(ptsToDraw[i].y);
             const dx = x2 - x1;
             const dy = y2 - y1;
             const dist = Math.hypot(dx, dy);
@@ -1735,6 +2857,11 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
         {/* Auto Options */}
         <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+          {kmlPreview.totalTrackMeters > 0 && (
+            <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 font-semibold">
+              Estimasi total panjang rute KML/KMZ terdeteksi: {kmlPreview.totalTrackMeters.toLocaleString('id-ID')} meter
+            </div>
+          )}
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
@@ -1743,9 +2870,33 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
               className="rounded border-slate-300"
             />
             <span className="font-semibold text-slate-700 dark:text-slate-200">
-              Buat bentangan garis jalan otomatis mengikuti rute KML
+              Buat bentangan garis jalan abu-abu fleksibel otomatis mengikuti rute KML
             </span>
           </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={kmlSnapToRoad}
+                onChange={(e) => setKmlSnapToRoad(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                Selaraskan otomatis koordinat tiang ke garis jalan (Auto-Snap)
+              </span>
+            </label>
+            {kmlSnapToRoad && (
+              <select
+                value={kmlSnapOffset}
+                onChange={(e) => setKmlSnapOffset(Number(e.target.value))}
+                className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold"
+              >
+                <option value={0}>Tepat Garis Jalan</option>
+                <option value={-10}>Bahu Kiri Jalan</option>
+                <option value={10}>Bahu Kanan Jalan</option>
+              </select>
+            )}
+          </div>
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
@@ -1754,7 +2905,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
               className="rounded border-slate-300"
             />
             <span className="font-semibold text-slate-700 dark:text-slate-200">
-              Hitung otomatis jarak bentangan antar tiang (m)
+              Hitung otomatis jarak bentangan antar tiang (meter)
             </span>
           </label>
           <label className="flex items-center gap-2 cursor-pointer">
@@ -1776,7 +2927,18 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
               className="rounded border-slate-300"
             />
             <span className="font-semibold text-slate-700 dark:text-slate-200">
-              Sambungkan kabel berurutan antar tiang bila jalur garis KML belum ada
+              Sambungkan kabel berurutan antar tiang &amp; hitung jaraknya bila jalur kabel belum ada
+            </span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={kmlShowMap}
+              onChange={(e) => setKmlShowMap(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            <span className="font-semibold text-sky-700 dark:text-sky-300">
+              Tampilkan peta Google Maps di bawah kanvas (bisa dihilangkan kapan saja)
             </span>
           </label>
         </div>
@@ -2027,9 +3189,15 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   }
 
   const sortedLegend = [...activeSheet.legendItems].sort((a, b) => a.order - b.order);
+  const sheetView = displaySheet || activeSheet;
+  const isMapConnected = Boolean(activeSheet.mapAnchor?.enabled);
+  const isMapVisible = Boolean(activeSheet.mapAnchor?.enabled && activeSheet.mapAnchor?.showMap);
 
   const toolButtons: Array<{ id: ToolMode; label: string; icon: React.ReactNode }> = [
     { id: 'select', label: 'Pilih / Geser', icon: <MousePointer2 className="w-3.5 h-3.5" /> },
+    ...(isMapVisible
+      ? [{ id: 'pan-map' as ToolMode, label: 'Geser Peta', icon: <Navigation className="w-3.5 h-3.5" /> }]
+      : []),
     { id: 'add-tiang-tm', label: '+ Tiang TM', icon: <CircleDot className="w-3.5 h-3.5" /> },
     { id: 'add-tiang-tr', label: '+ Tiang TR', icon: <CircleDot className="w-3.5 h-3.5" /> },
     { id: 'add-gardu-cantol', label: '+ Gardu Cantol', icon: <Sparkles className="w-3.5 h-3.5" /> },
@@ -2088,6 +3256,45 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!isMapConnected ? (
+              <button
+                type="button"
+                onClick={handleConnectMap}
+                className="px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <MapIcon className="w-3.5 h-3.5" />
+                Hubungkan Peta
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleToggleShowMap(!isMapVisible)}
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                    isMapVisible
+                      ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 hover:bg-amber-100'
+                      : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100'
+                  }`}
+                >
+                  {isMapVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {isMapVisible ? 'Hilangkan Peta (Sisa Garis Jalan)' : 'Tampilkan Peta'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowMapDrawer((s) => !s)}
+                  className={`px-2.5 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    showMapDrawer
+                      ? 'app-accent-soft border-sky-300 dark:border-sky-700'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                  title="Buka / Tutup Panel Pengaturan Peta"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  Panel Peta
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               onClick={() => kmlInputRef.current?.click()}
@@ -2168,6 +3375,213 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Interactive Map Connection Bar */}
+        {isMapConnected && showMapDrawer && effectiveAnchor && (
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold text-[11px]">
+                  <MapIcon className="w-3.5 h-3.5" />
+                  {isMapVisible ? 'Peta Aktif Di Bawah Kanvas' : 'Peta Disembunyikan (Sisa Garis Jalan)'}
+                </span>
+                <span className="font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300">
+                  {effectiveAnchor.centerLat.toFixed(5)}, {effectiveAnchor.centerLng.toFixed(5)} · Zoom{' '}
+                  {effectiveAnchor.zoom.toFixed(1)}
+                </span>
+                {!HAS_ASBUILT_GOOGLE_MAPS_KEY && (
+                  <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                    Kunci Google Maps belum aktif di environment.
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['satellite', 'hybrid', 'roadmap'] as const).map((mt) => {
+                  const isMt = (activeSheet.mapAnchor?.mapTypeId || 'satellite') === mt && !(mt === 'roadmap' && roadOnlyStyle);
+                  return (
+                    <button
+                      key={mt}
+                      type="button"
+                      onClick={() => {
+                        setRoadOnlyStyle(false);
+                        handleUpdateMapProps({ mapTypeId: mt, showMap: true });
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                        isMt
+                          ? 'app-accent-btn border-transparent'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {mt === 'satellite' ? 'Satelit' : mt === 'hybrid' ? 'Hybrid' : 'Peta Jalan'}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoadOnlyStyle(true);
+                    handleUpdateMapProps({ mapTypeId: 'roadmap', showMap: true });
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                    activeSheet.mapAnchor?.mapTypeId === 'roadmap' && roadOnlyStyle
+                      ? 'app-accent-btn border-transparent'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Jalan Polos
+                </button>
+                <div className="flex items-center gap-1.5 pl-2">
+                  <span className="text-[11px] text-slate-500">Opasitas:</span>
+                  <input
+                    type="range"
+                    min={25}
+                    max={100}
+                    step={5}
+                    value={Math.round((activeSheet.mapAnchor?.mapOpacity ?? 0.85) * 100)}
+                    onChange={(e) =>
+                      handleUpdateMapProps({ mapOpacity: Number(e.target.value) / 100 })
+                    }
+                    className="w-20 cursor-pointer"
+                  />
+                  <span className="font-mono text-[11px] w-8 tabular-nums">
+                    {Math.round((activeSheet.mapAnchor?.mapOpacity ?? 0.85) * 100)}%
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 flex-1">
+                <form onSubmit={handleMapSearch} className="flex items-center gap-1 flex-1 min-w-[210px] max-w-sm">
+                  <input
+                    type="text"
+                    value={mapSearchQuery}
+                    onChange={(e) => setMapSearchQuery(e.target.value)}
+                    placeholder="Cari desa, jalan, atau lat, lng..."
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSearchingMap}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-60"
+                  >
+                    {isSearchingMap ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                    Cari
+                  </button>
+                </form>
+
+                {locationTags.length > 0 && (
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const tag = locationTags.find((t) => t.id === e.target.value);
+                      if (tag) {
+                        handleUpdateMapProps({ centerLat: tag.lat, centerLng: tag.lng, zoom: 17, showMap: true });
+                        flashNotice(`Peta melompat ke titik tagging ${tag.name}`);
+                      }
+                      e.target.value = '';
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold max-w-[190px]"
+                  >
+                    <option value="">Lompat ke Titik Tagging...</option>
+                    {locationTags.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.type})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={mapCoordInput}
+                    onChange={(e) => setMapCoordInput(e.target.value)}
+                    placeholder="Lat, Lng manual"
+                    className="w-32 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleJumpCoordInput}
+                    className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+                  >
+                    Lompat
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleUseMyGps}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  title="Arahkan ke Lokasi GPS Saya"
+                >
+                  <LocateFixed className="w-3.5 h-3.5 text-sky-600" />
+                  GPS Saya
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleAnchorCanvasToMap}
+                  className="px-2.5 py-1.5 rounded-lg border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300 text-[11px] font-bold cursor-pointer"
+                  title="Ikat posisi semua tiang & garis jalan pada kanvas ke koordinat peta saat ini"
+                >
+                  Tancapkan Gambar ke Posisi Peta Ini
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleComputeRoadFromPolesRoute()}
+                  disabled={isComputingRoadRoute}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                  title="Tarik garis abu-abu fleksibel otomatis mengikuti jalur jalan raya peta"
+                >
+                  {isComputingRoadRoute ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Route className="w-3.5 h-3.5" />
+                  )}
+                  Garis Abu-Abu Ikuti Jalan Peta
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDisconnectMap}
+                  className="px-2 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 text-[11px] font-semibold cursor-pointer"
+                  title="Putuskan hubungan peta dari sheet ini"
+                >
+                  Putus Peta
+                </button>
+              </div>
+            </div>
+
+            {mapSearchResults.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200 dark:border-slate-700">
+                <span className="text-[11px] font-semibold text-slate-500">Pilih hasil:</span>
+                {mapSearchResults.map((res, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      handleUpdateMapProps({
+                        centerLat: res.lat,
+                        centerLng: res.lng,
+                        zoom: Math.max(activeSheet.mapAnchor?.zoom || 16, 17),
+                        showMap: true,
+                      });
+                      setMapSearchResults([]);
+                      flashNotice(`Peta diarahkan ke ${res.name}`);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-50 cursor-pointer"
+                  >
+                    {res.name}
+                    {res.address ? ` — ${res.address.slice(0, 32)}` : ''}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Interactive CAD Tool Palette & Work Status Brush */}
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
@@ -2258,6 +3672,57 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Auto-Snap & Distance Quick Utilities */}
+            <div className="flex flex-wrap items-center gap-1 px-2 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => {
+                  setAutoSnapToRoad((v) => !v);
+                  flashNotice(
+                    !autoSnapToRoad
+                      ? 'Auto-Snap Jalan aktif: tiang otomatis menempel ke garis jalan'
+                      : 'Auto-Snap Jalan dimatikan'
+                  );
+                }}
+                className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
+                  autoSnapToRoad
+                    ? 'bg-sky-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                }`}
+                title="Aktifkan/matikan penyelarasan otomatis titik tiang ke garis jalan saat menaruh atau menggeser tiang"
+              >
+                <Magnet className="w-3 h-3" />
+                <span>Auto-Snap: {autoSnapToRoad ? 'Aktif' : 'Mati'}</span>
+              </button>
+              <select
+                value={snapOffsetPx}
+                onChange={(e) => setSnapOffsetPx(Number(e.target.value))}
+                title="Posisi penyelarasan tiang terhadap garis jalan"
+                className="px-1.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-semibold cursor-pointer"
+              >
+                <option value={0}>Tepat Garis</option>
+                <option value={-10}>Bahu Kiri</option>
+                <option value={10}>Bahu Kanan</option>
+              </select>
+              <button
+                type="button"
+                onClick={handleSnapAllPolesToRoads}
+                className="px-2 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 hover:bg-sky-50 cursor-pointer"
+                title="Selaraskan otomatis semua koordinat tiang yang ada ke garis jalan terdekat"
+              >
+                Selaraskan Semua Tiang
+              </button>
+              <button
+                type="button"
+                onClick={handleRecalculateAllLineSpans}
+                className="px-2 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 hover:bg-emerald-50 flex items-center gap-1 cursor-pointer"
+                title="Hitung otomatis jarak antar tiang (meter) dari koordinat"
+              >
+                <Ruler className="w-3 h-3 text-emerald-600" />
+                <span>Hitung Jarak (m)</span>
+              </button>
             </div>
 
             {/* Canvas Utilities: Grid, Zoom, Undo, Clear */}
@@ -2414,8 +3879,83 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           }}
         >
           <div className="grid grid-cols-12 h-full">
-            {/* LEFT (~79%): Drawing Canvas + North Compass */}
-            <div className="col-span-9 lg:col-span-10 relative border-r-[1.5px] border-black bg-white overflow-hidden">
+            {/* LEFT (~79%): Drawing Canvas + North Compass + Connected Google Maps Layer */}
+            <div
+              ref={canvasBoxRef}
+              className="col-span-9 lg:col-span-10 relative border-r-[1.5px] border-black bg-white overflow-hidden"
+              style={{
+                aspectRatio: `${activeSheet.canvasWidth} / ${activeSheet.canvasHeight}`,
+              }}
+            >
+              {/* Layer 0: Google Maps Underlay (Only rendered when connected & showMap is ON) */}
+              {isMapVisible && effectiveAnchor && (
+                <div
+                  className={`absolute inset-0 z-0 ${
+                    toolMode === 'pan-map' ? 'pointer-events-auto' : 'pointer-events-none'
+                  }`}
+                >
+                  <AsbuiltMapCanvasBridge
+                    center={{
+                      lat: effectiveAnchor.centerLat,
+                      lng: effectiveAnchor.centerLng,
+                    }}
+                    zoom={effectiveAnchor.zoom}
+                    mapTypeId={activeSheet.mapAnchor?.mapTypeId || 'satellite'}
+                    roadOnlyStyle={roadOnlyStyle}
+                    interactive={toolMode === 'pan-map'}
+                    opacity={activeSheet.mapAnchor?.mapOpacity ?? 0.85}
+                    onCameraChange={handleCameraChange}
+                    onCameraIdle={handleCameraIdle}
+                    onQuotaOrError={flashNotice}
+                    bridgeRef={mapBridgeRef}
+                  />
+                </div>
+              )}
+
+              {/* Floating Quick Map Control Badge on Top-Left of Canvas */}
+              {isMapConnected && (
+                <div className="absolute top-2.5 left-2.5 z-20 flex flex-wrap items-center gap-1.5 pointer-events-auto">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleShowMap(!isMapVisible)}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold shadow-md border flex items-center gap-1.5 cursor-pointer backdrop-blur-xs transition-colors ${
+                      isMapVisible
+                        ? 'bg-white/95 border-amber-300 text-amber-800 hover:bg-amber-50'
+                        : 'bg-emerald-600/95 border-emerald-700 text-white hover:bg-emerald-700'
+                    }`}
+                  >
+                    {isMapVisible ? (
+                      <>
+                        <EyeOff className="w-3.5 h-3.5" />
+                        Hilangkan Peta (Sisa Garis Jalan)
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="w-3.5 h-3.5" />
+                        Tampilkan Peta
+                      </>
+                    )}
+                  </button>
+                  {isMapVisible && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setToolMode((m) => (m === 'pan-map' ? 'select' : 'pan-map'))
+                      }
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold shadow-md border flex items-center gap-1 cursor-pointer ${
+                        toolMode === 'pan-map'
+                          ? 'bg-sky-600 border-sky-700 text-white'
+                          : 'bg-white/95 border-slate-300 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Navigation className="w-3 h-3" />
+                      {toolMode === 'pan-map' ? 'Mode Geser Peta (Aktif)' : 'Geser Peta'}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Layer 1: Vector CAD SVG Canvas (Transparent over map, Crisp white when map hidden) */}
               <svg
                 ref={svgRef}
                 viewBox={`0 0 ${activeSheet.canvasWidth} ${activeSheet.canvasHeight}`}
@@ -2428,8 +3968,14 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 onPointerMove={handleSvgPointerMove}
                 onPointerUp={handleSvgPointerUp}
                 onPointerLeave={handleSvgPointerUp}
-                className={`w-full h-full block touch-none ${
-                  toolMode === 'select' ? 'cursor-default' : 'cursor-crosshair'
+                className={`relative z-10 w-full h-full block touch-none ${
+                  isMapVisible ? 'bg-transparent' : 'bg-white'
+                } ${
+                  toolMode === 'pan-map'
+                    ? 'pointer-events-none'
+                    : toolMode === 'select'
+                      ? 'cursor-default'
+                      : 'cursor-crosshair'
                 }`}
               >
                 {showGrid && (
@@ -2443,7 +3989,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                       <path
                         d="M 40 0 L 0 0 0 40"
                         fill="none"
-                        stroke="#E2E8F0"
+                        stroke={isMapVisible ? 'rgba(255,255,255,0.28)' : '#E2E8F0'}
                         strokeWidth="0.6"
                       />
                     </pattern>
@@ -2466,6 +4012,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   }}
                   className="cursor-pointer"
                 >
+                  {isMapVisible && (
+                    <circle cx="0" cy="-2" r="24" fill="#FFFFFF" fillOpacity="0.82" />
+                  )}
                   <text
                     x="0"
                     y="-24"
@@ -2488,11 +4037,20 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   </g>
                 </g>
 
-                {/* 0. Road Corridors (Bentangan Garis Jalan) */}
-                {(activeSheet.roads || []).map((road) => {
+                {/* 0. Flexible Gray Road Corridors (Bentangan Garis Jalan) */}
+                {(sheetView.roads || []).map((rawRoad) => {
+                  const road =
+                    draggingRoadDraft && draggingRoadDraft.roadId === rawRoad.id
+                      ? { ...rawRoad, points: draggingRoadDraft.points }
+                      : rawRoad;
                   if (!road.points || road.points.length < 2) return null;
+                  const useSmooth = road.smoothCurve !== false && road.points.length >= 3;
                   const ptsAttr = road.points.map((p) => `${p.x},${p.y}`).join(' ');
+                  const smoothD = useSmooth ? buildSmoothSvgPath(road.points) : '';
                   const rW = road.width || 24;
+                  const roadOpacity = road.opacity ?? (isMapVisible ? 0.78 : 0.94);
+                  const fillColor = road.color || '#CBD5E1';
+                  const borderColor = road.borderColor || '#64748B';
                   const isSel =
                     selectedEntity?.type === 'road' && selectedEntity.id === road.id;
                   const midIdx = Math.floor((road.points.length - 1) / 2);
@@ -2500,6 +4058,37 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   const mp2 = road.points[midIdx + 1] || mp1;
                   const rMidX = (mp1.x + mp2.x) / 2;
                   const rMidY = (mp1.y + mp2.y) / 2;
+
+                  const renderRoadStroke = (
+                    stroke: string,
+                    strokeWidth: number,
+                    strokeOpacity?: number,
+                    dashArray?: string
+                  ) =>
+                    useSmooth ? (
+                      <path
+                        d={smoothD}
+                        fill="none"
+                        stroke={stroke}
+                        strokeWidth={strokeWidth}
+                        strokeOpacity={strokeOpacity}
+                        strokeDasharray={dashArray}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    ) : (
+                      <polyline
+                        points={ptsAttr}
+                        fill="none"
+                        stroke={stroke}
+                        strokeWidth={strokeWidth}
+                        strokeOpacity={strokeOpacity}
+                        strokeDasharray={dashArray}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    );
+
                   return (
                     <g
                       key={road.id}
@@ -2510,52 +4099,12 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                       }}
                       className="cursor-pointer"
                     >
-                      <polyline
-                        points={ptsAttr}
-                        fill="none"
-                        stroke="transparent"
-                        strokeWidth={rW + 10}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      {isSel && (
-                        <polyline
-                          points={ptsAttr}
-                          fill="none"
-                          stroke="#F97316"
-                          strokeWidth={rW + 7}
-                          strokeOpacity="0.45"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      )}
-                      <polyline
-                        points={ptsAttr}
-                        fill="none"
-                        stroke="#94A3B8"
-                        strokeWidth={rW + 3}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <polyline
-                        points={ptsAttr}
-                        fill="none"
-                        stroke={road.color || '#F1F5F9'}
-                        strokeWidth={rW}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      {road.showCenterline !== false && (
-                        <polyline
-                          points={ptsAttr}
-                          fill="none"
-                          stroke="#CBD5E1"
-                          strokeWidth="1.2"
-                          strokeDasharray="9,7"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      )}
+                      {renderRoadStroke('transparent', rW + 12)}
+                      {isSel && renderRoadStroke('#F97316', rW + 7, 0.42)}
+                      {renderRoadStroke(borderColor, rW + 3, roadOpacity)}
+                      {renderRoadStroke(fillColor, rW, roadOpacity)}
+                      {road.showCenterline !== false &&
+                        renderRoadStroke('#F8FAFC', 1.3, Math.min(1, roadOpacity + 0.08), '9,7')}
                       {road.name && (
                         <text
                           x={rMidX}
@@ -2563,14 +4112,99 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           textAnchor="middle"
                           fontSize="8.5"
                           fontWeight="600"
-                          fill="#64748B"
+                          fill="#334155"
                         >
                           {road.name}
                         </text>
                       )}
+
+                      {/* Interactive Flexible Vertex & Midpoint Handles when Road is Selected */}
+                      {isSel && toolMode === 'select' && (
+                        <g>
+                          {road.points.slice(0, -1).map((pt, idx) => {
+                            const nextPt = road.points[idx + 1];
+                            if (Math.hypot(nextPt.x - pt.x, nextPt.y - pt.y) < 22) return null;
+                            const mx = (pt.x + nextPt.x) / 2;
+                            const my = (pt.y + nextPt.y) / 2;
+                            return (
+                              <g
+                                key={`mid-${idx}`}
+                                transform={`translate(${mx}, ${my})`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  insertRoadPointAfter(road.id, idx);
+                                }}
+                                className="cursor-pointer"
+                              >
+                                <circle
+                                  cx="0"
+                                  cy="0"
+                                  r="5"
+                                  fill="#FFFFFF"
+                                  stroke="#0284C7"
+                                  strokeWidth="1.2"
+                                />
+                                <line x1="-2.5" y1="0" x2="2.5" y2="0" stroke="#0284C7" strokeWidth="1.3" />
+                                <line x1="0" y1="-2.5" x2="0" y2="2.5" stroke="#0284C7" strokeWidth="1.3" />
+                              </g>
+                            );
+                          })}
+                          {road.points.map((pt, idx) => (
+                            <circle
+                              key={`vx-${idx}`}
+                              cx={pt.x}
+                              cy={pt.y}
+                              r="5.5"
+                              fill="#FFFFFF"
+                              stroke="#F97316"
+                              strokeWidth="2"
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                const svgPt = getSvgCoords(
+                                  e as unknown as React.PointerEvent<SVGSVGElement>
+                                );
+                                const draftPts = road.points.map((p) => ({ ...p }));
+                                draggingRoadDraftRef.current = {
+                                  roadId: road.id,
+                                  points: draftPts,
+                                };
+                                setDraggingRoadDraft({
+                                  roadId: road.id,
+                                  points: draftPts,
+                                });
+                                draggingRef.current = {
+                                  type: 'road-vertex',
+                                  id: road.id,
+                                  vertexIndex: idx,
+                                  offsetX: svgPt.x - pt.x,
+                                  offsetY: svgPt.y - pt.y,
+                                  hasSnapshot: false,
+                                };
+                              }}
+                              className="cursor-grab active:cursor-grabbing"
+                            />
+                          ))}
+                        </g>
+                      )}
                     </g>
                   );
                 })}
+
+                {/* Magnetic Auto-Snap Indicator while dragging a pole near a road */}
+                {snapPreviewPt && (
+                  <g transform={`translate(${snapPreviewPt.x}, ${snapPreviewPt.y})`} className="pointer-events-none">
+                    <circle
+                      cx="0"
+                      cy="0"
+                      r="14"
+                      fill="#0284C7"
+                      fillOpacity="0.18"
+                      stroke="#0284C7"
+                      strokeWidth="1.6"
+                      strokeDasharray="3,2"
+                    />
+                  </g>
+                )}
 
                 {/* Pending Road Path Preview */}
                 {pendingRoadPoints.length > 0 && (
@@ -2623,7 +4257,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 )}
 
                 {/* 1. Cables / Lines */}
-                {activeSheet.lines.map((line) => {
+                {sheetView.lines.map((line) => {
                   const color = WORK_STATUS_COLORS[line.workStatus];
                   const isSel =
                     selectedEntity?.type === 'line' && selectedEntity.id === line.id;
@@ -2706,7 +4340,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 })}
 
                 {/* 2. Stays (Topang Tarik & Topang Tekan) */}
-                {activeSheet.stays.map((stay) => {
+                {sheetView.stays.map((stay) => {
                   const color = WORK_STATUS_COLORS[stay.workStatus];
                   const isSel =
                     selectedEntity?.type === 'stay' && selectedEntity.id === stay.id;
@@ -2776,7 +4410,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 })}
 
                 {/* 3. Nodes (Tiang TM, Tiang TR, Gardu Cantol, Gardu Portal, Grounding, Callout) */}
-                {activeSheet.nodes.map((node) => {
+                {sheetView.nodes.map((node) => {
                   const color = WORK_STATUS_COLORS[node.workStatus];
                   const isSel =
                     selectedEntity?.type === 'node' && selectedEntity.id === node.id;
@@ -3720,22 +5354,39 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
                     <div>
                       <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Edit Bentangan Garis Jalan ({selectedRoad.name || selectedRoad.id})
+                        Edit Garis Jalan Abu-Abu Fleksibel ({selectedRoad.name || selectedRoad.id})
                       </h4>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Atur nama ruas jalan, lebar bentangan koridor, warna aspal, atau garis tengah.
+                        Seret titik oranye pada garis di kanvas untuk melengkungkan jalan, atau klik tanda (+) biru untuk menambah titik belok baru.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => deleteRoad(selectedRoad.id)}
-                      className="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Hapus Jalan
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isMapConnected && (
+                        <button
+                          type="button"
+                          onClick={() => void handleComputeRoadFromPolesRoute(selectedRoad.id)}
+                          disabled={isComputingRoadRoute}
+                          className="px-3 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        >
+                          {isComputingRoadRoute ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Route className="w-3.5 h-3.5" />
+                          )}
+                          Ikuti Jalur Jalan Peta
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => deleteRoad(selectedRoad.id)}
+                        className="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Hapus Jalan
+                      </button>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                         Nama Ruas Jalan
@@ -3754,12 +5405,12 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                       </label>
                       <input
                         type="number"
-                        min={8}
+                        min={6}
                         max={80}
                         value={selectedRoad.width || 24}
                         onChange={(e) =>
                           updateRoad(selectedRoad.id, {
-                            width: Math.max(8, Math.min(80, Number(e.target.value) || 24)),
+                            width: Math.max(6, Math.min(80, Number(e.target.value) || 24)),
                           })
                         }
                         className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
@@ -3767,14 +5418,66 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Warna Badan Jalan
+                        Kelenturan Garis
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateRoad(selectedRoad.id, {
+                            smoothCurve: !(selectedRoad.smoothCurve !== false),
+                          })
+                        }
+                        className={`w-full py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
+                          selectedRoad.smoothCurve !== false
+                            ? 'app-accent-soft'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                        }`}
+                      >
+                        {selectedRoad.smoothCurve !== false ? 'Kurva Halus' : 'Garis Lurus'}
+                      </button>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                        Opasitas ({Math.round((selectedRoad.opacity ?? 0.9) * 100)}%)
                       </label>
                       <input
-                        type="color"
-                        value={selectedRoad.color || '#F1F5F9'}
-                        onChange={(e) => updateRoad(selectedRoad.id, { color: e.target.value })}
-                        className="h-9 w-full rounded-xl border border-slate-200 cursor-pointer"
+                        type="range"
+                        min={25}
+                        max={100}
+                        step={5}
+                        value={Math.round((selectedRoad.opacity ?? 0.9) * 100)}
+                        onChange={(e) =>
+                          updateRoad(selectedRoad.id, { opacity: Number(e.target.value) / 100 })
+                        }
+                        className="w-full mt-2 cursor-pointer"
                       />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                        Warna Abu-Abu Jalan
+                      </label>
+                      <div className="flex items-center gap-1">
+                        {['#E2E8F0', '#CBD5E1', '#94A3B8', '#64748B'].map((shade) => (
+                          <button
+                            key={shade}
+                            type="button"
+                            onClick={() => updateRoad(selectedRoad.id, { color: shade })}
+                            className={`h-8 flex-1 rounded-lg border cursor-pointer ${
+                              (selectedRoad.color || '#CBD5E1').toUpperCase() === shade
+                                ? 'ring-2 ring-sky-500 border-white'
+                                : 'border-slate-300'
+                            }`}
+                            style={{ backgroundColor: shade }}
+                            title={`Pilih warna ${shade}`}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          value={selectedRoad.color || '#CBD5E1'}
+                          onChange={(e) => updateRoad(selectedRoad.id, { color: e.target.value })}
+                          className="h-8 w-8 rounded-lg border border-slate-200 cursor-pointer shrink-0"
+                        />
+                      </div>
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
@@ -3796,6 +5499,29 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         {selectedRoad.showCenterline !== false ? 'Tampil' : 'Sembunyikan'}
                       </button>
                     </div>
+                  </div>
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-slate-500 mr-1">
+                      Titik Belok ({selectedRoad.points.length}):
+                    </span>
+                    {selectedRoad.points.map((pt, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-mono text-slate-700 dark:text-slate-300"
+                      >
+                        #{idx + 1} ({pt.x},{pt.y})
+                        {selectedRoad.points.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => deleteRoadPointAt(selectedRoad.id, idx)}
+                            className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                            title="Hapus titik ini"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </span>
+                    ))}
                   </div>
                 </div>
               )}
@@ -4145,32 +5871,56 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                  Daftar Seluruh Jalur Kabel SUTM / SUTR ({activeSheet.lines.length} segmen)
+                  Daftar Seluruh Jalur Kabel SUTM / SUTR ({activeSheet.lines.length} segmen · Total{' '}
+                  {activeSheet.lines
+                    .reduce((acc, l) => acc + (l.lengthMeters || 0), 0)
+                    .toLocaleString('id-ID')}{' '}
+                  m)
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const n1 = activeSheet.nodes[0];
-                    const n2 = activeSheet.nodes[1];
-                    const newLine: AsbuiltLine = {
-                      id: `L-${Date.now().toString().slice(-5)}`,
-                      kind: 'sutm',
-                      workStatus: activeWorkStatus,
-                      fromNodeId: n1?.id,
-                      toNodeId: n2?.id,
-                      x1: n1 ? n1.x : 300,
-                      y1: n1 ? n1.y : 300,
-                      x2: n2 ? n2.x : 450,
-                      y2: n2 ? n2.y : 300,
-                      label: '',
-                    };
-                    commitSheet({ ...activeSheet, lines: [...activeSheet.lines, newLine] });
-                  }}
-                  className="app-accent-btn px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Tambah Kabel
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRecalculateAllLineSpans}
+                    className="px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Ruler className="w-3.5 h-3.5" />
+                    Hitung Jarak Antar Tiang Otomatis
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const n1 = activeSheet.nodes[0];
+                      const n2 = activeSheet.nodes[1];
+                      const autoM = computeLineSpanMeters(
+                        { x: n1 ? n1.x : 300, y: n1 ? n1.y : 300 },
+                        { x: n2 ? n2.x : 450, y: n2 ? n2.y : 300 },
+                        n1,
+                        n2,
+                        effectiveAnchor,
+                        activeSheet.canvasWidth,
+                        activeSheet.canvasHeight
+                      );
+                      const newLine: AsbuiltLine = {
+                        id: `L-${Date.now().toString().slice(-5)}`,
+                        kind: 'sutm',
+                        workStatus: activeWorkStatus,
+                        fromNodeId: n1?.id,
+                        toNodeId: n2?.id,
+                        x1: n1 ? n1.x : 300,
+                        y1: n1 ? n1.y : 300,
+                        x2: n2 ? n2.x : 450,
+                        y2: n2 ? n2.y : 300,
+                        label: '',
+                        ...(autoM ? { lengthMeters: autoM } : {}),
+                      };
+                      commitSheet({ ...activeSheet, lines: [...activeSheet.lines, newLine] });
+                    }}
+                    className="app-accent-btn px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah Kabel
+                  </button>
+                </div>
               </div>
               <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                 <table className="w-full text-xs text-left">
@@ -4287,21 +6037,36 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             </div>
           )}
 
-          {/* TAB 3b: Bentangan Garis Jalan */}
+          {/* TAB 3b: Bentangan Garis Jalan Abu-Abu Fleksibel */}
           {inspectorTab === 'roads' && (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                  Daftar Bentangan Garis Jalan ({(activeSheet.roads || []).length} ruas)
+                  Daftar Garis Jalan Abu-Abu Fleksibel ({(activeSheet.roads || []).length} ruas)
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
+                  {isMapConnected && (
+                    <button
+                      type="button"
+                      onClick={() => void handleComputeRoadFromPolesRoute()}
+                      disabled={isComputingRoadRoute}
+                      className="px-3 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      {isComputingRoadRoute ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Route className="w-3.5 h-3.5" />
+                      )}
+                      Garis Abu-Abu Ikuti Jalan Peta
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleGenerateRoadFromNodes}
                     className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer hover:bg-slate-50"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                    Buat Jalan dari Jalur Tiang
+                    Buat Garis Abu-Abu dari Jalur Tiang
                   </button>
                   <button
                     type="button"
@@ -4320,7 +6085,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
               {(activeSheet.roads || []).length === 0 ? (
                 <div className="p-6 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
-                  Belum ada bentangan garis jalan. Klik <strong>+ Garis Jalan</strong> di toolbar, gunakan tombol <strong>Buat Jalan dari Jalur Tiang</strong>, atau impor file <strong>KML / KMZ</strong>.
+                  Belum ada bentangan garis jalan abu-abu. Klik <strong>+ Garis Jalan</strong> di toolbar, gunakan tombol <strong>Garis Abu-Abu Ikuti Jalan Peta</strong>, atau impor file <strong>KML / KMZ</strong>.
                 </div>
               ) : (
                 <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
@@ -4329,6 +6094,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                       <tr>
                         <th className="px-3 py-2.5">Nama Ruas Jalan</th>
                         <th className="px-3 py-2.5">Titik Belok</th>
+                        <th className="px-3 py-2.5">Kurva Halus</th>
                         <th className="px-3 py-2.5">Lebar (px)</th>
                         <th className="px-3 py-2.5">Warna</th>
                         <th className="px-3 py-2.5">Garis Tengah</th>
@@ -4344,21 +6110,38 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                               value={road.name || ''}
                               onChange={(e) => updateRoad(road.id, { name: e.target.value })}
                               placeholder="Nama Jalan"
-                              className="w-44 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                              className="w-40 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
                             />
                           </td>
                           <td className="px-3 py-1.5 font-mono tabular-nums text-slate-600 dark:text-slate-300">
                             {road.points.length} titik
                           </td>
                           <td className="px-2 py-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateRoad(road.id, {
+                                  smoothCurve: !(road.smoothCurve !== false),
+                                })
+                              }
+                              className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                road.smoothCurve !== false
+                                  ? 'app-accent-soft'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-400'
+                              }`}
+                            >
+                              {road.smoothCurve !== false ? 'Fleksibel' : 'Lurus'}
+                            </button>
+                          </td>
+                          <td className="px-2 py-1.5">
                             <input
                               type="number"
-                              min={8}
+                              min={6}
                               max={80}
                               value={road.width || 24}
                               onChange={(e) =>
                                 updateRoad(road.id, {
-                                  width: Math.max(8, Math.min(80, Number(e.target.value) || 24)),
+                                  width: Math.max(6, Math.min(80, Number(e.target.value) || 24)),
                                 })
                               }
                               className="w-16 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
@@ -4367,7 +6150,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           <td className="px-2 py-1.5">
                             <input
                               type="color"
-                              value={road.color || '#F1F5F9'}
+                              value={road.color || '#CBD5E1'}
                               onChange={(e) => updateRoad(road.id, { color: e.target.value })}
                               className="h-7 w-10 rounded border border-slate-200 cursor-pointer"
                             />
@@ -4389,7 +6172,19 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                               {road.showCenterline !== false ? 'Ya' : 'Tidak'}
                             </button>
                           </td>
-                          <td className="px-2 py-1.5 text-right">
+                          <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedEntity({ type: 'road', id: road.id });
+                                setInspectorTab('selected');
+                                setToolMode('select');
+                              }}
+                              className="px-2 py-1 text-[11px] font-semibold text-sky-600 hover:bg-sky-50 rounded-lg cursor-pointer mr-1"
+                              title="Edit titik belok garis di kanvas"
+                            >
+                              Edit Titik
+                            </button>
                             <button
                               type="button"
                               onClick={() => deleteRoad(road.id)}

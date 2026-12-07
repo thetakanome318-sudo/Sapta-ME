@@ -509,6 +509,8 @@ export type AsbuiltCalloutStyle = 'kotak' | 'balon';
 export interface AsbuiltRoadPoint {
   x: number;
   y: number;
+  lat?: number;
+  lng?: number;
 }
 
 export interface AsbuiltRoadPath {
@@ -518,6 +520,19 @@ export interface AsbuiltRoadPath {
   width: number;
   showCenterline?: boolean;
   color?: string;
+  borderColor?: string;
+  smoothCurve?: boolean;
+  opacity?: number;
+}
+
+export interface AsbuiltMapGeoAnchor {
+  enabled: boolean;
+  showMap: boolean;
+  centerLat: number;
+  centerLng: number;
+  zoom: number;
+  mapTypeId?: 'roadmap' | 'satellite' | 'hybrid';
+  mapOpacity?: number;
 }
 
 export interface AsbuiltNode {
@@ -604,6 +619,7 @@ export interface AsbuiltDrawingSheet {
   canvasWidth: number;
   canvasHeight: number;
   defaultCalloutStyle?: AsbuiltCalloutStyle;
+  mapAnchor?: AsbuiltMapGeoAnchor;
   roads?: AsbuiltRoadPath[];
   nodes: AsbuiltNode[];
   lines: AsbuiltLine[];

@@ -397,6 +397,7 @@
         "canvasWidth": { "type": "number" },
         "canvasHeight": { "type": "number" },
         "defaultCalloutStyle": { "type": "string", "enum": ["kotak", "balon"] },
+        "mapAnchor": { "type": "object" },
         "roads": { "type": "array" },
         "nodes": { "type": "array" },
         "lines": { "type": "array" },
