@@ -41,6 +41,12 @@ export const BoqView: React.FC<BoqViewProps> = ({
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
   const [editingItem, setEditingItem] = useState<BoqItem | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const notify = (msg: string) => {
+    setStatusMessage(msg);
+    setTimeout(() => setStatusMessage(null), 3000);
+  };
 
   // Form State for Add
   const [formItemCode, setFormItemCode] = useState('');
@@ -137,6 +143,14 @@ export const BoqView: React.FC<BoqViewProps> = ({
 
   return (
     <div className="space-y-6 pb-12">
+      {/* Toast Notice */}
+      {statusMessage && (
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-3 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-bold">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{statusMessage}</span>
+        </div>
+      )}
+
       {/* Header Title Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -173,6 +187,20 @@ export const BoqView: React.FC<BoqViewProps> = ({
               <span>Live Paper Kertas Kerja</span>
             </button>
           </div>
+
+          {boqItems.length > 0 && (
+            <button
+              onClick={() => {
+                boqItems.forEach((i) => onDeleteBoqItem(i.id));
+                notify('Seluruh daftar item BOQ berhasil dihapus.');
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-rose-600/10 hover:bg-rose-600 text-rose-600 hover:text-white font-bold rounded-xl text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 border border-rose-600/20"
+              title="Hapus Semua Item BOQ"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Hapus Semua</span>
+            </button>
+          )}
 
           <button
             onClick={() => exportBoqPDF(boqItems, spbjList, selectedSpbjId)}
@@ -272,7 +300,6 @@ export const BoqView: React.FC<BoqViewProps> = ({
               <thead className="bg-[#002060] text-white uppercase font-bold text-[10px] tracking-wider">
                 <tr>
                   <th className="py-3 px-3">No</th>
-                  <th className="py-3 px-3">Kode</th>
                   <th className="py-3 px-3">Kategori & Uraian Pekerjaan</th>
                   <th className="py-3 px-3">Sat</th>
                   <th className="py-3 px-3 text-right">Vol Kontrak</th>
@@ -291,7 +318,6 @@ export const BoqView: React.FC<BoqViewProps> = ({
                   return (
                     <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-3 px-3 font-mono text-slate-500">{idx + 1}</td>
-                      <td className="py-3 px-3 font-mono font-bold text-amber-600 dark:text-amber-400">{item.itemCode}</td>
                       <td className="py-3 px-3">
                         <strong className="text-slate-900 dark:text-white block">{item.materialOrWork}</strong>
                         <span className="text-[10px] text-slate-500">{item.category}</span>
@@ -466,7 +492,6 @@ export const BoqView: React.FC<BoqViewProps> = ({
             <thead>
               <tr className="app-table-head text-white uppercase text-[11px] font-bold">
                 <th className="p-3.5 text-center">NO</th>
-                <th className="p-3.5">KODE</th>
                 <th className="p-3.5">KATEGORI & URAIAN PEKERJAAN</th>
                 <th className="p-3.5 text-center">SATUAN</th>
                 <th className="p-3.5 text-right">VOL KONTRAK</th>
@@ -481,7 +506,7 @@ export const BoqView: React.FC<BoqViewProps> = ({
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
               {filteredItems.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="p-8 text-center text-slate-500 dark:text-slate-400">
+                  <td colSpan={10} className="p-8 text-center text-slate-500 dark:text-slate-400">
                     Tidak ada data item BOQ yang cocok dengan filter.
                   </td>
                 </tr>
@@ -496,9 +521,6 @@ export const BoqView: React.FC<BoqViewProps> = ({
                   return (
                     <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                       <td className="p-3.5 text-center font-mono font-bold text-slate-500">{idx + 1}</td>
-                      <td className="p-3.5 font-mono font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap">
-                        {item.itemCode}
-                      </td>
                       <td className="p-3.5">
                         <span className="text-[10px] font-mono uppercase text-blue-600 dark:text-blue-400 block font-semibold">
                           {item.category} {spbj ? `· ${spbj.up3Name}` : ''}
@@ -551,11 +573,10 @@ export const BoqView: React.FC<BoqViewProps> = ({
 
                           <button
                             onClick={() => {
-                              if (window.confirm(`Hapus item BOQ "${item.materialOrWork}"?`)) {
-                                onDeleteBoqItem(item.id);
-                              }
+                              onDeleteBoqItem(item.id);
+                              notify(`Item BOQ "${item.materialOrWork}" dihapus.`);
                             }}
-                            className="p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 rounded-lg transition-colors"
+                            className="p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 rounded-lg transition-colors cursor-pointer"
                             title="Hapus Item"
                           >
                             <Trash2 className="w-4 h-4" />
