@@ -229,6 +229,18 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
   onDeleteItem,
   onBulkDeleteItems,
 }) => {
+  const [reports, setReports] = useState<Array<{ id: string; title: string }>>(() => {
+    try {
+      const cached = localStorage.getItem('sm_opm_reports_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return [{ id: 'rep-default', title: 'Laporan 1' }];
+  });
+  const [activeReportId, setActiveReportId] = useState<string>(() => reports[0]?.id || 'rep-default');
+
   const [reportTitle, setReportTitle] = useState('LAPORAN OPERASIONAL');
   const [viewMode, setViewMode] = useState<'table' | 'live-paper'>('table');
   const [groupByPekerjaan, setGroupByPekerjaan] = useState<boolean>(true);
@@ -287,10 +299,47 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
     setConfirmBulkDelete(false);
   }, [currentUser?.id]);
 
-  // Strict per-user visibility: only items belonging to the logged-in user
+  useEffect(() => {
+    try {
+      localStorage.setItem('sm_opm_reports_v1', JSON.stringify(reports));
+    } catch {}
+  }, [reports]);
+
+  const handleCreateNewReport = () => {
+    const nextNum = reports.length + 1;
+    const newId = `rep-${Date.now()}`;
+    const newTitle = `Laporan ${nextNum}`;
+    setReports(prev => [...prev, { id: newId, title: newTitle }]);
+    setActiveReportId(newId);
+    setReportTitle(newTitle.toUpperCase());
+    notify(`Berhasil membuat ${newTitle} baru (data masih kosong).`);
+  };
+
+  const handleDeleteReport = (repId: string, title: string) => {
+    if (reports.length <= 1) {
+      notify('Minimal harus ada 1 laporan.');
+      return;
+    }
+    if (window.confirm(`Hapus "${title}"? Semua transaksi di laporan ini akan dihapus dari pandangan.`)) {
+      const remaining = reports.filter(r => r.id !== repId);
+      setReports(remaining);
+      if (activeReportId === repId) {
+        setActiveReportId(remaining[0].id);
+        setReportTitle(remaining[0].title.toUpperCase());
+      }
+      notify(`Laporan ${title} dihapus.`);
+    }
+  };
+
+  // Strict per-user & per-report visibility
   const userScopedItems = useMemo(
-    () => items.filter((item) => isOperationalItemVisibleToUser(item, currentUser)),
-    [items, currentUser]
+    () =>
+      items.filter((item) => {
+        const isVisibleUser = isOperationalItemVisibleToUser(item, currentUser);
+        const itemRepId = item.reportId || 'rep-default';
+        return isVisibleUser && itemRepId === activeReportId;
+      }),
+    [items, currentUser, activeReportId]
   );
 
   const pekerjaanOptions = useMemo(() => {
@@ -494,6 +543,7 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
 
     const trimmedPekerjaan = pekerjaan.trim().slice(0, 200);
     const payload: Omit<OperationalPmItem, 'id'> = {
+      reportId: activeReportId,
       date,
       description: description.trim().slice(0, 500),
       type: txType,
@@ -1047,6 +1097,67 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Report Tabs Bar (Laporan 1, Laporan 2, dll. dengan data kosong) */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3 print:hidden">
+        <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
+          <span className="text-xs font-bold text-slate-700 dark:text-slate-300 shrink-0">Daftar Laporan:</span>
+          {reports.map((rep) => {
+            const isActive = rep.id === activeReportId;
+            const repItemCount = items.filter(
+              (i) =>
+                isOperationalItemVisibleToUser(i, currentUser) &&
+                (i.reportId || 'rep-default') === rep.id
+            ).length;
+            return (
+              <div key={rep.id} className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveReportId(rep.id);
+                    setReportTitle(rep.title.toUpperCase());
+                  }}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                    isActive
+                      ? 'bg-amber-400 text-slate-950 shadow-md ring-2 ring-amber-400/50'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <span>{rep.title}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                      isActive
+                        ? 'bg-slate-950 text-white'
+                        : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {repItemCount} tx
+                  </span>
+                </button>
+                {reports.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteReport(rep.id, rep.title)}
+                    className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg transition-colors cursor-pointer"
+                    title={`Hapus ${rep.title}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleCreateNewReport}
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-slate-950 hover:bg-slate-900 text-cyan-400 border border-cyan-500/40 font-bold rounded-xl text-xs shadow-md transition-all cursor-pointer whitespace-nowrap"
+        >
+          <Plus className="w-4 h-4" />
+          <span>+ Buat Laporan Baru (Data Kosong)</span>
+        </button>
       </div>
 
       {viewMode === 'live-paper' ? (

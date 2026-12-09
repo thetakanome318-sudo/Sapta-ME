@@ -281,6 +281,7 @@ export interface BopItem {
 
 export interface OperationalPmItem {
   id: string;
+  reportId?: string; // ID of the operational report (e.g. rep-1, rep-2)
   date: string; // YYYY-MM-DD
   description: string; // Uraian
   type: 'Debet' | 'Kredit';
