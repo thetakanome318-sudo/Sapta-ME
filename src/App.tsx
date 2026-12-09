@@ -38,6 +38,7 @@ import {
   deleteBoqItem,
   subscribeMandors,
   upsertMandor,
+  deleteMandor,
   subscribeCompanyVehicles,
   upsertCompanyVehicle,
   subscribeLeaseVehicles,
@@ -1409,6 +1410,16 @@ export default function App() {
     upsertMandor(newMandor);
   };
 
+  const handleUpdateMandor = (updatedMandor: Mandor) => {
+    setMandors((prev) => prev.map((m) => (m.id === updatedMandor.id ? updatedMandor : m)));
+    upsertMandor(updatedMandor);
+  };
+
+  const handleDeleteMandor = (mandorId: string) => {
+    setMandors((prev) => prev.filter((m) => m.id !== mandorId));
+    deleteMandor(mandorId);
+  };
+
   const handleUpdateMandorLocation = (mandorId: string, newLocation: string) => {
     const target = mandors.find((m) => m.id === mandorId);
     if (target) {
@@ -1746,6 +1757,8 @@ export default function App() {
               projects={projects}
               spbjList={spbjContracts}
               onAddMandor={handleAddMandor}
+              onUpdateMandor={handleUpdateMandor}
+              onDeleteMandor={handleDeleteMandor}
               onUpdateMandorLocation={handleUpdateMandorLocation}
               manpowerRecords={manpowerRecords}
               onAddManpower={handleAddManpower}

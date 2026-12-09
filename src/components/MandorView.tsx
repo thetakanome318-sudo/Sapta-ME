@@ -29,6 +29,8 @@ interface MandorViewProps {
   projects: Project[];
   spbjList: SpbjContract[];
   onAddMandor: (newMandor: Mandor) => void;
+  onUpdateMandor?: (updatedMandor: Mandor) => void;
+  onDeleteMandor?: (mandorId: string) => void;
   onUpdateMandorLocation: (mandorId: string, newLocation: string, newProjectName?: string) => void;
   manpowerRecords?: ManpowerRecord[];
   onAddManpower?: (manpower: Omit<ManpowerRecord, 'id'>) => void;
@@ -42,6 +44,8 @@ export const MandorView: React.FC<MandorViewProps> = ({
   projects,
   spbjList,
   onAddMandor,
+  onUpdateMandor,
+  onDeleteMandor,
   onUpdateMandorLocation,
   manpowerRecords = [],
   onAddManpower,
@@ -86,6 +90,24 @@ export const MandorView: React.FC<MandorViewProps> = ({
   const [editingMandor, setEditingMandor] = useState<Mandor | null>(null);
   const [editLocationInput, setEditLocationInput] = useState('');
   const [newLocInput, setNewLocInput] = useState('');
+
+  // Full Edit Mandor Modal State & Delete Confirm
+  const [editingMandorRecord, setEditingMandorRecord] = useState<Mandor | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editKtpPhotoUrl, setEditKtpPhotoUrl] = useState('');
+  const [editSelectedSpbjId, setEditSelectedSpbjId] = useState('');
+  const [editWorkLocation, setEditWorkLocation] = useState('');
+  const [editSubcontractorTeam, setEditSubcontractorTeam] = useState('');
+  const [editSpecialization, setEditSpecialization] = useState('');
+  const [editStatus, setEditStatus] = useState<Mandor['status']>('Aktif On-Site');
+  const [editNotes, setEditNotes] = useState('');
+  const [editLocationsList, setEditLocationsList] = useState<MandorLocation[]>([]);
+  const [editTempLocName, setEditTempLocName] = useState('');
+  const [editManpowerList, setEditManpowerList] = useState<Manpower[]>([]);
+  const [editTempMpName, setEditTempMpName] = useState('');
+  const [editTempMpKtp, setEditTempMpKtp] = useState('');
+  const [confirmDeleteMandorId, setConfirmDeleteMandorId] = useState<string | null>(null);
 
   // KTP Modal Preview State
   const [previewKtpUrl, setPreviewKtpUrl] = useState<string | null>(null);
@@ -202,6 +224,21 @@ export const MandorView: React.FC<MandorViewProps> = ({
     if (!editingMandor || !editLocationInput.trim()) return;
 
     const updatedLocations = editingMandor.locations ? [...editingMandor.locations] : [];
+    if (updatedLocations.length > 0) {
+      updatedLocations[0] = {
+        ...updatedLocations[0],
+        locationName: editLocationInput.trim(),
+      };
+    } else {
+      updatedLocations.push({
+        id: `LOC-PRM-${Date.now()}`,
+        locationName: editLocationInput.trim(),
+        projectName: editingMandor.projectName,
+        status: 'Aktif',
+        date: new Date().toISOString().slice(0, 10),
+      });
+    }
+
     if (newLocInput.trim()) {
       updatedLocations.push({
         id: `LOC-${Date.now()}`,
@@ -211,12 +248,99 @@ export const MandorView: React.FC<MandorViewProps> = ({
       });
     }
 
-    onUpdateMandorLocation(editingMandor.id, editLocationInput.trim());
-    editingMandor.locations = updatedLocations;
+    if (onUpdateMandor) {
+      onUpdateMandor({
+        ...editingMandor,
+        workLocation: editLocationInput.trim(),
+        locations: updatedLocations,
+      });
+    } else {
+      onUpdateMandorLocation(editingMandor.id, editLocationInput.trim());
+    }
 
     setEditingMandor(null);
     setEditLocationInput('');
     setNewLocInput('');
+  };
+
+  const openEditMandorModal = (m: Mandor) => {
+    setConfirmDeleteMandorId(null);
+    setEditingMandorRecord(m);
+    setEditName(m.name || '');
+    setEditPhone(m.phone && m.phone !== '-' ? m.phone : '');
+    setEditKtpPhotoUrl(m.ktpPhotoUrl || '');
+    const matchedSpbj = spbjList.find(
+      (s) => s.id === m.projectId || (m.projectName && s.projectName === m.projectName)
+    );
+    setEditSelectedSpbjId(matchedSpbj?.id || '');
+    setEditWorkLocation(m.workLocation && m.workLocation !== '-' ? m.workLocation : '');
+    setEditSubcontractorTeam(m.subcontractorTeam || '');
+    setEditSpecialization(m.specialization || '');
+    setEditStatus(m.status || 'Aktif On-Site');
+    setEditNotes(m.notes && m.notes !== '-' ? m.notes : '');
+    setEditLocationsList(m.locations ? m.locations.slice(1) : []);
+    setEditTempLocName('');
+    setEditManpowerList(m.manpowerList ? [...m.manpowerList] : []);
+    setEditTempMpName('');
+    setEditTempMpKtp('');
+  };
+
+  const handleSaveEditMandor = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMandorRecord || !editName.trim()) return;
+
+    const selectedSpbj = editSelectedSpbjId
+      ? spbjList.find((s) => s.id === editSelectedSpbjId)
+      : undefined;
+    const matchingProj = selectedSpbj
+      ? projects.find((p) => p.name === selectedSpbj.projectName)
+      : undefined;
+
+    const trimmedWorkLocation = editWorkLocation.trim();
+    const updatedLocations: MandorLocation[] = [
+      ...(trimmedWorkLocation
+        ? [
+            {
+              id: editingMandorRecord.locations?.[0]?.id || `LOC-PRM-${Date.now()}`,
+              locationName: trimmedWorkLocation,
+              projectName: selectedSpbj?.projectName || '-',
+              status: 'Aktif' as const,
+              date: editingMandorRecord.locations?.[0]?.date || new Date().toISOString().slice(0, 10),
+            },
+          ]
+        : []),
+      ...editLocationsList,
+    ];
+
+    const updatedRecord: Mandor = {
+      ...editingMandorRecord,
+      name: editName.trim(),
+      phone: editPhone.trim() || '-',
+      projectId: matchingProj?.id || selectedSpbj?.id || '',
+      projectName: selectedSpbj?.projectName || '-',
+      workLocation: trimmedWorkLocation || editLocationsList[0]?.locationName || '-',
+      subcontractorTeam: editSubcontractorTeam.trim() || 'Tim Subkontraktor SMK ME',
+      workerCount:
+        editManpowerList.length > 0
+          ? editManpowerList.length
+          : editingMandorRecord.workerCount || 0,
+      status: editStatus,
+      specialization: editSpecialization.trim() || 'Teknisi Mekanikal Elektrikal',
+      notes: editNotes.trim() || '-',
+      manpowerList: editManpowerList.length > 0 ? editManpowerList : undefined,
+      ktpPhotoUrl:
+        editKtpPhotoUrl.trim() ||
+        'https://images.unsplash.com/photo-1544717305-2782549b5136?w=400&auto=format&fit=crop&q=80',
+      locations: updatedLocations.length > 0 ? updatedLocations : undefined,
+    };
+
+    if (onUpdateMandor) {
+      onUpdateMandor(updatedRecord);
+    } else if (trimmedWorkLocation) {
+      onUpdateMandorLocation(updatedRecord.id, trimmedWorkLocation, updatedRecord.projectName);
+    }
+
+    setEditingMandorRecord(null);
   };
 
   // Filter Mandors with multiple locations (>= 2 locations)
@@ -774,16 +898,65 @@ export const MandorView: React.FC<MandorViewProps> = ({
                             {m.status}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-right">
-                          <button
-                            onClick={() => {
-                              setEditingMandor(m);
-                              setEditLocationInput(m.workLocation);
-                            }}
-                            className="px-2.5 py-1 text-xs font-bold text-amber-600 dark:text-amber-400 bg-slate-100 dark:bg-slate-800 hover:bg-amber-400 hover:text-slate-950 rounded-lg transition-colors border border-slate-200 dark:border-slate-700"
-                          >
-                            + Lokasi
-                          </button>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMandor(m);
+                                setEditLocationInput(m.workLocation);
+                              }}
+                              className="px-2.5 py-1 text-xs font-bold text-amber-600 dark:text-amber-400 bg-slate-100 dark:bg-slate-800 hover:bg-amber-400 hover:text-slate-950 rounded-lg transition-colors border border-slate-200 dark:border-slate-700 cursor-pointer"
+                              title="Tambah lokasi kerja mandor"
+                            >
+                              + Lokasi
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => openEditMandorModal(m)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-blue-600 dark:text-blue-400 bg-blue-500/10 hover:bg-blue-500/20 rounded-lg transition-colors border border-blue-500/30 cursor-pointer"
+                              title="Edit data mandor"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </button>
+
+                            {onDeleteMandor && (
+                              confirmDeleteMandorId === m.id ? (
+                                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/40 text-xs">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onDeleteMandor(m.id);
+                                      setConfirmDeleteMandorId(null);
+                                    }}
+                                    className="font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                                  >
+                                    Ya
+                                  </button>
+                                  <span className="text-slate-400">|</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteMandorId(null)}
+                                    className="font-medium text-slate-500 dark:text-slate-300 hover:underline cursor-pointer"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteMandorId(m.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-500/10 hover:bg-rose-500/20 rounded-lg transition-colors border border-rose-500/30 cursor-pointer"
+                                  title="Hapus data mandor"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Hapus</span>
+                                </button>
+                              )
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -965,6 +1138,301 @@ export const MandorView: React.FC<MandorViewProps> = ({
                 Simpan Perubahan
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Edit Data Mandor Modal */}
+      {editingMandorRecord && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-3xl w-full p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5 my-8 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <Edit3 className="w-5 h-5 text-blue-500" />
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Edit Data Mandor Pekerjaan
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingMandorRecord(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditMandor} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Nama Lengkap Mandor <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    placeholder="misal: Bapak Karmin Suhartono"
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Status Mandor
+                  </label>
+                  <select
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value as Mandor['status'])}
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    <option value="Aktif On-Site">Aktif On-Site</option>
+                    <option value="Off / Standby">Off / Standby</option>
+                    <option value="Pindah Lokasi">Pindah Lokasi</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Nomor Telepon / WhatsApp
+                  </label>
+                  <input
+                    type="text"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    placeholder="misal: +62 812-9900-1122"
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Foto KTP Mandor (Link URL)
+                  </label>
+                  <input
+                    type="text"
+                    value={editKtpPhotoUrl}
+                    onChange={(e) => setEditKtpPhotoUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Pilih Nama Pekerjaan / SPBJ (Opsional)
+                  </label>
+                  <select
+                    value={editSelectedSpbjId}
+                    onChange={(e) => setEditSelectedSpbjId(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    <option value="">-- Opsional / Tanpa SPBJ --</option>
+                    {spbjList.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.id} · {s.spbjNumber} ({s.up3Name} - {s.projectName})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Lokasi Pekerjaan Utama (Site 1) (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={editWorkLocation}
+                    onChange={(e) => setEditWorkLocation(e.target.value)}
+                    placeholder="misal: Terminal 3 Substation B-02"
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+
+              {/* Multi-Site Lokasi Tambahan */}
+              <div className="bg-slate-50 dark:bg-slate-950 p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 space-y-2.5">
+                <label className="block font-bold text-slate-900 dark:text-white">
+                  Tambahan Lokasi / Site Lain (Opsional)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="misal: Gardu Hub Sektor 7 (Site 2)..."
+                    value={editTempLocName}
+                    onChange={(e) => setEditTempLocName(e.target.value)}
+                    className="flex-1 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!editTempLocName.trim()) return;
+                      setEditLocationsList([
+                        ...editLocationsList,
+                        {
+                          id: `LOC-${Date.now().toString().slice(-4)}`,
+                          locationName: editTempLocName.trim(),
+                          status: 'Aktif',
+                          date: new Date().toISOString().slice(0, 10),
+                        },
+                      ]);
+                      setEditTempLocName('');
+                    }}
+                    className="px-3.5 py-2 bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold rounded-xl cursor-pointer"
+                  >
+                    Tambah
+                  </button>
+                </div>
+                {editLocationsList.length > 0 && (
+                  <div className="space-y-1">
+                    {editLocationsList.map((loc, i) => (
+                      <div
+                        key={loc.id || i}
+                        className="flex items-center justify-between bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800"
+                      >
+                        <span className="text-slate-800 dark:text-slate-200 font-medium">
+                          Site #{i + 2}: {loc.locationName}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditLocationsList(editLocationsList.filter((_, idx) => idx !== i))
+                          }
+                          className="text-rose-500 hover:text-rose-600 p-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Daftar Anggota Tim / Manpower */}
+              <div className="bg-slate-50 dark:bg-slate-950 p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 space-y-2.5">
+                <label className="block font-bold text-slate-900 dark:text-white">
+                  Daftar Anggota Tim / Manpower (Opsional)
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <input
+                    type="text"
+                    placeholder="Nama Manpower"
+                    value={editTempMpName}
+                    onChange={(e) => setEditTempMpName(e.target.value)}
+                    className="sm:col-span-5 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Nomor KTP (Opsional)"
+                    value={editTempMpKtp}
+                    onChange={(e) => setEditTempMpKtp(e.target.value)}
+                    className="sm:col-span-5 px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!editTempMpName.trim()) return;
+                      setEditManpowerList([
+                        ...editManpowerList,
+                        {
+                          name: editTempMpName.trim(),
+                          ktpNumber: editTempMpKtp.trim() || '-',
+                        },
+                      ]);
+                      setEditTempMpName('');
+                      setEditTempMpKtp('');
+                    }}
+                    className="sm:col-span-2 py-2 bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold rounded-xl cursor-pointer"
+                  >
+                    Tambah
+                  </button>
+                </div>
+                {editManpowerList.length > 0 && (
+                  <div className="space-y-1">
+                    {editManpowerList.map((mp, i) => (
+                      <div
+                        key={i}
+                        className="flex items-center justify-between bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800"
+                      >
+                        <span className="text-slate-800 dark:text-slate-200">
+                          {mp.name} <span className="text-slate-400 font-mono">({mp.ktpNumber})</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditManpowerList(editManpowerList.filter((_, idx) => idx !== i))
+                          }
+                          className="text-rose-500 hover:text-rose-600 p-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Nama Tim / Sub-Kontraktor
+                  </label>
+                  <input
+                    type="text"
+                    value={editSubcontractorTeam}
+                    onChange={(e) => setEditSubcontractorTeam(e.target.value)}
+                    placeholder="misal: Tim Subkon High Voltage SMK"
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Spesialisasi Mandor
+                  </label>
+                  <input
+                    type="text"
+                    value={editSpecialization}
+                    onChange={(e) => setEditSpecialization(e.target.value)}
+                    placeholder="misal: Trafo 20kV & Cable Tray"
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Catatan Penugasan
+                </label>
+                <textarea
+                  rows={2}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder="misal: Penanggung jawab terminasi busduct dan pengawasan JSA K3..."
+                  className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingMandorRecord(null)}
+                  className="px-4 py-2 text-slate-600 dark:text-slate-400 font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-xl shadow-sm cursor-pointer"
+                >
+                  Simpan Perubahan
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

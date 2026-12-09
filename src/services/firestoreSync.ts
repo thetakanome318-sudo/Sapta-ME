@@ -218,26 +218,48 @@ export async function deleteBoqItem(id: string) {
 }
 
 // 3. Mandors
+const MANDORS_SEEDED_KEY = 'sm_mandors_seeded_v1';
+
 export function subscribeMandors(callback: (data: Mandor[]) => void) {
   const path = 'mandors';
   return onSnapshot(
     collection(db, path),
     async (snapshot) => {
       if (snapshot.empty) {
+        let alreadySeeded = false;
         try {
-          const batch = writeBatch(db);
-          INITIAL_MANDORS.forEach((item) => {
-            batch.set(doc(db, path, item.id), cleanData(item));
-          });
-          await batch.commit();
-        } catch (err) {
-          console.error('Seed Mandor failed:', err);
+          alreadySeeded = localStorage.getItem(MANDORS_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
         }
-      } else {
-        const items: Mandor[] = [];
-        snapshot.forEach((docSnap) => items.push(docSnap.data() as Mandor));
-        callback(items);
+
+        if (!alreadySeeded) {
+          try {
+            localStorage.setItem(MANDORS_SEEDED_KEY, '1');
+            const batch = writeBatch(db);
+            INITIAL_MANDORS.forEach((item) => {
+              batch.set(doc(db, path, item.id), cleanData(item));
+            });
+            await batch.commit();
+            callback(INITIAL_MANDORS);
+            return;
+          } catch (err) {
+            console.error('Seed Mandor failed:', err);
+          }
+        }
+
+        callback([]);
+        return;
       }
+
+      try {
+        localStorage.setItem(MANDORS_SEEDED_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      const items: Mandor[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as Mandor));
+      callback(items);
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path)
   );
@@ -249,6 +271,15 @@ export async function upsertMandor(item: Mandor) {
     await setDoc(doc(db, path, item.id), cleanData(item));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${path}/${item.id}`);
+  }
+}
+
+export async function deleteMandor(id: string) {
+  const path = 'mandors';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
   }
 }
 
