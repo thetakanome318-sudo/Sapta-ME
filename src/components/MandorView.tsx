@@ -65,11 +65,11 @@ export const MandorView: React.FC<MandorViewProps> = ({
   // Form State for Mandor Input
   const [mandorName, setMandorName] = useState('');
   const [mandorPhone, setMandorPhone] = useState('');
-  const [selectedSpbjId, setSelectedSpbjId] = useState(spbjList[0]?.id || '');
+  const [selectedSpbjId, setSelectedSpbjId] = useState('');
   const [workLocation, setWorkLocation] = useState('');
   const [subcontractorTeam, setSubcontractorTeam] = useState('');
   const [workerCount, setWorkerCount] = useState<number>(0);
-  const [specialization, setSpecialization] = useState('Teknisi & Cable Tray');
+  const [specialization, setSpecialization] = useState('');
   const [notes, setNotes] = useState('');
   const [ktpPhotoUrl, setKtpPhotoUrl] = useState('');
 
@@ -92,19 +92,19 @@ export const MandorView: React.FC<MandorViewProps> = ({
 
   const filteredMandors = mandors.filter((m) => {
     const matchesSearch =
-      m.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      m.workLocation.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      m.subcontractorTeam.toLowerCase().includes(searchQuery.toLowerCase());
+      (m.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (m.workLocation || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (m.subcontractorTeam || '').toLowerCase().includes(searchQuery.toLowerCase());
 
     const matchesProject = projectFilter === 'all' || m.projectId === projectFilter;
     return matchesSearch && matchesProject;
   });
 
   const handleAddManpower = () => {
-    if (!tempManpowerName.trim() || !tempManpowerKtp.trim()) return;
+    if (!tempManpowerName.trim()) return;
     const newItem: Manpower = {
       name: tempManpowerName.trim(),
-      ktpNumber: tempManpowerKtp.trim()
+      ktpNumber: tempManpowerKtp.trim() || '-'
     };
     setManpowerList([...manpowerList, newItem]);
     setWorkerCount(manpowerList.length + 1);
@@ -139,38 +139,46 @@ export const MandorView: React.FC<MandorViewProps> = ({
 
   const handleSubmitMandor = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!mandorName.trim() || !workLocation.trim()) return;
+    if (!mandorName.trim()) return;
 
-    const selectedSpbj = spbjList.find(s => s.id === selectedSpbjId);
-    const matchingProj = projects.find(p => p.name === selectedSpbj?.projectName);
+    const selectedSpbj = selectedSpbjId
+      ? spbjList.find((s) => s.id === selectedSpbjId)
+      : undefined;
+    const matchingProj = selectedSpbj
+      ? projects.find((p) => p.name === selectedSpbj.projectName)
+      : undefined;
 
-    // Default primary location + any additional locations in locationsList
+    const trimmedWorkLocation = workLocation.trim();
     const initialLocations: MandorLocation[] = [
-      {
-        id: `LOC-PRM-${Date.now()}`,
-        locationName: workLocation.trim(),
-        projectName: selectedSpbj?.projectName || 'Proyek Utama',
-        status: 'Aktif',
-        date: new Date().toISOString().slice(0, 10),
-      },
-      ...locationsList
+      ...(trimmedWorkLocation
+        ? [
+            {
+              id: `LOC-PRM-${Date.now()}`,
+              locationName: trimmedWorkLocation,
+              projectName: selectedSpbj?.projectName || '-',
+              status: 'Aktif' as const,
+              date: new Date().toISOString().slice(0, 10),
+            },
+          ]
+        : []),
+      ...locationsList,
     ];
 
     const newMandorRecord: Mandor = {
       id: `MND-${Date.now().toString().slice(-4)}`,
       name: mandorName.trim(),
-      phone: mandorPhone.trim() || '+62 812-0000-0000',
-      projectId: matchingProj?.id || projects[0]?.id || 'N/A',
-      projectName: selectedSpbj?.projectName || 'Proyek ME',
-      workLocation: workLocation.trim(),
+      phone: mandorPhone.trim() || '-',
+      projectId: matchingProj?.id || selectedSpbj?.id || '',
+      projectName: selectedSpbj?.projectName || '-',
+      workLocation: trimmedWorkLocation || locationsList[0]?.locationName || '-',
       subcontractorTeam: subcontractorTeam.trim() || 'Tim Subkontraktor SMK ME',
       workerCount: manpowerList.length || Number(workerCount) || 0,
       status: 'Aktif On-Site',
-      specialization: specialization || 'Teknisi Mekanikal Elektrikal',
-      notes: notes.trim() || 'Mandor penanggung jawab lokasi pekerjaan.',
+      specialization: specialization.trim() || 'Teknisi Mekanikal Elektrikal',
+      notes: notes.trim() || '-',
       manpowerList: manpowerList.length > 0 ? manpowerList : undefined,
       ktpPhotoUrl: ktpPhotoUrl.trim() || 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=400&auto=format&fit=crop&q=80',
-      locations: initialLocations,
+      locations: initialLocations.length > 0 ? initialLocations : undefined,
     };
 
     onAddMandor(newMandorRecord);
@@ -178,8 +186,10 @@ export const MandorView: React.FC<MandorViewProps> = ({
     // Reset Form
     setMandorName('');
     setMandorPhone('');
+    setSelectedSpbjId('');
     setWorkLocation('');
     setSubcontractorTeam('');
+    setSpecialization('');
     setNotes('');
     setManpowerList([]);
     setLocationsList([]);
@@ -363,7 +373,7 @@ export const MandorView: React.FC<MandorViewProps> = ({
               </label>
               <div className="flex gap-2">
                 <input
-                  type="url"
+                  type="text"
                   placeholder="https://images.unsplash.com/... (atau biarkan default)"
                   value={ktpPhotoUrl}
                   onChange={(e) => setKtpPhotoUrl(e.target.value)}
@@ -386,10 +396,10 @@ export const MandorView: React.FC<MandorViewProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* SPBJ / Nama Pekerjaan */}
+              {/* SPBJ / Nama Pekerjaan (Opsional) */}
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Pilih Nama Pekerjaan / SPBJ <span className="text-rose-500">*</span>
+                  Pilih Nama Pekerjaan / SPBJ (Opsional)
                 </label>
                 <div className="relative">
                   <FileText className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -398,6 +408,7 @@ export const MandorView: React.FC<MandorViewProps> = ({
                     onChange={(e) => setSelectedSpbjId(e.target.value)}
                     className="w-full pl-10 pr-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500 appearance-none"
                   >
+                    <option value="">-- Opsional / Tanpa SPBJ --</option>
                     {spbjList.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.id} · {s.spbjNumber} ({s.up3Name} - {s.projectName})
@@ -407,14 +418,13 @@ export const MandorView: React.FC<MandorViewProps> = ({
                 </div>
               </div>
 
-              {/* Detail Lokasi Pekerjaan Utama */}
+              {/* Detail Lokasi Pekerjaan Utama (Opsional) */}
               <div>
                 <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Lokasi Pekerjaan Utama (Site 1) <span className="text-rose-500">*</span>
+                  Lokasi Pekerjaan Utama (Site 1) (Opsional)
                 </label>
                 <input
                   type="text"
-                  required
                   placeholder="misal: Terminal 3 Substation B-02"
                   value={workLocation}
                   onChange={(e) => setWorkLocation(e.target.value)}

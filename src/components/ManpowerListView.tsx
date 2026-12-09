@@ -126,8 +126,8 @@ export const ManpowerListView: React.FC<ManpowerListViewProps> = ({
     setFormName('');
     setFormKtpNumber('');
     setFormKtpPhotoUrl('');
-    setFormMandorId(mandors.length > 0 ? mandors[0].id : '');
-    setFormSpbjId(spbjList.length > 0 ? spbjList[0].id : '');
+    setFormMandorId('');
+    setFormSpbjId('');
     setFormRole(ROLE_OPTIONS[0]);
     setFormPhone('');
     setFormAddress('');
@@ -141,8 +141,8 @@ export const ManpowerListView: React.FC<ManpowerListViewProps> = ({
     setFormName(item.name);
     setFormKtpNumber(item.ktpNumber || '');
     setFormKtpPhotoUrl(item.ktpPhotoUrl || '');
-    setFormMandorId(item.mandorId || (mandors.length > 0 ? mandors[0].id : ''));
-    setFormSpbjId(item.spbjId || (spbjList.length > 0 ? spbjList[0].id : ''));
+    setFormMandorId(item.mandorId || '');
+    setFormSpbjId(item.spbjId || '');
     setFormRole(item.role);
     setFormPhone(item.phone || '');
     setFormAddress(item.address || '');
