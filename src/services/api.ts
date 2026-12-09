@@ -114,7 +114,7 @@ export async function sendAiBotPromptApi(params: {
 
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.success) {
-    throw new Error(result.error || 'Gagal memproses permintaan AI Bot.');
+    throw new Error(result.error || 'Gagal memproses permintaan JOJO.');
   }
 
   return {
@@ -124,5 +124,35 @@ export async function sendAiBotPromptApi(params: {
     modelContent: result.modelContent || null,
     groundingSources: Array.isArray(result.groundingSources) ? result.groundingSources : [],
   };
+}
+
+export async function transcribeAudioApi(audioBase64: string, mimeType: string): Promise<string> {
+  const response = await fetch('/api/gemini/transcribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ audioBase64, mimeType }),
+  });
+
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.success) {
+    throw new Error(result.error || 'Gagal mentranskripsi suara Anda.');
+  }
+
+  return String(result.text || '').trim();
+}
+
+export async function synthesizeSpeechApi(text: string): Promise<string | null> {
+  const response = await fetch('/api/gemini/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.success || !result.audioBase64) {
+    return null;
+  }
+
+  return String(result.audioBase64);
 }
 

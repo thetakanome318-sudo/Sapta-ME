@@ -88,7 +88,7 @@ export const Header: React.FC<HeaderProps> = ({
       case 'warehouse-ambon': return 'Manajemen Gudang Ambon';
       case 'warehouse-tual': return 'Manajemen Gudang Tual';
       case 'master-data': return 'Master Data User & Akses';
-      case 'ai-bot': return 'AI Bot Asisten Serba Bisa';
+      case 'ai-bot': return 'JOJO — Asisten AI & Suara';
       case 'tasks': return 'Penugasan & Analisis JSA K3';
       case 'equipment': return 'Alat Pengujian & Kalibrasi';
       default: return 'Monitoring Proyek ME';

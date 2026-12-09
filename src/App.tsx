@@ -134,8 +134,9 @@ import { AsbuiltDrawingView } from './components/AsbuiltDrawingView';
 import { WorkPreparationView } from './components/WorkPreparationView';
 import { SCurveMonitoringView } from './components/SCurveMonitoringView';
 import { AiBotView, AddAsbuiltElementsPayload } from './components/AiBotView';
+import { JojoAvatar } from './components/JojoAvatar';
 import { GlobalAndroidDownloadSheet } from './components/GlobalAndroidDownloadSheet';
-import { Bot, Layers, Wrench, ShieldCheck, Package, Box, FileSpreadsheet, Calculator, MapPin, ClipboardCheck, FolderOpen } from 'lucide-react';
+import { Mic, Layers, Wrench, ShieldCheck, Package, Box, FileSpreadsheet, Calculator, MapPin, ClipboardCheck, FolderOpen } from 'lucide-react';
 import {
   AppColorTheme,
   COLOR_THEME_STORAGE_KEY,
@@ -153,6 +154,7 @@ export default function App() {
   });
   const [colorTheme, setColorTheme] = useState<AppColorTheme>(getSavedColorTheme);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
+  const [autoStartJojoVoice, setAutoStartJojoVoice] = useState<boolean>(false);
 
   // User Authentication & Management State (persisted locally for offline field resumption)
   const [users, setUsers] = useState<UserAccount[]>(() => {
@@ -1213,7 +1215,7 @@ export default function App() {
         showLogo: true,
         drawingTitle: 'AS-BUILT DRAWING JARINGAN DISTRIBUSI',
         locationName: payload.locationName?.trim() || title.toUpperCase(),
-        drawnBy: currentUser?.name || 'AI Bot',
+        drawnBy: currentUser?.name || 'JOJO',
         checkedBy: '',
         approvedBy: '',
         drawingDate: nowDate,
@@ -1227,7 +1229,7 @@ export default function App() {
         annotations: mappedAnnotations,
         legendItems: defaultLegend,
         updatedAt: nowDate,
-        createdBy: currentUser?.name || 'AI Bot',
+        createdBy: currentUser?.name || 'JOJO',
       };
       handleUpsertAsbuiltDrawing(newSheet);
       return {
@@ -2067,28 +2069,47 @@ export default function App() {
               currentUser={currentUser}
               appContext={aiBotContext}
               spbjList={spbjContracts}
+              mandors={mandors}
+              autoStartVoice={autoStartJojoVoice}
+              onConsumedAutoStartVoice={() => setAutoStartJojoVoice(false)}
               onNavigateTab={(menuId) => setActiveTab(menuId)}
               onCreateSpbj={handleAddSpbj}
               onCreateBoqItem={handleAddBoqItem}
               onAddOperationalPmItem={handleAddOperationalPmItem}
               onUpsertManualCalculation={handleUpsertManualCalculation}
+              onAddMandor={handleAddMandor}
+              onAddManpower={handleAddManpower}
               onAddAsbuiltElements={handleAddAsbuiltElements}
             />
           )}
         </main>
       </div>
 
-      {/* Bottom Quick-Launch AI Bot Shortcut */}
+      {/* Bottom Quick-Launch JOJO Shortcut (Kucing Hitam + Voice Command) */}
       {activeTab !== 'ai-bot' && (
-        <button
-          type="button"
-          onClick={() => setActiveTab('ai-bot')}
-          className="app-accent-btn fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 px-4 py-3 rounded-2xl text-xs font-bold shadow-xl transition-transform hover:scale-105 cursor-pointer whitespace-nowrap"
-          title="Buka AI Bot Asisten Serba Bisa"
-        >
-          <Bot className="w-4 h-4 shrink-0" />
-          <span>AI Bot</span>
-        </button>
+        <div className="fixed bottom-5 right-5 z-40 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setAutoStartJojoVoice(true);
+              setActiveTab('ai-bot');
+            }}
+            className="w-11 h-11 rounded-2xl bg-slate-900 hover:bg-slate-800 text-cyan-400 border border-cyan-500/40 shadow-xl inline-flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
+            title="Perintah Suara Langsung ke JOJO"
+            aria-label="Perintah Suara Langsung ke JOJO"
+          >
+            <Mic className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('ai-bot')}
+            className="app-accent-btn inline-flex items-center gap-2 pl-2 pr-4 py-1.5 rounded-2xl text-xs font-extrabold shadow-xl transition-transform hover:scale-105 cursor-pointer whitespace-nowrap border border-white/20"
+            title="Buka JOJO — Asisten AI & Suara"
+          >
+            <JojoAvatar sizeClass="w-8 h-8" />
+            <span>JOJO</span>
+          </button>
+        </div>
       )}
 
       {/* Modals */}

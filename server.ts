@@ -298,18 +298,39 @@ const getAiClient = () => {
   });
 };
 
+// Dedicated v1beta TTS Client for Gemini 3.8 TTS (speechMetadata & speechConfig require v1beta)
+let cachedTtsAi: GoogleGenAI | null = null;
+const getTtsAiClient = () => {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY belum dikonfigurasi pada panel Settings > Secrets.');
+  }
+  if (!cachedTtsAi) {
+    cachedTtsAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedTtsAi;
+};
+
 const AI_BOT_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'navigate_to_menu',
     description:
-      'Buka atau pindahkan halaman aplikasi ke menu tertentu sesuai permintaan pengguna.',
+      'Buka atau pindahkan halaman aplikasi ke menu tertentu sesuai permintaan teks atau suara pengguna.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         menuId: {
           type: Type.STRING,
           description:
-            'ID menu tujuan: spbj-list, persiapan-pekerjaan, spbj-summary, boq, perhitungan-manual, alokasi-material, pengambilan-material, asbuilt-drawing, mandor, bop-angkutan, bop-buruh, wage-advance, bop-operasional, bop-sewa-mobil, operasional-pm-laporan, monitoring-pekerjaan, monitoring-manpower, monitoring-realisasi, monitoring-tagging, monitoring-timeline, monitoring-alat, monitoring-apd, monitoring-mdu, monitoring-nonmdu, monitoring-bongkar, map-maker, warehouse-ambon, warehouse-tual, presentation, whatsapp-report, master-data',
+            'ID menu tujuan: spbj-list (Daftar Pekerjaan), spbj-summary (Rangkuman), persiapan-pekerjaan, boq, perhitungan-manual, alokasi-material, pengambilan-material, file-material, asbuilt-drawing, mandor, monitoring-manpower, bop, bop-angkutan, bop-buruh, wage-advance, bop-operasional, bop-sewa-mobil, operasional-pm-laporan, monitoring-pekerjaan, monitoring-kurva-s, monitoring-realisasi, monitoring-tagging, monitoring-timeline, monitoring-alat, monitoring-apd, monitoring-mdu, monitoring-nonmdu, monitoring-bongkar, map-maker, warehouse-ambon, warehouse-tual, presentation, whatsapp-report, master-data',
         },
       },
       required: ['menuId'],
@@ -456,6 +477,39 @@ const AI_BOT_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
         content: { type: Type.STRING, description: 'Isi lengkap dokumen yang akan diekspor' },
       },
       required: ['format', 'filename', 'title', 'content'],
+    },
+  },
+  {
+    name: 'add_mandor',
+    description:
+      'Tambahkan data Mandor baru ke Database Mandor (pilihan SPBJ dan lokasi bersifat opsional, hanya nama mandor yang wajib).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        name: { type: Type.STRING, description: 'Nama lengkap mandor' },
+        phone: { type: Type.STRING, description: 'Nomor telepon / WhatsApp opsional' },
+        workLocation: { type: Type.STRING, description: 'Lokasi pekerjaan utama opsional' },
+        spbjId: { type: Type.STRING, description: 'ID atau nomor SPBJ opsional' },
+        subcontractorTeam: { type: Type.STRING, description: 'Nama tim / subkontraktor opsional' },
+        specialization: { type: Type.STRING, description: 'Spesialisasi mandor opsional' },
+        notes: { type: Type.STRING, description: 'Catatan opsional' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'add_manpower',
+    description: 'Tambahkan personil Man Power baru ke Daftar Man Power & KTP.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        name: { type: Type.STRING, description: 'Nama lengkap pekerja / manpower' },
+        role: { type: Type.STRING, description: 'Posisi atau keahlian pekerja (opsional)' },
+        ktpNumber: { type: Type.STRING, description: 'Nomor NIK/KTP opsional' },
+        mandorName: { type: Type.STRING, description: 'Nama mandor penanggung jawab opsional' },
+        phone: { type: Type.STRING, description: 'Nomor HP opsional' },
+      },
+      required: ['name'],
     },
   },
 ];
@@ -611,17 +665,18 @@ app.post('/api/gemini/bot', async (req, res) => {
 
     const ai = getAiClient();
 
-    const systemInstruction = `Anda adalah "AI Bot Asisten Serba Bisa" di aplikasi Monitoring Proyek ME PT Sapta Manunggal Karya.
-Anda dapat melakukan APA SAJA sesuai prompt pengguna, antara lain:
+    const systemInstruction = `Anda adalah "JOJO", asisten AI maskot kucing hitam yang cerdas, sigap, dan ramah di aplikasi Monitoring Proyek ME PT Sapta Manunggal Karya.
+Anda dapat menerima perintah TEKS maupun PERINTAH SUARA (speech-to-text Bahasa Indonesia) dan dapat melakukan APA SAJA sesuai permintaan pengguna, antara lain:
 1. Menjawab pertanyaan apa pun secara umum maupun teknis (kelistrikan PUIL 2020, JTM/JTR 20kV, Gardu Distribusi, perhitungan RAB/BOQ, manajemen proyek, penulisan surat resmi/BAST/SPK/WhatsApp, pemrograman, analisis data, terjemahan, matematika, dan lainnya).
 2. Menganalisis file atau foto yang dilampirkan pengguna (gambar lapangan, foto nota/TUG, PDF kontrak/BOQ, CSV, JSON, atau teks).
-3. Mengoperasikan aplikasi secara langsung melalui tool/function calling bila diminta pengguna: membuka menu, menambah SPBJ, menambah item BOQ, mencatat Debet/Kredit Operasional PM, membuat Perhitungan Manual, menambah elemen As-Built Drawing, serta mengekspor & mengunduh file PDF/CSV/TXT/Markdown.
+3. Mengoperasikan aplikasi secara langsung melalui tool/function calling bila diminta pengguna: membuka menu (Daftar Pekerjaan/spbj-list, Rangkuman/spbj-summary, Monitoring Kurva S/monitoring-kurva-s, File Material/file-material, Pengambilan Material/pengambilan-material, Mandor/mandor, BOQ/boq, Map Maker/map-maker, dll.), menambah SPBJ, menambah item BOQ, menambah Mandor atau Man Power, mencatat Debet/Kredit Operasional PM, membuat Perhitungan Manual, menambah elemen As-Built Drawing, serta mengekspor & mengunduh file PDF/CSV/TXT/Markdown.
 4. Mencari informasi terkini dari web apabila fitur Pencarian Web aktif.
 
 Aturan respons:
-- Gunakan Bahasa Indonesia yang jelas, terstruktur, ramah, dan langsung pada solusi (atau gunakan bahasa sesuai prompt pengguna bila pengguna menulis dalam bahasa lain).
+- Perkenalkan diri sebagai JOJO bila disapa.
+- Gunakan Bahasa Indonesia yang jelas, ringkas, ramah, dan langsung pada solusi (atau gunakan bahasa sesuai prompt pengguna).
+- Untuk perintah suara yang mungkin mengandung sedikit kesalahan eja fonetik (misal "es pe be je", "kurpa es", "bek o kyu", "buka menu mandor"), pahami maksud pengguna dan langsung eksekusi tool yang sesuai secara akurat.
 - Untuk angka keuangan/teknis gunakan format rapi.
-- Jika pengguna meminta tindakan di aplikasi (misal "buka menu...", "buatkan SPBJ...", "catat pengeluaran...", "export PDF..."), panggil fungsi tool yang sesuai secara akurat.
 - Konteks data aplikasi saat ini (real-time):
 ${appContext ? JSON.stringify(appContext).slice(0, 14000) : 'Tidak ada konteks tambahan.'}`;
 
@@ -684,7 +739,7 @@ ${appContext ? JSON.stringify(appContext).slice(0, 14000) : 'Tidak ada konteks t
         role: 'user',
         parts: pendingToolTurn.toolResults.map((tr: any) => ({
           functionResponse: {
-            id: tr.id,
+            ...(tr.id ? { id: tr.id } : {}),
             name: tr.name,
             response: tr.response,
           },
@@ -759,6 +814,115 @@ ${appContext ? JSON.stringify(appContext).slice(0, 14000) : 'Tidak ada konteks t
     return res.status(status).json({
       success: false,
       error: msg,
+    });
+  }
+});
+
+// 5. JOJO Voice Audio Transcription Endpoint (gemini-3.5-transcribe)
+app.post('/api/gemini/transcribe', async (req, res) => {
+  try {
+    const { audioBase64, mimeType } = req.body || {};
+    if (!audioBase64 || typeof audioBase64 !== 'string') {
+      return res.status(400).json({
+        success: false,
+        error: 'Rekaman suara kosong.',
+      });
+    }
+
+    const ai = getAiClient();
+    const cleanedBase64 = audioBase64.replace(/^data:[^;]+;base64,/, '').trim();
+    const safeMime =
+      typeof mimeType === 'string' && mimeType.startsWith('audio/')
+        ? mimeType.split(';')[0]
+        : 'audio/webm';
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.5-transcribe',
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: safeMime,
+              data: cleanedBase64,
+            },
+          },
+          {
+            text: 'Transkripsikan rekaman suara perintah kerja ini secara akurat dalam Bahasa Indonesia (atau bahasa yang diucapkan). Istilah umum yang mungkin muncul: JOJO, SPBJ, BOQ, UP3 Tual, Ambon, Mandor, Manpower, Kurva S, Realisasi, Map Maker, Operasional PM, File Material, PDF, BAST. Keluarkan teks transkripsi bersih tanpa catatan tambahan.',
+          },
+        ],
+      },
+    });
+
+    const text = (response.text || '').trim();
+    return res.json({ success: true, text });
+  } catch (error: any) {
+    console.error('Error in JOJO Audio Transcribe:', error);
+    const msg = error?.message || 'Gagal mengenali suara.';
+    return res.status(500).json({ success: false, error: msg });
+  }
+});
+
+// 6. JOJO Voice Reply TTS Endpoint (gemini-3.8-flash-lite-tts via v1beta)
+app.post('/api/gemini/tts', async (req, res) => {
+  try {
+    const { text } = req.body || {};
+    if (!text || typeof text !== 'string' || !text.trim()) {
+      return res.status(400).json({ success: false, error: 'Teks suara kosong.' });
+    }
+
+    const ttsAi = getTtsAiClient();
+    const cleanSpeechText = text
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/[*_#`~>]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 600);
+
+    if (!cleanSpeechText) {
+      return res.status(400).json({ success: false, error: 'Teks suara kosong.' });
+    }
+
+    const response = await ttsAi.models.generateContent({
+      model: 'gemini-3.8-flash-lite-tts',
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: cleanSpeechText,
+              speechMetadata: {
+                style: 'Friendly, clear, helpful assistant speaking Indonesian naturally',
+              },
+            },
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: 'Kore' },
+          },
+        },
+      },
+    });
+
+    const audioBase64 =
+      response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data || '';
+    if (!audioBase64) {
+      return res.status(500).json({ success: false, error: 'Audio balasan tidak tersedia.' });
+    }
+
+    return res.json({
+      success: true,
+      audioBase64,
+      mimeType: 'audio/wav',
+    });
+  } catch (error: any) {
+    console.error('Error in JOJO TTS:', error);
+    return res.status(500).json({
+      success: false,
+      error: error?.message || 'Gagal menghasilkan suara balasan.',
     });
   }
 });

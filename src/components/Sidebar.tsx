@@ -34,7 +34,6 @@ import {
   Calculator,
   ClipboardCheck,
   PenTool,
-  Bot,
   ClipboardList,
   BarChart3,
   FolderOpen
@@ -42,6 +41,7 @@ import {
 import { UserAccount } from '../types';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { APP_THEME_PRESETS, AppColorTheme } from '../utils/themePresets';
+import { JojoSidebarIcon } from './JojoAvatar';
 
 interface SidebarProps {
   activeTab: string;
@@ -153,7 +153,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'presentation', label: 'Presentasi Deck', icon: Presentation },
     { id: 'whatsapp-report', label: 'Pelaporan WhatsApp', icon: MessageSquare },
     { id: 'master-data', label: 'Master Data', icon: Database },
-    { id: 'ai-bot', label: 'AI Bot Asisten', icon: Bot },
+    { id: 'ai-bot', label: 'JOJO', icon: JojoSidebarIcon },
   ];
 
   // Robust permission check helper supporting backward compatibility

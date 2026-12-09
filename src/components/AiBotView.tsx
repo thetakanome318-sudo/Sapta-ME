@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import jsPDF from 'jspdf';
 import {
-  Bot,
   Send,
   Paperclip,
   X,
@@ -17,12 +16,16 @@ import {
   Loader2,
   FileText,
   Image as ImageIcon,
-  Sparkles,
+  Mic,
+  Square,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
-  AsbuiltAnnotation,
   AsbuiltNode,
   BoqItem,
+  Mandor,
+  ManpowerRecord,
   ManualJobCalculation,
   OperationalPmItem,
   SpbjContract,
@@ -33,8 +36,11 @@ import {
   AiBotFunctionCall,
   AiBotGroundingSource,
   sendAiBotPromptApi,
+  synthesizeSpeechApi,
+  transcribeAudioApi,
 } from '../services/api';
 import { exportBlobCrossPlatform, exportPdfCrossPlatform } from '../utils/pdfDownload';
+import { JojoAvatar } from './JojoAvatar';
 
 interface ExecutedToolAction {
   name: string;
@@ -58,6 +64,7 @@ interface ChatMessage {
   role: 'user' | 'model';
   text: string;
   timestamp: string;
+  viaVoice?: boolean;
   attachmentNames?: string[];
   toolActions?: ExecutedToolAction[];
   groundingSources?: AiBotGroundingSource[];
@@ -88,11 +95,16 @@ interface AiBotViewProps {
   currentUser: UserAccount;
   appContext: Record<string, any>;
   spbjList: SpbjContract[];
+  mandors?: Mandor[];
+  autoStartVoice?: boolean;
+  onConsumedAutoStartVoice?: () => void;
   onNavigateTab: (menuId: string) => void;
   onCreateSpbj: (spbj: SpbjContract) => void;
   onCreateBoqItem: (item: BoqItem) => void;
   onAddOperationalPmItem: (item: Omit<OperationalPmItem, 'id'>) => void;
   onUpsertManualCalculation: (calc: ManualJobCalculation) => void;
+  onAddMandor?: (mandor: Mandor) => void;
+  onAddManpower?: (manpower: Omit<ManpowerRecord, 'id'>) => void;
   onAddAsbuiltElements: (payload: AddAsbuiltElementsPayload) => {
     sheetTitle: string;
     addedNodes: number;
@@ -107,9 +119,8 @@ const PROMPT_SUGGESTIONS = [
       'Ringkas kondisi seluruh kontrak SPBJ, BOQ, Perhitungan Manual (surplus/deviasi), serta saldo Operasional PM saya saat ini.',
   },
   {
-    title: 'Buat Draft WA / BAST Resmi',
-    prompt:
-      'Buatkan format laporan progres harian WhatsApp dan poin Berita Acara Serah Terima (BAST) berdasarkan data SPBJ aktif di aplikasi.',
+    title: 'Buka Menu Lewat Suara / Teks',
+    prompt: 'Buka menu Monitoring Kurva S untuk melihat progres mingguan proyek.',
   },
   {
     title: 'Catat Kas Operasional PM',
@@ -122,9 +133,8 @@ const PROMPT_SUGGESTIONS = [
       'Buatkan dokumen rangkuman progres kontrak SPBJ dan status material proyek lalu langsung export sebagai file PDF.',
   },
   {
-    title: 'Tambah Elemen As-Built Drawing',
-    prompt:
-      'Tambahkan 2 tiang TR baru (kode TR4 di X:320 Y:360 dan TR5 di X:320 Y:460) ke As-Built Drawing aktif dan beri teks catatan Jaringan SUTR Baru.',
+    title: 'Tambah Data Mandor Cepat',
+    prompt: 'Tambahkan mandor baru bernama Pak Budi dengan lokasi kerja Desa Hoko.',
   },
   {
     title: 'Konsultasi PUIL 2020 & 20kV',
@@ -132,6 +142,97 @@ const PROMPT_SUGGESTIONS = [
       'Jelaskan standar tahanan pentanahan (grounding) dan jarak aman tiang SUTM 20kV sesuai PUIL 2020 beserta langkah LOTO sebelum pemeliharaan trafo.',
   },
 ];
+
+const MENU_ALIAS_MAP: Record<string, string> = {
+  'daftar pekerjaan': 'spbj-list',
+  'daftar spbj': 'spbj-list',
+  spbj: 'spbj-list',
+  rangkuman: 'spbj-summary',
+  'rangkuman 360': 'spbj-summary',
+  summary: 'spbj-summary',
+  'persiapan pekerjaan': 'persiapan-pekerjaan',
+  persiapan: 'persiapan-pekerjaan',
+  boq: 'boq',
+  'perhitungan manual': 'perhitungan-manual',
+  'alokasi material': 'alokasi-material',
+  'pengambilan material': 'pengambilan-material',
+  'file material': 'file-material',
+  'asbuilt': 'asbuilt-drawing',
+  'as-built': 'asbuilt-drawing',
+  'asbuilt drawing': 'asbuilt-drawing',
+  mandor: 'mandor',
+  'database mandor': 'mandor',
+  manpower: 'monitoring-manpower',
+  'daftar manpower': 'monitoring-manpower',
+  'monitoring manpower': 'monitoring-manpower',
+  bop: 'bop',
+  'bop angkutan': 'bop-angkutan',
+  'bop buruh': 'bop-buruh',
+  'panjar mandor': 'wage-advance',
+  'bop operasional': 'bop-operasional',
+  'sewa mobil': 'bop-sewa-mobil',
+  'operasional pm': 'operasional-pm-laporan',
+  'laporan operasional pm': 'operasional-pm-laporan',
+  'monitoring pekerjaan': 'monitoring-pekerjaan',
+  'kurva s': 'monitoring-kurva-s',
+  'monitoring kurva s': 'monitoring-kurva-s',
+  realisasi: 'monitoring-realisasi',
+  'monitoring realisasi': 'monitoring-realisasi',
+  'map maker': 'map-maker',
+  'tagging lokasi': 'map-maker',
+  'gudang ambon': 'warehouse-ambon',
+  'gudang tual': 'warehouse-tual',
+  presentasi: 'presentation',
+  whatsapp: 'whatsapp-report',
+  'master data': 'master-data',
+};
+
+const VALID_MENU_IDS = new Set([
+  'spbj-list',
+  'spbj-summary',
+  'persiapan-pekerjaan',
+  'boq',
+  'perhitungan-manual',
+  'alokasi-material',
+  'pengambilan-material',
+  'file-material',
+  'asbuilt-drawing',
+  'mandor',
+  'monitoring-manpower',
+  'bop',
+  'bop-angkutan',
+  'bop-buruh',
+  'wage-advance',
+  'bop-operasional',
+  'bop-sewa-mobil',
+  'operasional-pm-laporan',
+  'monitoring-pekerjaan',
+  'monitoring-kurva-s',
+  'monitoring-realisasi',
+  'monitoring-tagging',
+  'monitoring-timeline',
+  'monitoring-alat',
+  'monitoring-apd',
+  'monitoring-mdu',
+  'monitoring-nonmdu',
+  'monitoring-bongkar',
+  'map-maker',
+  'warehouse-ambon',
+  'warehouse-tual',
+  'presentation',
+  'whatsapp-report',
+  'master-data',
+]);
+
+const resolveMenuId = (raw: string): string => {
+  const cleaned = raw.trim().toLowerCase();
+  if (VALID_MENU_IDS.has(cleaned)) return cleaned;
+  if (MENU_ALIAS_MAP[cleaned]) return MENU_ALIAS_MAP[cleaned];
+  for (const [alias, target] of Object.entries(MENU_ALIAS_MAP)) {
+    if (cleaned.includes(alias)) return target;
+  }
+  return raw.trim();
+};
 
 const formatBytes = (bytes: number) => {
   if (bytes < 1024) return `${bytes} B`;
@@ -156,11 +257,16 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
   currentUser,
   appContext,
   spbjList,
+  mandors = [],
+  autoStartVoice = false,
+  onConsumedAutoStartVoice,
   onNavigateTab,
   onCreateSpbj,
   onCreateBoqItem,
   onAddOperationalPmItem,
   onUpsertManualCalculation,
+  onAddMandor,
+  onAddManpower,
   onAddAsbuiltElements,
 }) => {
   const storageKey = `sm_aibot_messages_v1_${currentUser.id}`;
@@ -187,9 +293,27 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
 
+  // Voice Command & Speech Reply States
+  const [voiceState, setVoiceState] = useState<'idle' | 'speech-api' | 'recording' | 'transcribing'>('idle');
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [autoSendVoice, setAutoSendVoice] = useState(true);
+  const [speakReplyEnabled, setSpeakReplyEnabled] = useState(true);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
   const chatEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const recognitionRef = useRef<any>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const voiceTranscriptRef = useRef<string>('');
+  const manualStopRef = useRef<boolean>(false);
+  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const autoSendVoiceRef = useRef<boolean>(autoSendVoice);
+  autoSendVoiceRef.current = autoSendVoice;
 
   useEffect(() => {
     try {
@@ -203,7 +327,123 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
 
+  useEffect(() => {
+    if (voiceState !== 'speech-api' && voiceState !== 'recording') {
+      setVoiceSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setVoiceSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [voiceState]);
+
+  const stopSpeaking = () => {
+    try {
+      if (activeAudioRef.current) {
+        activeAudioRef.current.pause();
+        activeAudioRef.current = null;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // ignore
+    }
+    setIsSpeaking(false);
+  };
+
+  const cleanupVoiceResources = () => {
+    try {
+      if (recognitionRef.current) {
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.onend = null;
+        recognitionRef.current.abort();
+        recognitionRef.current = null;
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      mediaRecorderRef.current = null;
+    } catch {
+      // ignore
+    }
+    try {
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      cleanupVoiceResources();
+      stopSpeaking();
+    };
+  }, []);
+
   const activeSpbjCount = useMemo(() => spbjList.length, [spbjList]);
+
+  const speakResponseText = async (replyText: string) => {
+    if (!speakReplyEnabled || !replyText.trim()) return;
+    stopSpeaking();
+    setIsSpeaking(true);
+
+    const shortText = replyText
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/[*_#`~>]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 480);
+
+    if (!shortText) {
+      setIsSpeaking(false);
+      return;
+    }
+
+    try {
+      const audioBase64 = await synthesizeSpeechApi(shortText);
+      if (audioBase64) {
+        const audio = new Audio(`data:audio/wav;base64,${audioBase64}`);
+        activeAudioRef.current = audio;
+        audio.onended = () => {
+          setIsSpeaking(false);
+          activeAudioRef.current = null;
+        };
+        audio.onerror = () => {
+          setIsSpeaking(false);
+          activeAudioRef.current = null;
+        };
+        await audio.play();
+        return;
+      }
+    } catch {
+      // Fallback to browser Web Speech Synthesis below
+    }
+
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const utter = new SpeechSynthesisUtterance(shortText);
+        utter.lang = 'id-ID';
+        utter.rate = 1.04;
+        utter.onend = () => setIsSpeaking(false);
+        utter.onerror = () => setIsSpeaking(false);
+        window.speechSynthesis.speak(utter);
+        return;
+      }
+    } catch {
+      // ignore
+    }
+    setIsSpeaking(false);
+  };
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setFileError(null);
@@ -288,12 +528,12 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
     doc.text('PT SAPTA MANUNGGAL KARYA - DIVISI ME', margin, 11);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
-    doc.text(`Dokumen AI Bot Asisten  |  User: ${currentUser.name}  |  ${todayIsoDate()}`, margin, 18);
+    doc.text(`Dokumen Asisten JOJO  |  User: ${currentUser.name}  |  ${todayIsoDate()}`, margin, 18);
 
     doc.setTextColor(15, 23, 42);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
-    const titleLines = doc.splitTextToSize(title || 'Dokumen Asisten AI', maxWidth);
+    const titleLines = doc.splitTextToSize(title || 'Dokumen Asisten JOJO', maxWidth);
     let y = 34;
     for (const line of titleLines) {
       doc.text(line, margin, y);
@@ -326,7 +566,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
       }
     }
 
-    const filename = rawFilename || `AI_Bot_${todayIsoDate()}.pdf`;
+    const filename = rawFilename || `JOJO_${todayIsoDate()}.pdf`;
     await exportPdfCrossPlatform(doc, filename);
   };
 
@@ -343,7 +583,8 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
       const args = call.args || {};
       try {
         if (call.name === 'navigate_to_menu') {
-          const menuId = String(args.menuId || '').trim();
+          const rawMenu = String(args.menuId || '').trim();
+          const menuId = resolveMenuId(rawMenu);
           if (!menuId) throw new Error('menuId kosong.');
           onNavigateTab(menuId);
           const summary = `Membuka menu "${menuId}"`;
@@ -393,7 +634,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
           const totalPrice = contractVolume * unitPrice;
           const newItem: BoqItem = {
             id: `BOQ-${Date.now().toString().slice(-5)}`,
-            itemCode: `AI-${Math.floor(100 + Math.random() * 900)}`,
+            itemCode: `JOJO-${Math.floor(100 + Math.random() * 900)}`,
             spbjId,
             category,
             materialOrWork: materialName,
@@ -419,7 +660,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
           const description = String(args.description || '').trim();
           const pekerjaan = String(args.pekerjaan || 'Operasional').trim();
           const date = String(args.date || todayIsoDate());
-          const keterangan = String(args.keterangan || 'Input via AI Bot').trim();
+          const keterangan = String(args.keterangan || 'Input via JOJO').trim();
           if (!description || amount <= 0) {
             throw new Error('Uraian dan nominal transaksi harus valid.');
           }
@@ -467,7 +708,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
             manualContractValue: 0,
             updatedAt: todayIsoDate(),
             createdBy: currentUser.name,
-            notes: 'Dibuat melalui AI Bot Asisten',
+            notes: 'Dibuat melalui Asisten JOJO',
             items: itemsInput.map((it: any, idx: number) => ({
               id: `MCI-${Date.now()}-${idx}`,
               itemCode: String(it.itemCode || `ITEM-${idx + 1}`),
@@ -511,11 +752,85 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
             name: call.name,
             response: { ok: true, ...result },
           });
+        } else if (call.name === 'add_mandor') {
+          if (!onAddMandor) throw new Error('Fitur tambah mandor belum terhubung.');
+          const mandorName = String(args.name || '').trim();
+          if (!mandorName) throw new Error('Nama mandor wajib diisi.');
+          const matchedSpbj = args.spbjId
+            ? spbjList.find(
+                (s) =>
+                  s.id.toLowerCase() === String(args.spbjId).toLowerCase() ||
+                  s.spbjNumber.toLowerCase().includes(String(args.spbjId).toLowerCase()) ||
+                  s.projectName.toLowerCase().includes(String(args.spbjId).toLowerCase())
+              )
+            : undefined;
+          const workLocation = String(args.workLocation || '').trim() || '-';
+          const newMandor: Mandor = {
+            id: `MND-${Date.now().toString().slice(-4)}`,
+            name: mandorName,
+            phone: String(args.phone || '').trim() || '-',
+            projectId: matchedSpbj?.id || '',
+            projectName: matchedSpbj?.projectName || '-',
+            workLocation,
+            subcontractorTeam: String(args.subcontractorTeam || '').trim() || 'Tim Subkontraktor SMK ME',
+            workerCount: 0,
+            status: 'Aktif On-Site',
+            specialization: String(args.specialization || '').trim() || 'Teknisi Mekanikal Elektrikal',
+            notes: String(args.notes || '').trim() || '-',
+            ktpPhotoUrl:
+              'https://images.unsplash.com/photo-1544717305-2782549b5136?w=400&auto=format&fit=crop&q=80',
+            locations:
+              workLocation !== '-'
+                ? [
+                    {
+                      id: `LOC-PRM-${Date.now()}`,
+                      locationName: workLocation,
+                      projectName: matchedSpbj?.projectName || '-',
+                      status: 'Aktif',
+                      date: todayIsoDate(),
+                    },
+                  ]
+                : undefined,
+          };
+          onAddMandor(newMandor);
+          const summary = `Menambah data Mandor "${mandorName}"`;
+          actions.push({ name: call.name, ok: true, summary, targetMenuId: 'mandor' });
+          toolResults.push({
+            id: call.id,
+            name: call.name,
+            response: { ok: true, id: newMandor.id, name: mandorName, workLocation },
+          });
+        } else if (call.name === 'add_manpower') {
+          if (!onAddManpower) throw new Error('Fitur tambah manpower belum terhubung.');
+          const workerName = String(args.name || '').trim();
+          if (!workerName) throw new Error('Nama pekerja wajib diisi.');
+          const matchedMandor = args.mandorName
+            ? mandors.find((m) =>
+                m.name.toLowerCase().includes(String(args.mandorName).toLowerCase())
+              )
+            : undefined;
+          onAddManpower({
+            name: workerName,
+            role: String(args.role || 'Lineman / Teknisi Penarikan Kabel').trim(),
+            ktpNumber: args.ktpNumber ? String(args.ktpNumber).trim() : undefined,
+            mandorId: matchedMandor?.id,
+            mandorName: matchedMandor?.name || (args.mandorName ? String(args.mandorName) : undefined),
+            phone: args.phone ? String(args.phone).trim() : undefined,
+            status: 'Aktif On-Site',
+            joinDate: todayIsoDate(),
+          });
+          const summary = `Menambah personil Man Power "${workerName}"`;
+          actions.push({ name: call.name, ok: true, summary, targetMenuId: 'monitoring-manpower' });
+          toolResults.push({
+            id: call.id,
+            name: call.name,
+            response: { ok: true, name: workerName },
+          });
         } else if (call.name === 'export_document_file') {
           const format = String(args.format || 'pdf').toLowerCase().trim();
-          const title = String(args.title || 'Dokumen AI Bot').trim();
+          const title = String(args.title || 'Dokumen Asisten JOJO').trim();
           const content = String(args.content || '').trim();
-          let filename = String(args.filename || `dokumen_ai_${todayIsoDate()}`).trim();
+          let filename = String(args.filename || `dokumen_jojo_${todayIsoDate()}`).trim();
 
           if (format === 'pdf') {
             if (!filename.toLowerCase().endsWith('.pdf')) filename = `${filename}.pdf`;
@@ -531,7 +846,10 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
               md: 'text/markdown;charset=utf-8',
               json: 'application/json;charset=utf-8',
             };
-            const body = ext === 'csv' || ext === 'json' ? content : `${title}\n${'='.repeat(title.length)}\n\n${content}`;
+            const body =
+              ext === 'csv' || ext === 'json'
+                ? content
+                : `${title}\n${'='.repeat(title.length)}\n\n${content}`;
             const blob = new Blob([body], { type: mimeMap[ext] || 'text/plain;charset=utf-8' });
             await exportBlobCrossPlatform(blob, filename);
           }
@@ -566,7 +884,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
     return { actions, toolResults };
   };
 
-  const handleSend = async (overridePrompt?: string) => {
+  const handleSend = async (overridePrompt?: string, options?: { fromVoice?: boolean }) => {
     const promptText = (overridePrompt ?? input).trim();
     if ((!promptText && attachments.length === 0) || isLoading) return;
 
@@ -583,6 +901,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
       role: 'user',
       text: promptText || `Analisis ${currentAttachments.length} file terlampir.`,
       timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+      viaVoice: options?.fromVoice,
       attachmentNames: currentAttachments.map((a) => a.name),
     };
 
@@ -592,11 +911,11 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
       .map((m) => ({ role: m.role, text: m.text }));
 
     setMessages((prev) => [...prev, userMessage]);
-    if (!overridePrompt) setInput('');
+    setInput('');
     setAttachments([]);
     setFileError(null);
     setIsLoading(true);
-    setLoadingStage('Memproses prompt dengan Gemini...');
+    setLoadingStage('JOJO sedang memproses perintah...');
 
     try {
       const firstResponse = await sendAiBotPromptApi({
@@ -613,12 +932,12 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
       let groundingSources = firstResponse.groundingSources || [];
 
       if (firstResponse.functionCalls && firstResponse.functionCalls.length > 0) {
-        setLoadingStage('Menjalankan aksi aplikasi...');
+        setLoadingStage('JOJO menjalankan aksi di aplikasi...');
         const { actions, toolResults } = await executeFunctionCalls(firstResponse.functionCalls);
         allActions = actions;
 
         if (firstResponse.modelContent) {
-          setLoadingStage('Menyusun ringkasan hasil aksi...');
+          setLoadingStage('JOJO menyusun ringkasan hasil...');
           try {
             const followUp = await sendAiBotPromptApi({
               message: promptText || 'Tolong analisis file terlampir ini secara lengkap.',
@@ -650,23 +969,28 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
           .join('\n');
       }
 
+      const replyText = finalReply || 'Permintaan telah diproses oleh JOJO.';
       const botMessage: ChatMessage = {
         id: `BOT-${Date.now()}`,
         role: 'model',
-        text: finalReply || 'Permintaan telah diproses.',
+        text: replyText,
         timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
         toolActions: allActions.length > 0 ? allActions : undefined,
         groundingSources: groundingSources.length > 0 ? groundingSources : undefined,
       };
 
       setMessages((prev) => [...prev, botMessage]);
+
+      if (options?.fromVoice && speakReplyEnabled) {
+        void speakResponseText(replyText);
+      }
     } catch (err: any) {
       const errorMessage: ChatMessage = {
         id: `ERR-${Date.now()}`,
         role: 'model',
         text:
           err?.message ||
-          'Terjadi kendala saat menghubungi AI Bot. Pastikan server berjalan dan GEMINI_API_KEY telah dikonfigurasi di Settings > Secrets.',
+          'JOJO mengalami kendala koneksi AI. Pastikan server berjalan dan GEMINI_API_KEY telah dikonfigurasi di Settings > Secrets.',
         timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
         isError: true,
       };
@@ -676,6 +1000,240 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
       setLoadingStage('');
     }
   };
+
+  // Fallback / Universal Audio Recording -> Gemini Transcription (works in Android WebView & all browsers)
+  const startMediaRecorder = async () => {
+    setVoiceNotice(null);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setVoiceNotice('Browser/perangkat ini tidak mendukung akses mikrofon.');
+      setVoiceState('idle');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+
+      const preferredTypes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+      ];
+      const chosenMime =
+        preferredTypes.find((type) => MediaRecorder.isTypeSupported?.(type)) || '';
+      const recorder = chosenMime
+        ? new MediaRecorder(stream, { mimeType: chosenMime })
+        : new MediaRecorder(stream);
+
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        try {
+          stream.getTracks().forEach((t) => t.stop());
+        } catch {
+          // ignore
+        }
+        mediaStreamRef.current = null;
+        mediaRecorderRef.current = null;
+
+        const chunks = audioChunksRef.current;
+        audioChunksRef.current = [];
+        if (chunks.length === 0) {
+          setVoiceState('idle');
+          return;
+        }
+
+        setVoiceState('transcribing');
+        try {
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          const base64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const res = String(reader.result || '');
+              resolve(res.includes(',') ? res.split(',')[1] : res);
+            };
+            reader.onerror = () => reject(new Error('Gagal memproses rekaman audio.'));
+            reader.readAsDataURL(blob);
+          });
+
+          const transcribed = await transcribeAudioApi(base64, blob.type || 'audio/webm');
+          if (!transcribed) {
+            setVoiceNotice('Suara tidak terdengar jelas. Coba ucapkan perintah sekali lagi.');
+            setVoiceState('idle');
+            return;
+          }
+
+          setVoiceState('idle');
+          if (autoSendVoiceRef.current) {
+            void handleSend(transcribed, { fromVoice: true });
+          } else {
+            setInput((prev) => (prev ? `${prev} ${transcribed}` : transcribed));
+            textareaRef.current?.focus();
+          }
+        } catch (err: any) {
+          setVoiceNotice(err?.message || 'Gagal mengenali suara.');
+          setVoiceState('idle');
+        }
+      };
+
+      recorder.start(250);
+      setVoiceState('recording');
+    } catch (err: any) {
+      const msg = String(err?.name || err?.message || '').toLowerCase();
+      if (msg.includes('notallowed') || msg.includes('permission')) {
+        setVoiceNotice(
+          'Izin mikrofon ditolak. Izinkan akses mikrofon pada browser/aplikasi Android lalu coba lagi.'
+        );
+      } else {
+        setVoiceNotice('Mikrofon tidak tersedia atau sedang digunakan aplikasi lain.');
+      }
+      setVoiceState('idle');
+    }
+  };
+
+  const startVoiceInput = async () => {
+    if (isLoading || voiceState !== 'idle') return;
+    stopSpeaking();
+    setVoiceNotice(null);
+    voiceTranscriptRef.current = '';
+    manualStopRef.current = false;
+
+    const SpeechRec =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (!SpeechRec) {
+      await startMediaRecorder();
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRec();
+      recognitionRef.current = recognition;
+      recognition.lang = 'id-ID';
+      recognition.interimResults = true;
+      recognition.continuous = false;
+      recognition.maxAlternatives = 1;
+
+      const basePrefix = input.trim();
+      let fellBackToRecorder = false;
+
+      recognition.onresult = (event: any) => {
+        let interim = '';
+        let finalText = '';
+        for (let i = 0; i < event.results.length; i += 1) {
+          const phrase = event.results[i][0]?.transcript || '';
+          if (event.results[i].isFinal) {
+            finalText += `${phrase} `;
+          } else {
+            interim += phrase;
+          }
+        }
+        const combined = `${finalText}${interim}`.trim();
+        voiceTranscriptRef.current = combined;
+        setInput(basePrefix ? `${basePrefix} ${combined}` : combined);
+      };
+
+      recognition.onerror = (event: any) => {
+        const errCode = String(event?.error || '').toLowerCase();
+        if (errCode === 'aborted' && manualStopRef.current) return;
+
+        // If Web Speech service is unavailable (e.g. Android WebView / offline Speech service), fall back seamlessly to MediaRecorder + Gemini Transcribe
+        if (
+          errCode === 'service-not-allowed' ||
+          errCode === 'network' ||
+          errCode === 'language-not-supported'
+        ) {
+          fellBackToRecorder = true;
+          try {
+            recognition.abort();
+          } catch {
+            // ignore
+          }
+          recognitionRef.current = null;
+          setInput(basePrefix);
+          void startMediaRecorder();
+          return;
+        }
+
+        if (errCode === 'not-allowed') {
+          setVoiceNotice(
+            'Izin mikrofon ditolak. Aktifkan izin mikrofon di pengaturan browser atau aplikasi Android.'
+          );
+        } else if (errCode === 'no-speech') {
+          setVoiceNotice('Tidak ada suara terdeteksi. Ketuk ikon mikrofon lalu bicara dengan jelas.');
+        } else if (errCode === 'audio-capture') {
+          setVoiceNotice('Mikrofon tidak ditemukan pada perangkat ini.');
+        } else {
+          setVoiceNotice('Gagal menangkap suara. Coba ucapkan kembali.');
+        }
+        setVoiceState('idle');
+      };
+
+      recognition.onend = () => {
+        recognitionRef.current = null;
+        if (fellBackToRecorder) return;
+
+        const spoken = voiceTranscriptRef.current.trim();
+        voiceTranscriptRef.current = '';
+        setVoiceState('idle');
+
+        if (spoken && autoSendVoiceRef.current) {
+          const fullCommand = basePrefix ? `${basePrefix} ${spoken}` : spoken;
+          void handleSend(fullCommand, { fromVoice: true });
+        }
+      };
+
+      setVoiceState('speech-api');
+      recognition.start();
+    } catch {
+      await startMediaRecorder();
+    }
+  };
+
+  const stopVoiceInput = () => {
+    manualStopRef.current = true;
+    if (voiceState === 'speech-api' && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        setVoiceState('idle');
+      }
+    } else if (voiceState === 'recording' && mediaRecorderRef.current) {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {
+        setVoiceState('idle');
+      }
+    }
+  };
+
+  const toggleVoiceInput = () => {
+    if (voiceState === 'idle') {
+      void startVoiceInput();
+    } else if (voiceState === 'speech-api' || voiceState === 'recording') {
+      stopVoiceInput();
+    }
+  };
+
+  // Trigger voice listening automatically when launched from the floating Voice Mic shortcut
+  useEffect(() => {
+    if (autoStartVoice) {
+      onConsumedAutoStartVoice?.();
+      const timer = window.setTimeout(() => {
+        void startVoiceInput();
+      }, 220);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [autoStartVoice]);
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -688,6 +1246,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
   };
 
   const handleClearChat = () => {
+    stopSpeaking();
     setMessages([]);
     try {
       localStorage.removeItem(storageKey);
@@ -696,36 +1255,51 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
     }
   };
 
+  const isListeningOrRecording = voiceState === 'speech-api' || voiceState === 'recording';
+
   return (
     <div className="flex flex-col h-[calc(100vh-7.5rem)] min-h-[540px] max-w-6xl mx-auto gap-3">
       {/* Top Control Bar */}
       <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div
-            className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-            style={{
-              backgroundColor: 'var(--app-accent)',
-              color: 'var(--app-accent-fg)',
-            }}
-          >
-            <Bot className="w-5 h-5" />
-          </div>
+          <JojoAvatar sizeClass="w-11 h-11" />
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
-                AI Bot Asisten Serba Bisa
+                JOJO — Asisten AI &amp; Perintah Suara
               </h2>
               <span className="text-[11px] font-mono font-semibold text-slate-500 dark:text-slate-400">
                 Gemini 4 · {activeSpbjCount} SPBJ Terhubung
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              Tanya apa saja, analisis foto/PDF/CSV, buat dokumen PDF, atau jalankan perintah langsung di aplikasi.
+              Ketik atau tekan mikrofon untuk memberi perintah suara ke JOJO secara langsung.
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              if (isSpeaking) stopSpeaking();
+              setSpeakReplyEnabled((prev) => !prev);
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              speakReplyEnabled
+                ? 'bg-sky-500/12 border-sky-500/35 text-sky-700 dark:text-sky-300'
+                : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+            }`}
+            title="Putar suara balasan JOJO saat menerima perintah suara"
+          >
+            {speakReplyEnabled ? (
+              <Volume2 className="w-3.5 h-3.5" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5" />
+            )}
+            <span>{isSpeaking ? 'Berbicara...' : speakReplyEnabled ? 'Suara JOJO: Aktif' : 'Suara JOJO: Mati'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setEnableAppTools((prev) => !prev)}
@@ -734,7 +1308,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                 ? 'app-accent-soft'
                 : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
             }`}
-            title="Izinkan AI menjalankan aksi langsung seperti input data, buka menu, dan export PDF"
+            title="Izinkan JOJO menjalankan aksi langsung seperti input data, buka menu, dan export PDF"
           >
             <Wrench className="w-3.5 h-3.5" />
             <span>Aksi Aplikasi: {enableAppTools ? 'Aktif' : 'Nonaktif'}</span>
@@ -771,16 +1345,40 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
       <div className="flex-1 bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-y-auto p-4 sm:p-6 space-y-4 shadow-xs">
         {messages.length === 0 ? (
           <div className="max-w-3xl mx-auto py-4 sm:py-8 space-y-6">
-            <div className="text-center space-y-2">
-              <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl app-accent-soft border mb-1">
-                <Sparkles className="w-6 h-6" />
+            <div className="text-center space-y-2.5">
+              <div className="flex justify-center">
+                <JojoAvatar sizeClass="w-16 h-16" />
               </div>
               <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                Halo, {currentUser.name}. Ada yang bisa saya kerjakan hari ini?
+                Halo, {currentUser.name}. Saya JOJO!
               </h3>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
-                Tulis perintah atau pertanyaan apa saja — mulai dari analisis foto lapangan & PDF, menyusun BOQ & surat BAST, menghitung deviasi proyek, hingga input data langsung ke menu aplikasi.
+                Ketik atau tekan tombol <strong>Mikrofon</strong> di bawah untuk memberi perintah suara ke JOJO — buka menu, catat kas, tambah mandor, analisis foto/PDF, hingga ekspor laporan PDF.
               </p>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={toggleVoiceInput}
+                  disabled={isLoading || voiceState === 'transcribing'}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-sm ${
+                    isListeningOrRecording
+                      ? 'bg-rose-600 text-white animate-pulse'
+                      : 'app-accent-btn'
+                  }`}
+                >
+                  {isListeningOrRecording ? (
+                    <>
+                      <Square className="w-3.5 h-3.5" />
+                      <span>Berhenti &amp; Kirim ({voiceSeconds}s)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="w-4 h-4" />
+                      <span>Bicara Perintah ke JOJO</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -788,7 +1386,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                 <button
                   key={item.title}
                   type="button"
-                  onClick={() => handleSend(item.prompt)}
+                  onClick={() => void handleSend(item.prompt)}
                   className="app-interactive-card text-left p-3.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600 cursor-pointer space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -813,21 +1411,14 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                   key={msg.id}
                   className={`flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}
                 >
-                  {!isUser && (
-                    <div
-                      className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 shadow-xs"
-                      style={{
-                        backgroundColor: msg.isError ? '#e11d48' : 'var(--app-accent)',
-                        color: msg.isError ? '#ffffff' : 'var(--app-accent-fg)',
-                      }}
-                    >
-                      {msg.isError ? (
+                  {!isUser &&
+                    (msg.isError ? (
+                      <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 bg-rose-600 text-white shadow-xs">
                         <AlertCircle className="w-4 h-4" />
-                      ) : (
-                        <Bot className="w-4 h-4" />
-                      )}
-                    </div>
-                  )}
+                      </div>
+                    ) : (
+                      <JojoAvatar sizeClass="w-8 h-8" className="mt-0.5" />
+                    ))}
 
                   <div
                     className={`max-w-[88%] sm:max-w-[78%] rounded-2xl px-4 py-3 space-y-2.5 ${
@@ -923,9 +1514,21 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                         isUser ? 'opacity-80' : 'text-slate-400 dark:text-slate-500'
                       }`}
                     >
-                      <span className="tabular-nums">{msg.timestamp}</span>
+                      <span className="inline-flex items-center gap-1 tabular-nums">
+                        {msg.viaVoice && <Mic className="w-2.5 h-2.5" />}
+                        <span>{msg.timestamp}</span>
+                      </span>
                       {!isUser && !msg.isError && (
                         <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void speakResponseText(msg.text)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md hover:bg-slate-200/70 dark:hover:bg-slate-700/70 text-slate-600 dark:text-slate-300 font-semibold cursor-pointer whitespace-nowrap"
+                            title="Bacakan balasan JOJO"
+                          >
+                            <Volume2 className="w-3 h-3" />
+                            <span>Dengar</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleCopy(msg.id, msg.text)}
@@ -946,7 +1549,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                           <button
                             type="button"
                             onClick={() =>
-                              generateReplyPdf('Hasil AI Bot Asisten', msg.text, `AI_Bot_${todayIsoDate()}.pdf`)
+                              generateReplyPdf('Hasil Asisten JOJO', msg.text, `JOJO_${todayIsoDate()}.pdf`)
                             }
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md hover:bg-slate-200/70 dark:hover:bg-slate-700/70 text-slate-600 dark:text-slate-300 font-semibold cursor-pointer whitespace-nowrap"
                           >
@@ -963,17 +1566,10 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
 
             {isLoading && (
               <div className="flex items-center gap-3">
-                <div
-                  className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
-                  style={{
-                    backgroundColor: 'var(--app-accent)',
-                    color: 'var(--app-accent-fg)',
-                  }}
-                >
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                </div>
-                <div className="px-4 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300">
-                  {loadingStage || 'Sedang berpikir...'}
+                <JojoAvatar sizeClass="w-8 h-8" />
+                <div className="px-4 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 inline-flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>{loadingStage || 'JOJO sedang berpikir...'}</span>
                 </div>
               </div>
             )}
@@ -983,14 +1579,52 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
         )}
       </div>
 
-      {/* Prompt Composer */}
+      {/* Prompt Composer + Voice Input */}
       <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 shadow-xs space-y-2.5 shrink-0">
-        {fileError && (
+        {(isListeningOrRecording || voiceState === 'transcribing') && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-300">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
+              <span className="font-bold">
+                {voiceState === 'transcribing'
+                  ? 'Mengenali rekaman suara Anda...'
+                  : voiceState === 'recording'
+                  ? `Merekam perintah suara (${voiceSeconds} dtk) — tekan Stop untuk kirim`
+                  : `JOJO mendengarkan suara Anda (${voiceSeconds} dtk)...`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoSendVoice}
+                  onChange={(e) => setAutoSendVoice(e.target.checked)}
+                  className="rounded"
+                />
+                <span>Kirim otomatis</span>
+              </label>
+              {isListeningOrRecording && (
+                <button
+                  type="button"
+                  onClick={stopVoiceInput}
+                  className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-[11px] cursor-pointer"
+                >
+                  Stop &amp; Proses
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {(fileError || voiceNotice) && (
           <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
-            <span>{fileError}</span>
+            <span>{voiceNotice || fileError}</span>
             <button
               type="button"
-              onClick={() => setFileError(null)}
+              onClick={() => {
+                setFileError(null);
+                setVoiceNotice(null);
+              }}
               className="p-0.5 hover:opacity-75 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -1057,6 +1691,33 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
             <Paperclip className="w-4 h-4" />
           </button>
 
+          <button
+            type="button"
+            onClick={toggleVoiceInput}
+            disabled={isLoading || voiceState === 'transcribing'}
+            className={`p-2.5 rounded-xl border transition-all cursor-pointer shrink-0 ${
+              isListeningOrRecording
+                ? 'bg-rose-600 border-rose-500 text-white shadow-md shadow-rose-500/30 animate-pulse'
+                : voiceState === 'transcribing'
+                ? 'bg-amber-500/15 border-amber-400 text-amber-600 dark:text-amber-300'
+                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-sky-500/10 hover:border-sky-400 hover:text-sky-600 dark:hover:text-sky-300'
+            }`}
+            title={
+              isListeningOrRecording
+                ? 'Hentikan rekaman & kirim ke JOJO'
+                : 'Masukan perintah suara untuk JOJO'
+            }
+            aria-label="Perintah Suara JOJO"
+          >
+            {voiceState === 'transcribing' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : isListeningOrRecording ? (
+              <Square className="w-4 h-4" />
+            ) : (
+              <Mic className="w-4 h-4" />
+            )}
+          </button>
+
           <textarea
             ref={textareaRef}
             rows={2}
@@ -1068,7 +1729,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                 void handleSend();
               }
             }}
-            placeholder="Tulis prompt apa saja untuk AI Bot... (Enter untuk kirim, Shift+Enter baris baru)"
+            placeholder="Ketik atau tekan mikrofon untuk bicara perintah ke JOJO..."
             className="flex-1 resize-none bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
           />
 

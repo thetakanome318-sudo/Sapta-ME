@@ -56,7 +56,7 @@ export const APP_MENUS: AppMenuOption[] = [
   { id: 'presentation', label: 'Presentasi Deck', category: 'Laporan & Eksekutif', description: 'Slide presentasi laporan eksekutif dan progres kerja' },
   { id: 'whatsapp-report', label: 'Pelaporan WhatsApp', category: 'Laporan & Eksekutif', description: 'Generator format pelaporan cepat ke grup WhatsApp pengawas' },
   { id: 'master-data', label: 'Master Data User & Akses', category: 'Administrasi Sistem', description: 'Pendaftaran akun, pembagian hak akses menu, dan peranan sistem' },
-  { id: 'ai-bot', label: 'AI Bot Asisten Serba Bisa', category: 'Administrasi Sistem', description: 'Asisten AI serba bisa untuk konsultasi, analisis foto/PDF, otomasi input data, dan ekspor dokumen sesuai prompt pengguna' },
+  { id: 'ai-bot', label: 'JOJO — Asisten AI & Suara', category: 'Administrasi Sistem', description: 'Asisten AI JOJO untuk perintah suara, konsultasi, analisis foto/PDF, otomasi input data, dan ekspor dokumen' },
 ];
 
 export const ROLE_PRESETS: Record<string, string[]> = {
