@@ -295,6 +295,82 @@ service cloud.firestore {
       allow delete: if isValidId(prepId);
     }
 
+    function isValidSCurveProject(data) {
+      return data.keys().hasAll(['id', 'title', 'contractValue', 'startDate', 'totalWeeks', 'currentWeek', 'items', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'spbjId', 'spbjNumber', 'up3Name', 'locationName', 'contractValue', 'startDate', 'totalWeeks', 'currentWeek', 'items', 'weeklyNotes', 'notes', 'updatedAt', 'createdBy'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))
+        && (!('spbjNumber' in data) || (data.spbjNumber is string && data.spbjNumber.size() <= 128))
+        && (!('up3Name' in data) || (data.up3Name is string && data.up3Name.size() <= 150))
+        && (!('locationName' in data) || (data.locationName is string && data.locationName.size() <= 250))
+        && data.contractValue is number && data.contractValue >= 0
+        && data.startDate is string && data.startDate.size() >= 1 && data.startDate.size() <= 32
+        && data.totalWeeks is number && data.totalWeeks >= 1 && data.totalWeeks <= 104
+        && data.currentWeek is number && data.currentWeek >= 1 && data.currentWeek <= 104
+        && data.items is list && data.items.size() <= 150 && (data.items.size() == 0 || data.items[0] is map)
+        && (!('weeklyNotes' in data) || (data.weeklyNotes is list && data.weeklyNotes.size() <= 104 && (data.weeklyNotes.size() == 0 || data.weeklyNotes[0] is map)))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 32
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128));
+    }
+
+    match /sCurveProjects/{curveId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(curveId) && isValidSCurveProject(request.resource.data);
+      allow delete: if isValidId(curveId);
+    }
+
+    function isValidWorkRealizationSheet(data) {
+      return data.keys().hasAll(['id', 'title', 'rows', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'spbjId', 'spbjNumber', 'up3Name', 'locationName', 'rows', 'notes', 'updatedAt', 'createdBy'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))
+        && (!('spbjNumber' in data) || (data.spbjNumber is string && data.spbjNumber.size() <= 128))
+        && (!('up3Name' in data) || (data.up3Name is string && data.up3Name.size() <= 150))
+        && (!('locationName' in data) || (data.locationName is string && data.locationName.size() <= 250))
+        && data.rows is list && data.rows.size() <= 200 && (data.rows.size() == 0 || data.rows[0] is map)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 32
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128));
+    }
+
+    match /workRealizations/{sheetId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(sheetId) && isValidWorkRealizationSheet(request.resource.data);
+      allow delete: if isValidId(sheetId);
+    }
+
+    function isValidMaterialFileRecord(data) {
+      return data.keys().hasAll(['id', 'spbjId', 'title', 'category', 'fileName', 'fileType', 'mimeType', 'storageMode', 'uploadedDate', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'spbjId', 'spbjNumber', 'projectName', 'up3Name', 'title', 'category', 'fileName', 'fileType', 'mimeType', 'fileSizeBytes', 'fileDataUrl', 'externalUrl', 'storageMode', 'uploadedDate', 'uploadedBy', 'notes', 'updatedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.spbjId is string && data.spbjId.size() >= 1 && data.spbjId.size() <= 128
+        && (!('spbjNumber' in data) || (data.spbjNumber is string && data.spbjNumber.size() <= 128))
+        && (!('projectName' in data) || (data.projectName is string && data.projectName.size() <= 300))
+        && (!('up3Name' in data) || (data.up3Name is string && data.up3Name.size() <= 150))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && data.category in ['Surat Jalan / Pengantar', 'Bon Material (KODE / TUG)', 'Daftar Material / BOQ', 'Foto Material Lapangan', 'Berita Acara / BAST', 'Lainnya']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 300
+        && data.fileType in ['pdf', 'jpg']
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100
+        && (!('fileSizeBytes' in data) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0))
+        && (!('fileDataUrl' in data) || (data.fileDataUrl is string && data.fileDataUrl.size() <= 750000))
+        && (!('externalUrl' in data) || (data.externalUrl is string && data.externalUrl.size() <= 1000))
+        && data.storageMode in ['cloud', 'local', 'url']
+        && data.uploadedDate is string && data.uploadedDate.size() >= 1 && data.uploadedDate.size() <= 32
+        && (!('uploadedBy' in data) || (data.uploadedBy is string && data.uploadedBy.size() <= 128))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 32;
+    }
+
+    match /materialFiles/{fileId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(fileId) && isValidMaterialFileRecord(request.resource.data);
+      allow delete: if isValidId(fileId);
+    }
+
     match /test/{docId} {
       allow read, write: if true;
     }

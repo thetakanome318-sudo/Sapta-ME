@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { SpbjContract, Project, BoqItem, Mandor, ManpowerRecord, LogisticsLaborCost, BopItem, VehicleLease, EmergencyWork, MaterialBongkarItem, MaterialSummaryItem, Equipment, TaskAssignment, LocationTag, Worker } from '../types';
+import React, { useMemo, useState } from 'react';
+import { SpbjContract, Project, BoqItem, Mandor, ManpowerRecord, LogisticsLaborCost, BopItem, VehicleLease, EmergencyWork, MaterialBongkarItem, MaterialSummaryItem, Equipment, TaskAssignment, LocationTag, Worker, SCurveProject } from '../types';
 import { 
   FileText, 
   Plus, 
@@ -18,9 +18,12 @@ import {
   Eye,
   ArrowLeft,
   Trash2,
-  X
+  X,
+  TrendingUp,
+  Briefcase
 } from 'lucide-react';
 import { SpbjSummaryView } from './SpbjSummaryView';
+import { SCurvePreviewCard } from './SCurvePreviewCard';
 
 interface SpbjViewProps {
   spbjList: SpbjContract[];
@@ -46,7 +49,25 @@ interface SpbjViewProps {
   tasks?: TaskAssignment[];
   locationTags?: LocationTag[];
   workers?: Worker[];
+  sCurveProjects?: SCurveProject[];
+  onOpenKurvaS?: (spbjId?: string) => void;
 }
+
+const parseContractRupiah = (val?: string): number => {
+  if (!val) return 0;
+  const digits = val.replace(/[^0-9]/g, '');
+  return digits ? Number(digits) : 0;
+};
+
+const formatCompactRupiah = (val: number): string => {
+  if (val >= 1_000_000_000) {
+    return `Rp${(val / 1_000_000_000).toFixed(2).replace('.', ',')} M`;
+  }
+  if (val >= 1_000_000) {
+    return `Rp${(val / 1_000_000).toFixed(1).replace('.', ',')} Jt`;
+  }
+  return `Rp${Math.round(val).toLocaleString('id-ID')}`;
+};
 
 export const SpbjView: React.FC<SpbjViewProps> = ({
   spbjList,
@@ -72,6 +93,8 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
   tasks = [],
   locationTags = [],
   workers = [],
+  sCurveProjects = [],
+  onOpenKurvaS,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -124,12 +147,39 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
     'UP3 Kebon Jeruk',
   ];
 
-  const availableUp3Options = Array.from(
-    new Set([
-      ...presetUp3Options,
-      ...spbjList.map((s) => s.up3Name?.trim()).filter((v): v is string => Boolean(v)),
-    ])
-  );
+  const availableUp3Options = useMemo(() => {
+    const map = new Map<string, string>();
+    [...presetUp3Options, ...spbjList.map((s) => s.up3Name?.trim()).filter((v): v is string => Boolean(v))].forEach(
+      (name) => {
+        const key = name.trim().toLowerCase();
+        if (key && !map.has(key)) map.set(key, name.trim());
+      }
+    );
+    return Array.from(map.values());
+  }, [spbjList]);
+
+  const up3Summary = useMemo(() => {
+    const grouped = new Map<string, { label: string; count: number; totalValue: number }>();
+    let totalValueAll = 0;
+
+    spbjList.forEach((item) => {
+      const rawName = (item.up3Name || 'UP3 Lainnya').trim() || 'UP3 Lainnya';
+      const key = rawName.toLowerCase();
+      const val = parseContractRupiah(item.contractValue);
+      totalValueAll += val;
+
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.count += 1;
+        existing.totalValue += val;
+      } else {
+        grouped.set(key, { label: rawName, count: 1, totalValue: val });
+      }
+    });
+
+    const list = Array.from(grouped.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+    return { list, totalValueAll };
+  }, [spbjList]);
 
   const calculateDaysRemaining = (endDateStr: string) => {
     const today = new Date();
@@ -182,7 +232,9 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
       item.up3Name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       item.projectName.toLowerCase().includes(searchQuery.toLowerCase());
 
-    const matchesUp3 = up3Filter === 'all' || item.up3Name === up3Filter;
+    const matchesUp3 =
+      up3Filter === 'all' ||
+      (item.up3Name || '').trim().toLowerCase() === up3Filter.trim().toLowerCase();
 
     let matchesStatus = true;
     const daysLeft = calculateDaysRemaining(item.contractEndDate);
@@ -303,10 +355,10 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
             >
               <FileText className="w-5 h-5" />
             </span>
-            <span>Daftar SPBJ Kontrak &amp; Rangkuman 360°</span>
+            <span>Daftar Pekerjaan &amp; Rangkuman</span>
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Manajemen Surat Perjanjian Barang dan Jasa (SPBJ) PLN dan konsolidasi rangkuman seluruh inputan terkait per SPBJ.
+            Manajemen daftar pekerjaan SPBJ PLN dan rangkuman seluruh inputan terkait per pekerjaan.
           </p>
         </div>
 
@@ -320,7 +372,7 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              Tabel SPBJ ({spbjList.length})
+              Daftar Pekerjaan ({spbjList.length})
             </button>
             <button
               onClick={() => {
@@ -334,7 +386,7 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              <span>Rangkuman 360° SPBJ</span>
+              <span>Rangkuman</span>
             </button>
           </div>
 
@@ -492,6 +544,95 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
             />
           </div>
         </button>
+      </div>
+
+      {/* Kotak Jumlah Pekerjaan & Jumlah Pekerjaan per Masing-masing UP3 */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
+            <Building2 className="w-4 h-4" style={{ color: 'var(--app-accent)' }} />
+            <span>Jumlah Pekerjaan &amp; Sebaran per UP3</span>
+          </div>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            Klik kotak UP3 untuk memfilter daftar pekerjaan di bawah
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+          {/* Kotak Utama: Jumlah Seluruh Pekerjaan */}
+          <button
+            type="button"
+            onClick={() => setUp3Filter('all')}
+            className={`text-left p-4 rounded-xl border transition-all cursor-pointer shadow-xs ${
+              up3Filter === 'all'
+                ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent ring-2 ring-[var(--app-accent)]'
+                : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`text-[11px] font-bold uppercase tracking-wide ${
+                  up3Filter === 'all' ? 'opacity-80' : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Jumlah Pekerjaan
+              </span>
+              <Briefcase className="w-4 h-4 shrink-0 opacity-80" />
+            </div>
+            <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums">
+              {spbjList.length}{' '}
+              <span className="text-xs font-sans font-semibold opacity-80">Pekerjaan</span>
+            </div>
+            <div className="mt-1.5 text-[11px] font-mono tabular-nums opacity-85 truncate">
+              {formatCompactRupiah(up3Summary.totalValueAll)} · {up3Summary.list.length} UP3
+            </div>
+          </button>
+
+          {/* Kotak per Masing-Masing UP3 */}
+          {up3Summary.list.map((up3) => {
+            const isSelected = up3Filter.trim().toLowerCase() === up3.label.trim().toLowerCase();
+            const pct = spbjList.length > 0 ? Math.round((up3.count / spbjList.length) * 100) : 0;
+            return (
+              <button
+                key={up3.label}
+                type="button"
+                onClick={() => setUp3Filter(isSelected ? 'all' : up3.label)}
+                className={`text-left p-4 rounded-xl border transition-all cursor-pointer shadow-xs ${
+                  isSelected
+                    ? 'app-accent-soft ring-2 ring-[var(--app-accent)] border-transparent'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                    {up3.label}
+                  </span>
+                  <span className="text-[11px] font-mono font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+                    {pct}%
+                  </span>
+                </div>
+                <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                  {up3.count}{' '}
+                  <span className="text-xs font-sans font-semibold text-slate-500 dark:text-slate-400">
+                    Pekerjaan
+                  </span>
+                </div>
+                <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 truncate">
+                  {formatCompactRupiah(up3.totalValue)}
+                </div>
+                <div className="mt-2 h-1 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${pct}%`,
+                      backgroundColor: 'var(--app-accent)',
+                    }}
+                  />
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Menu Input SPBJ Form */}
@@ -698,7 +839,7 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
                 <th className="p-4 border-r">NILAI KONTRAK</th>
                 <th className="p-4 border-r">TANGGAL MULAI</th>
                 <th className="p-4 border-r">TANGGAL AKHIR</th>
-                <th className="p-4 text-center">STATUS / RANGKUMAN SPBJ</th>
+                <th className="p-4 text-center">STATUS / RANGKUMAN</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
@@ -764,8 +905,20 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
                             title="Lihat Rangkuman Konsolidasi SPBJ ini"
                           >
                             <Layers className="w-3.5 h-3.5" />
-                            <span>Rangkuman 360°</span>
+                            <span>Rangkuman</span>
                           </button>
+
+                          {onOpenKurvaS && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenKurvaS(spbj.id)}
+                              className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-[11px] flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                              title="Lihat & Input Kurva S SPBJ ini"
+                            >
+                              <TrendingUp className="w-3.5 h-3.5" />
+                              <span>Kurva S</span>
+                            </button>
+                          )}
 
                           <button
                             onClick={() => {
@@ -809,6 +962,17 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Live Embedded Kurva S Chart right under SPBJ Table */}
+      <SCurvePreviewCard
+        sCurveProjects={sCurveProjects}
+        spbjList={spbjList}
+        selectedUp3Filter={up3Filter}
+        onOpenFullKurvaS={(spbjId) => {
+          if (onOpenKurvaS) onOpenKurvaS(spbjId);
+          else setActiveTab?.('monitoring-kurva-s');
+        }}
+      />
 
       {/* Modal Addendum / Perpanjangan Tanggal Akhir Kontrak */}
       {editingSpbj && (

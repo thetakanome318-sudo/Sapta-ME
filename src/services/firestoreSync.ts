@@ -30,7 +30,10 @@ import {
   MaterialAllocationSheet,
   MaterialPickupRecord,
   AsbuiltDrawingSheet,
-  WorkPreparationItem
+  WorkPreparationItem,
+  SCurveProject,
+  WorkRealizationSheet,
+  MaterialFileRecord
 } from '../types';
 import { 
   INITIAL_SPBJ_CONTRACTS, 
@@ -47,9 +50,10 @@ import {
   INITIAL_OPERATIONAL_PM_ITEMS,
   INITIAL_MANUAL_JOB_CALCULATIONS,
   INITIAL_MATERIAL_ALLOCATIONS,
-  INITIAL_MATERIAL_PICKUPS,
   INITIAL_ASBUILT_DRAWINGS,
-  INITIAL_WORK_PREPARATIONS
+  INITIAL_WORK_PREPARATIONS,
+  INITIAL_SCURVE_PROJECTS,
+  INITIAL_WORK_REALIZATION_SHEETS
 } from '../data/mockData';
 
 // Helper to sanitize Firestore document data (remove undefined)
@@ -923,7 +927,8 @@ export async function deleteMaterialAllocation(id: string) {
 }
 
 // 20. Material Pickups (Pengambilan Material PLN KODE 1-7 & TUG 1-10)
-const MATERIAL_PICKUPS_SEEDED_KEY = 'sm_material_pickups_seeded_v1';
+const MATERIAL_PICKUPS_SAMPLE_PURGED_KEY = 'sm_material_pickups_sample_purged_v1';
+const SAMPLE_MATERIAL_PICKUP_IDS = new Set(['PKP-001', 'PKP-002']);
 
 function sanitizePickupRecord(record: MaterialPickupRecord): MaterialPickupRecord {
   const safePdfData =
@@ -963,40 +968,52 @@ export function subscribeMaterialPickups(callback: (data: MaterialPickupRecord[]
   return onSnapshot(
     collection(db, path),
     async (snapshot) => {
-      if (snapshot.empty) {
-        let alreadySeeded = false;
-        try {
-          alreadySeeded = localStorage.getItem(MATERIAL_PICKUPS_SEEDED_KEY) === '1';
-        } catch {
-          alreadySeeded = false;
-        }
+      let alreadyPurged = false;
+      try {
+        alreadyPurged = localStorage.getItem(MATERIAL_PICKUPS_SAMPLE_PURGED_KEY) === '1';
+      } catch {
+        alreadyPurged = false;
+      }
 
-        if (!alreadySeeded) {
+      if (snapshot.empty) {
+        if (!alreadyPurged) {
           try {
-            localStorage.setItem(MATERIAL_PICKUPS_SEEDED_KEY, '1');
-            const batch = writeBatch(db);
-            INITIAL_MATERIAL_PICKUPS.forEach((item) => {
-              batch.set(doc(db, path, item.id), cleanData(sanitizePickupRecord(item)));
-            });
-            await batch.commit();
-            callback(INITIAL_MATERIAL_PICKUPS);
-            return;
-          } catch (err) {
-            console.warn('Seed MaterialPickups failed:', err);
+            localStorage.setItem(MATERIAL_PICKUPS_SAMPLE_PURGED_KEY, '1');
+          } catch {
+            // Ignore storage error
           }
         }
-
         callback([]);
         return;
       }
 
-      try {
-        localStorage.setItem(MATERIAL_PICKUPS_SEEDED_KEY, '1');
-      } catch {
-        // Ignore storage error
-      }
       const items: MaterialPickupRecord[] = [];
-      snapshot.forEach((docSnap) => items.push(docSnap.data() as MaterialPickupRecord));
+      const sampleIdsToDelete: string[] = [];
+
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as MaterialPickupRecord;
+        if (!alreadyPurged && SAMPLE_MATERIAL_PICKUP_IDS.has(docSnap.id)) {
+          sampleIdsToDelete.push(docSnap.id);
+        } else {
+          items.push(data);
+        }
+      });
+
+      if (!alreadyPurged) {
+        try {
+          localStorage.setItem(MATERIAL_PICKUPS_SAMPLE_PURGED_KEY, '1');
+          if (sampleIdsToDelete.length > 0) {
+            const batch = writeBatch(db);
+            sampleIdsToDelete.forEach((id) => {
+              batch.delete(doc(db, path, id));
+            });
+            await batch.commit();
+          }
+        } catch (err) {
+          console.warn('Purge sample MaterialPickups failed:', err);
+        }
+      }
+
       callback(items);
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path)
@@ -1255,5 +1272,317 @@ export async function deleteWorkPreparation(id: string) {
     handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
   }
 }
+
+// 23. Monitoring Kurva S (Progres Mingguan)
+const SCURVE_SEEDED_KEY = 'sm_scurve_seeded_v1';
+
+function sanitizeSCurveProject(project: SCurveProject): SCurveProject {
+  const totalWeeks = Math.max(1, Math.min(104, Math.round(Number(project.totalWeeks) || 12)));
+  const currentWeek = Math.max(1, Math.min(totalWeeks, Math.round(Number(project.currentWeek) || 1)));
+  return {
+    id: (project.id || `SCURVE-${Date.now()}`).slice(0, 128),
+    title: (project.title || 'Proyek Kurva S Baru').slice(0, 300),
+    spbjId: project.spbjId ? project.spbjId.slice(0, 128) : undefined,
+    spbjNumber: project.spbjNumber ? project.spbjNumber.slice(0, 128) : undefined,
+    up3Name: project.up3Name ? project.up3Name.slice(0, 150) : undefined,
+    locationName: project.locationName ? project.locationName.slice(0, 250) : undefined,
+    contractValue: Math.max(0, Number(project.contractValue) || 0),
+    startDate: (project.startDate || new Date().toISOString().split('T')[0]).slice(0, 32),
+    totalWeeks,
+    currentWeek,
+    items: (project.items || []).slice(0, 150).map((item, idx) => ({
+      id: (item.id || `SCW-${Date.now()}-${idx}`).slice(0, 128),
+      itemName: (item.itemName || `Item Pekerjaan ${idx + 1}`).slice(0, 300),
+      category: item.category ? item.category.slice(0, 120) : undefined,
+      unit: (item.unit || 'ls').slice(0, 32),
+      contractVolume: Math.max(0, Number(item.contractVolume) || 0),
+      weightPercent: Math.max(0, Math.min(100, Number(item.weightPercent) || 0)),
+      plannedWeekly: Array.from({ length: totalWeeks }, (_, wIdx) =>
+        Math.max(0, Math.min(100, Number((item.plannedWeekly || [])[wIdx]) || 0))
+      ),
+      actualWeekly: Array.from({ length: totalWeeks }, (_, wIdx) =>
+        Math.max(0, Math.min(100, Number((item.actualWeekly || [])[wIdx]) || 0))
+      ),
+    })),
+    weeklyNotes: (project.weeklyNotes || []).slice(0, 104).map((n) => ({
+      weekIndex: Math.max(1, Math.min(totalWeeks, Math.round(Number(n.weekIndex) || 1))),
+      note: (n.note || '').slice(0, 500),
+      updatedBy: n.updatedBy ? n.updatedBy.slice(0, 128) : undefined,
+      updatedAt: n.updatedAt ? n.updatedAt.slice(0, 32) : undefined,
+    })),
+    notes: project.notes ? project.notes.slice(0, 1000) : undefined,
+    updatedAt: (project.updatedAt || new Date().toISOString().split('T')[0]).slice(0, 32),
+    createdBy: project.createdBy ? project.createdBy.slice(0, 128) : undefined,
+  };
+}
+
+export function subscribeSCurveProjects(callback: (data: SCurveProject[]) => void) {
+  const path = 'sCurveProjects';
+  return onSnapshot(
+    collection(db, path),
+    async (snapshot) => {
+      if (snapshot.empty) {
+        let alreadySeeded = false;
+        try {
+          alreadySeeded = localStorage.getItem(SCURVE_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
+        }
+
+        if (!alreadySeeded) {
+          try {
+            const batch = writeBatch(db);
+            INITIAL_SCURVE_PROJECTS.forEach((item) => {
+              batch.set(doc(db, path, item.id), cleanData(sanitizeSCurveProject(item)));
+            });
+            await batch.commit();
+            try {
+              localStorage.setItem(SCURVE_SEEDED_KEY, '1');
+            } catch {
+              // Ignore storage error
+            }
+            callback(INITIAL_SCURVE_PROJECTS);
+            return;
+          } catch (err) {
+            console.warn('Seed SCurveProjects failed:', err);
+            callback(INITIAL_SCURVE_PROJECTS);
+            return;
+          }
+        }
+
+        callback([]);
+        return;
+      }
+
+      try {
+        localStorage.setItem(SCURVE_SEEDED_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      const items: SCurveProject[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as SCurveProject));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function upsertSCurveProject(item: SCurveProject) {
+  const path = 'sCurveProjects';
+  const sanitized = sanitizeSCurveProject(item);
+  try {
+    await setDoc(doc(db, path, sanitized.id), cleanData(sanitized));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${sanitized.id}`);
+  }
+}
+
+export async function deleteSCurveProject(id: string) {
+  const path = 'sCurveProjects';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
+  }
+}
+
+// 24. Monitoring Realisasi Pekerjaan (TM/TR Breakdown + Visual Progres)
+const WORK_REALIZATION_SEEDED_KEY = 'sm_work_realizations_seeded_v1';
+
+function sanitizeWorkRealizationSheet(sheet: WorkRealizationSheet): WorkRealizationSheet {
+  return {
+    id: (sheet.id || `RLZS-${Date.now()}`).slice(0, 128),
+    title: (sheet.title || 'Monitoring Realisasi Baru').slice(0, 300),
+    spbjId: sheet.spbjId ? sheet.spbjId.slice(0, 128) : undefined,
+    spbjNumber: sheet.spbjNumber ? sheet.spbjNumber.slice(0, 128) : undefined,
+    up3Name: sheet.up3Name ? sheet.up3Name.slice(0, 150) : undefined,
+    locationName: sheet.locationName ? sheet.locationName.slice(0, 250) : undefined,
+    rows: (sheet.rows || []).slice(0, 200).map((row, idx) => ({
+      id: (row.id || `RLZR-${Date.now()}-${idx}`).slice(0, 128),
+      description: (row.description || `Item ${idx + 1}`).slice(0, 300),
+      unit: (row.unit || 'btg').slice(0, 32),
+      plannedVolume: Math.max(0, Number(row.plannedVolume) || 0),
+      realizedVolume: Math.max(0, Number(row.realizedVolume) || 0),
+      decimals:
+        row.decimals !== undefined
+          ? Math.max(0, Math.min(4, Math.round(Number(row.decimals) || 0)))
+          : undefined,
+      tmPlanned:
+        row.tmPlanned !== undefined && row.tmPlanned !== null
+          ? Math.max(0, Number(row.tmPlanned) || 0)
+          : undefined,
+      tmRealized:
+        row.tmRealized !== undefined && row.tmRealized !== null
+          ? Math.max(0, Number(row.tmRealized) || 0)
+          : undefined,
+      trPlanned:
+        row.trPlanned !== undefined && row.trPlanned !== null
+          ? Math.max(0, Number(row.trPlanned) || 0)
+          : undefined,
+      trRealized:
+        row.trRealized !== undefined && row.trRealized !== null
+          ? Math.max(0, Number(row.trRealized) || 0)
+          : undefined,
+      notes: row.notes ? row.notes.slice(0, 500) : undefined,
+    })),
+    notes: sheet.notes ? sheet.notes.slice(0, 1000) : undefined,
+    updatedAt: (sheet.updatedAt || new Date().toISOString().split('T')[0]).slice(0, 32),
+    createdBy: sheet.createdBy ? sheet.createdBy.slice(0, 128) : undefined,
+  };
+}
+
+export function subscribeWorkRealizations(callback: (data: WorkRealizationSheet[]) => void) {
+  const path = 'workRealizations';
+  return onSnapshot(
+    collection(db, path),
+    async (snapshot) => {
+      if (snapshot.empty) {
+        let alreadySeeded = false;
+        try {
+          alreadySeeded = localStorage.getItem(WORK_REALIZATION_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
+        }
+
+        if (!alreadySeeded) {
+          try {
+            const batch = writeBatch(db);
+            INITIAL_WORK_REALIZATION_SHEETS.forEach((item) => {
+              batch.set(doc(db, path, item.id), cleanData(sanitizeWorkRealizationSheet(item)));
+            });
+            await batch.commit();
+            try {
+              localStorage.setItem(WORK_REALIZATION_SEEDED_KEY, '1');
+            } catch {
+              // Ignore storage error
+            }
+            callback(INITIAL_WORK_REALIZATION_SHEETS);
+            return;
+          } catch (err) {
+            console.warn('Seed WorkRealizations failed:', err);
+            callback(INITIAL_WORK_REALIZATION_SHEETS);
+            return;
+          }
+        }
+
+        callback([]);
+        return;
+      }
+
+      try {
+        localStorage.setItem(WORK_REALIZATION_SEEDED_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      const items: WorkRealizationSheet[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as WorkRealizationSheet));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function upsertWorkRealization(item: WorkRealizationSheet) {
+  const path = 'workRealizations';
+  const sanitized = sanitizeWorkRealizationSheet(item);
+  try {
+    await setDoc(doc(db, path, sanitized.id), cleanData(sanitized));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${sanitized.id}`);
+  }
+}
+
+export async function deleteWorkRealization(id: string) {
+  const path = 'workRealizations';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
+  }
+}
+
+// 25. File Material (Import PDF & JPG per SPBJ)
+function sanitizeMaterialFileRecord(record: MaterialFileRecord): MaterialFileRecord {
+  const allowedCategories: MaterialFileRecord['category'][] = [
+    'Surat Jalan / Pengantar',
+    'Bon Material (KODE / TUG)',
+    'Daftar Material / BOQ',
+    'Foto Material Lapangan',
+    'Berita Acara / BAST',
+    'Lainnya',
+  ];
+  const category = allowedCategories.includes(record.category)
+    ? record.category
+    : 'Lainnya';
+  const safeDataUrl =
+    record.fileDataUrl && record.fileDataUrl.length <= 720000
+      ? record.fileDataUrl
+      : undefined;
+  const effectiveStorageMode: MaterialFileRecord['storageMode'] =
+    record.fileDataUrl && !safeDataUrl
+      ? 'local'
+      : record.storageMode === 'local' || record.storageMode === 'url'
+      ? record.storageMode
+      : 'cloud';
+
+  return {
+    id: (record.id || `MFILE-${Date.now()}`).slice(0, 128),
+    spbjId: (record.spbjId || 'UNASSIGNED').slice(0, 128),
+    spbjNumber: record.spbjNumber ? record.spbjNumber.slice(0, 128) : undefined,
+    projectName: record.projectName ? record.projectName.slice(0, 300) : undefined,
+    up3Name: record.up3Name ? record.up3Name.slice(0, 150) : undefined,
+    title: (record.title || record.fileName || 'File Material').slice(0, 300),
+    category,
+    fileName: (record.fileName || 'dokumen.pdf').slice(0, 300),
+    fileType: record.fileType === 'jpg' ? 'jpg' : 'pdf',
+    mimeType: (record.mimeType || (record.fileType === 'jpg' ? 'image/jpeg' : 'application/pdf')).slice(0, 100),
+    fileSizeBytes:
+      record.fileSizeBytes !== undefined
+        ? Math.max(0, Math.round(Number(record.fileSizeBytes) || 0))
+        : undefined,
+    fileDataUrl: safeDataUrl,
+    externalUrl: record.externalUrl ? record.externalUrl.slice(0, 1000) : undefined,
+    storageMode: effectiveStorageMode,
+    uploadedDate: (record.uploadedDate || new Date().toISOString().split('T')[0]).slice(0, 32),
+    uploadedBy: record.uploadedBy ? record.uploadedBy.slice(0, 128) : undefined,
+    notes: record.notes ? record.notes.slice(0, 1000) : undefined,
+    updatedAt: (record.updatedAt || new Date().toISOString().split('T')[0]).slice(0, 32),
+  };
+}
+
+export function subscribeMaterialFiles(callback: (data: MaterialFileRecord[]) => void) {
+  const path = 'materialFiles';
+  return onSnapshot(
+    collection(db, path),
+    (snapshot) => {
+      const items: MaterialFileRecord[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as MaterialFileRecord));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function upsertMaterialFile(record: MaterialFileRecord) {
+  const path = 'materialFiles';
+  const sanitized = sanitizeMaterialFileRecord(record);
+  try {
+    await setDoc(doc(db, path, sanitized.id), cleanData(sanitized));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${sanitized.id}`);
+  }
+}
+
+export async function deleteMaterialFile(id: string) {
+  const path = 'materialFiles';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
+  }
+}
+
+
+
 
 

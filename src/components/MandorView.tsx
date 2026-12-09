@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Mandor, Project, SpbjContract, Manpower, MandorLocation } from '../types';
+import React, { useState, useEffect } from 'react';
+import { Mandor, Project, SpbjContract, Manpower, MandorLocation, ManpowerRecord } from '../types';
 import { 
   UserCheck, 
   MapPin, 
@@ -18,9 +18,11 @@ import {
   Image as ImageIcon,
   Eye,
   Maximize,
-  X
+  X,
+  CreditCard
 } from 'lucide-react';
 import { APIProvider, Map, AdvancedMarker, Pin, useMap } from '@vis.gl/react-google-maps';
+import { ManpowerListView } from './ManpowerListView';
 
 interface MandorViewProps {
   mandors: Mandor[];
@@ -28,6 +30,11 @@ interface MandorViewProps {
   spbjList: SpbjContract[];
   onAddMandor: (newMandor: Mandor) => void;
   onUpdateMandorLocation: (mandorId: string, newLocation: string, newProjectName?: string) => void;
+  manpowerRecords?: ManpowerRecord[];
+  onAddManpower?: (manpower: Omit<ManpowerRecord, 'id'>) => void;
+  onUpdateManpower?: (manpower: ManpowerRecord) => void;
+  onDeleteManpower?: (id: string) => void;
+  initialSection?: 'mandor' | 'manpower';
 }
 
 export const MandorView: React.FC<MandorViewProps> = ({
@@ -36,13 +43,24 @@ export const MandorView: React.FC<MandorViewProps> = ({
   spbjList,
   onAddMandor,
   onUpdateMandorLocation,
+  manpowerRecords = [],
+  onAddManpower,
+  onUpdateManpower,
+  onDeleteManpower,
+  initialSection = 'mandor',
 }) => {
+  const [sectionTab, setSectionTab] = useState<'mandor' | 'manpower'>(initialSection);
+  const [focusedMandorId, setFocusedMandorId] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [projectFilter, setProjectFilter] = useState('all');
   const [showInputForm, setShowInputForm] = useState(false);
   const [activeTab, setActiveTab] = useState<'table' | 'map'>('table');
   const [mapSpbjFilter, setMapSpbjFilter] = useState('all');
   const [mapTypeId, setMapTypeId] = useState('satellite');
+
+  useEffect(() => {
+    setSectionTab(initialSection);
+  }, [initialSection]);
 
   // Form State for Mandor Input
   const [mandorName, setMandorName] = useState('');
@@ -201,23 +219,96 @@ export const MandorView: React.FC<MandorViewProps> = ({
         <div>
           <h2 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <HardHat className="w-6 h-6 text-amber-500" />
-            <span>Mandor Pekerjaan</span>
+            <span>Database Mandor & Man Power</span>
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Monitoring Mandor Pekerjaan & Penugasan Multi-Lokasi dengan Manpower.
+            Database Mandor Pekerjaan, realisasi personil Man Power & KTP, dan penugasan multi-lokasi.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => setShowInputForm(!showInputForm)}
-            className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-xl shadow-sm shadow-amber-400/20 transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{showInputForm ? 'Tutup Form' : 'Input Mandor Baru'}</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {sectionTab === 'mandor' && (
+            <button
+              onClick={() => setShowInputForm(!showInputForm)}
+              className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-xl shadow-sm shadow-amber-400/20 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{showInputForm ? 'Tutup Form' : 'Input Mandor Baru'}</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Sub-Navigation Tabs: Data Mandor vs Daftar Man Power */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-2 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSectionTab('mandor');
+              setFocusedMandorId('ALL');
+            }}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+              sectionTab === 'mandor'
+                ? 'bg-slate-900 text-amber-400 dark:bg-amber-400 dark:text-slate-950 shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <HardHat className="w-4 h-4" />
+            <span>Data & Monitoring Mandor</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+              sectionTab === 'mandor'
+                ? 'bg-amber-400/20 text-amber-300 dark:bg-slate-950/20 dark:text-slate-950'
+                : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+            }`}>
+              {mandors.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSectionTab('manpower')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+              sectionTab === 'manpower'
+                ? 'bg-slate-900 text-amber-400 dark:bg-amber-400 dark:text-slate-950 shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <CreditCard className="w-4 h-4" />
+            <span>Daftar Man Power & KTP</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+              sectionTab === 'manpower'
+                ? 'bg-amber-400/20 text-amber-300 dark:bg-slate-950/20 dark:text-slate-950'
+                : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+            }`}>
+              {manpowerRecords.length}
+            </span>
+          </button>
+        </div>
+
+        <div className="px-3 text-[11px] font-medium text-slate-500 dark:text-slate-400 hidden sm:flex items-center gap-3">
+          <span>
+            Aktif On-Site:{' '}
+            <strong className="text-emerald-600 dark:text-emerald-400 font-mono">
+              {manpowerRecords.filter((mp) => mp.status === 'Aktif On-Site').length}
+            </strong>{' '}
+            Personil
+          </span>
+        </div>
+      </div>
+
+      {sectionTab === 'manpower' && onAddManpower && onUpdateManpower && onDeleteManpower ? (
+        <ManpowerListView
+          manpowerList={manpowerRecords}
+          spbjList={spbjList}
+          mandors={mandors}
+          onAddManpower={onAddManpower}
+          onUpdateManpower={onUpdateManpower}
+          onDeleteManpower={onDeleteManpower}
+          initialSelectedMandor={focusedMandorId}
+        />
+      ) : (
+        <>
 
       {/* Form Input Mandor (Collapsible) */}
       {showInputForm && (
@@ -585,8 +676,22 @@ export const MandorView: React.FC<MandorViewProps> = ({
                   filteredMandors.map((m, idx) => {
                     const loc1 = m.locations && m.locations.length > 0 ? m.locations[0].locationName : m.workLocation;
                     const loc2 = m.locations && m.locations.length > 1 ? m.locations[1].locationName : '-';
-                    const mpCount1 = m.workerCount > 0 ? `${m.workerCount} Teknisi` : '0 Orang';
+                    const linkedManpower = manpowerRecords.filter(
+                      (mp) =>
+                        mp.mandorId === m.id ||
+                        (mp.mandorName || '').toLowerCase() === m.name.toLowerCase()
+                    );
+                    const realizedMpCount =
+                      linkedManpower.length > 0 ? linkedManpower.length : m.workerCount;
+                    const mpCount1 =
+                      realizedMpCount > 0 ? `${realizedMpCount} Personil` : '0 Orang';
                     const mpCount2 = m.locations && m.locations.length > 1 ? 'Tim Subkon' : '-';
+                    const memberPreview =
+                      linkedManpower.length > 0
+                        ? linkedManpower.map((p) => p.name).join(', ')
+                        : m.manpowerList && m.manpowerList.length > 0
+                        ? m.manpowerList.map((p) => p.name).join(', ')
+                        : '';
 
                     return (
                       <tr key={m.id} className="hover:bg-amber-500/5 dark:hover:bg-slate-800/50 transition-colors">
@@ -606,13 +711,21 @@ export const MandorView: React.FC<MandorViewProps> = ({
                           <div className="text-[10px] text-slate-500 mt-0.5 truncate max-w-[180px]">{m.projectName}</div>
                         </td>
                         <td className="px-4 py-3 border-r border-slate-200 dark:border-slate-800">
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-400 text-xs font-bold font-mono border border-amber-500/30">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFocusedMandorId(m.id);
+                              setSectionTab('manpower');
+                            }}
+                            title="Lihat & kelola daftar Man Power di bawah mandor ini"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 text-xs font-bold font-mono border border-amber-500/30 transition-colors cursor-pointer"
+                          >
                             <Users className="w-3.5 h-3.5 text-amber-500" />
-                            {mpCount1}
-                          </span>
-                          {m.manpowerList && m.manpowerList.length > 0 && (
-                            <div className="text-[10px] text-slate-500 mt-1 truncate max-w-[150px]" title={m.manpowerList.map(p => p.name).join(', ')}>
-                              {m.manpowerList.map(p => p.name).join(', ')}
+                            <span>{mpCount1}</span>
+                          </button>
+                          {memberPreview && (
+                            <div className="text-[10px] text-slate-500 mt-1 truncate max-w-[170px]" title={memberPreview}>
+                              {memberPreview}
                             </div>
                           )}
                         </td>
@@ -844,6 +957,8 @@ export const MandorView: React.FC<MandorViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

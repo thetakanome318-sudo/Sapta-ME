@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { TaskAssignment, Project, Worker } from '../types';
+import { TaskAssignment, Project, Worker, SCurveProject } from '../types';
 import { 
   BarChart3, 
   CheckCircle2, 
@@ -18,12 +18,15 @@ import {
 } from 'lucide-react';
 import { APIProvider, Map, AdvancedMarker } from '@vis.gl/react-google-maps';
 import { exportProgressReportPDF } from '../utils/pdfExport';
+import { SCurvePreviewCard } from './SCurvePreviewCard';
 
 interface WorkMonitoringViewProps {
   tasks: TaskAssignment[];
   projects: Project[];
   workers: Worker[];
   onUpdateTaskStatus: (taskId: string, status: TaskAssignment['status']) => void;
+  sCurveProjects?: SCurveProject[];
+  onOpenKurvaS?: (spbjId?: string) => void;
 }
 
 export const WorkMonitoringView: React.FC<WorkMonitoringViewProps> = ({
@@ -31,6 +34,8 @@ export const WorkMonitoringView: React.FC<WorkMonitoringViewProps> = ({
   projects,
   workers,
   onUpdateTaskStatus,
+  sCurveProjects = [],
+  onOpenKurvaS,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [projectFilter, setProjectFilter] = useState('all');
@@ -107,6 +112,12 @@ export const WorkMonitoringView: React.FC<WorkMonitoringViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Live Monitoring Kurva S */}
+      <SCurvePreviewCard
+        sCurveProjects={sCurveProjects}
+        onOpenFullKurvaS={(spbjId) => onOpenKurvaS?.(spbjId)}
+      />
 
       {/* Project Progress Overview Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

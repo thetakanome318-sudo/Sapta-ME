@@ -35,7 +35,9 @@ import {
   ClipboardCheck,
   PenTool,
   Bot,
-  ClipboardList
+  ClipboardList,
+  BarChart3,
+  FolderOpen
 } from 'lucide-react';
 import { UserAccount } from '../types';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -79,13 +81,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const navItems = [
-    { id: 'spbj-list', label: 'Daftar SPBJ Kontrak', icon: FileText },
+    { id: 'spbj-list', label: 'Daftar Pekerjaan', icon: FileText },
     { id: 'persiapan-pekerjaan', label: 'Persiapan Pekerjaan', icon: ClipboardList },
-    { id: 'boq', label: 'Bill of Quantities (BOQ)', icon: FileSpreadsheet },
-    { id: 'perhitungan-manual', label: 'Perhitungan Manual', icon: Calculator },
-    { id: 'alokasi-material', label: 'Alokasi Material', icon: Layers },
-    { id: 'pengambilan-material', label: 'Pengambilan Material', icon: ClipboardCheck },
-    { id: 'mandor', label: 'Database Mandor', icon: Users },
+    {
+      id: 'boq',
+      label: 'Bill of Quantities (BOQ)',
+      icon: FileSpreadsheet,
+      subItems: [
+        { id: 'boq', label: 'RAB & BOQ Pekerjaan', icon: FileSpreadsheet },
+        { id: 'perhitungan-manual', label: 'Perhitungan Manual', icon: Calculator }
+      ]
+    },
+    {
+      id: 'alokasi-material',
+      label: 'Alokasi Material',
+      icon: Layers,
+      subItems: [
+        { id: 'alokasi-material', label: 'Matriks Alokasi Material', icon: Layers },
+        { id: 'pengambilan-material', label: 'Pengambilan Material', icon: ClipboardCheck },
+        { id: 'file-material', label: 'FILE MATERIAL', icon: FolderOpen },
+        { id: 'monitoring-alat', label: 'Alat Kerja', icon: Wrench },
+        { id: 'monitoring-apd', label: 'Monitoring APD', icon: ShieldCheck },
+        { id: 'monitoring-mdu', label: 'Material MDU', icon: Package },
+        { id: 'monitoring-nonmdu', label: 'Material NON MDU', icon: Box },
+        { id: 'monitoring-bongkar', label: 'Material Bongkar', icon: Package }
+      ]
+    },
+    { id: 'mandor', label: 'Database Mandor & Man Power', icon: Users },
     { 
       id: 'bop', 
       label: 'BOP (Biaya Operasional)', 
@@ -104,18 +126,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Monitoring Pekerjaan', 
       icon: Activity,
       subItems: [
-        { id: 'monitoring-manpower', label: 'Daftar Man Power', icon: Users },
         { id: 'monitoring-realisasi', label: 'Realisasi Pekerjaan', icon: TrendingUp },
-        { id: 'monitoring-tagging', label: 'Tagging Lokasi', icon: MapPin },
-        { id: 'monitoring-timeline', label: 'Timeline Pekerjaan', icon: Calendar },
-        { id: 'monitoring-alat', label: 'Alat Kerja', icon: Wrench },
-        { id: 'monitoring-apd', label: 'Monitoring APD', icon: ShieldCheck },
-        { id: 'monitoring-mdu', label: 'Material MDU', icon: Package },
-        { id: 'monitoring-nonmdu', label: 'Material NON MDU', icon: Box },
-        { id: 'monitoring-bongkar', label: 'Material Bongkar', icon: Package }
+        { id: 'monitoring-kurva-s', label: 'Monitoring Kurva S', icon: BarChart3 },
+        { id: 'monitoring-timeline', label: 'Timeline Pekerjaan', icon: Calendar }
       ]
     },
-    { id: 'map-maker', label: 'Map Maker (Offline)', icon: MapPin },
+    {
+      id: 'map-maker',
+      label: 'Map Maker (Offline)',
+      icon: MapPin,
+      subItems: [
+        { id: 'map-maker', label: 'Peta & Rute GPS (Map Maker)', icon: MapPin },
+        { id: 'monitoring-tagging', label: 'Tagging Lokasi', icon: MapPin }
+      ]
+    },
     { id: 'asbuilt-drawing', label: 'As-Built Drawing', icon: PenTool },
     { 
       id: 'warehouse', 
@@ -176,17 +200,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
       if (allowed.some(a => warehouseFamily.includes(a))) return true;
     }
 
-    // Map Maker, Operasional PM, Perhitungan Manual & Alokasi Material are available for existing logged-in accounts
+    if (id === 'mandor' && allowed.includes('monitoring-manpower')) return true;
+
+    if (id === 'map-maker' || id === 'monitoring-tagging') {
+      return true;
+    }
+
     if (
-      id === 'map-maker' ||
       id === 'operasional-pm' ||
       id === 'operasional-pm-input' ||
       id === 'operasional-pm-laporan' ||
       id === 'perhitungan-manual' ||
       id === 'alokasi-material' ||
+      id === 'monitoring-alat' ||
+      id === 'monitoring-apd' ||
+      id === 'monitoring-mdu' ||
+      id === 'monitoring-nonmdu' ||
+      id === 'monitoring-bongkar' ||
       id === 'pengambilan-material' ||
+      id === 'file-material' ||
       id === 'asbuilt-drawing' ||
       id === 'persiapan-pekerjaan' ||
+      id === 'monitoring-kurva-s' ||
+      id === 'monitoring-realisasi' ||
       id === 'ai-bot'
     ) {
       return true;
@@ -276,8 +312,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               const hasSubItems = allowedSubItems && allowedSubItems.length > 0;
               
               const isSpbjFamily = item.id === 'spbj' && ['spbj', 'spbj-list', 'spbj-summary'].includes(activeTab);
+              const isBoqFamily = item.id === 'boq' && ['boq', 'perhitungan-manual'].includes(activeTab);
               const isBopFamily = item.id === 'bop' && ['bop', 'bop-management', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'vehicle-lease', 'logistics-labor'].includes(activeTab);
-              const isParentActive = activeTab === item.id || isSpbjFamily || isBopFamily || (hasSubItems && allowedSubItems?.some(sub => activeTab === sub.id));
+              const isAlokasiFamily = item.id === 'alokasi-material' && ['alokasi-material', 'pengambilan-material', 'file-material', 'monitoring-alat', 'monitoring-apd', 'monitoring-mdu', 'monitoring-nonmdu', 'monitoring-bongkar'].includes(activeTab);
+              const isMapMakerFamily = item.id === 'map-maker' && ['map-maker', 'monitoring-tagging'].includes(activeTab);
+              const isParentActive = activeTab === item.id || isSpbjFamily || isBoqFamily || isBopFamily || isAlokasiFamily || isMapMakerFamily || (hasSubItems && allowedSubItems?.some(sub => activeTab === sub.id));
               const isExpanded = expandedMenus[item.id] !== undefined ? expandedMenus[item.id] : isParentActive;
 
               return (

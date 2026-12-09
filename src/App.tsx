@@ -23,9 +23,11 @@ import {
   INITIAL_MATERIAL_ALLOCATIONS,
   INITIAL_MATERIAL_PICKUPS,
   INITIAL_ASBUILT_DRAWINGS,
-  INITIAL_WORK_PREPARATIONS
+  INITIAL_WORK_PREPARATIONS,
+  INITIAL_SCURVE_PROJECTS,
+  INITIAL_WORK_REALIZATION_SHEETS
 } from './data/mockData';
-import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet, WorkPreparationItem } from './types';
+import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet, WorkPreparationItem, SCurveProject, WorkRealizationSheet, MaterialFileRecord } from './types';
 import { testFirestoreConnection } from './firebase';
 import {
   subscribeSpbjContracts,
@@ -76,7 +78,16 @@ import {
   deleteAsbuiltDrawing,
   subscribeWorkPreparations,
   upsertWorkPreparation,
-  deleteWorkPreparation
+  deleteWorkPreparation,
+  subscribeSCurveProjects,
+  upsertSCurveProject,
+  deleteSCurveProject,
+  subscribeWorkRealizations,
+  upsertWorkRealization,
+  deleteWorkRealization,
+  subscribeMaterialFiles,
+  upsertMaterialFile,
+  deleteMaterialFile
 } from './services/firestoreSync';
 
 import { Sidebar } from './components/Sidebar';
@@ -109,7 +120,6 @@ import { WarehouseAmbonView } from './components/WarehouseAmbonView';
 import { WarehouseTualView } from './components/WarehouseTualView';
 import { WorkerDetailModal } from './components/WorkerDetailModal';
 import { CheckInModal } from './components/CheckInModal';
-import { ManpowerListView } from './components/ManpowerListView';
 import { SpbjSummaryView } from './components/SpbjSummaryView';
 
 import { LoginView } from './components/LoginView';
@@ -118,11 +128,13 @@ import { MapMakerView } from './components/MapMakerView';
 import { ManualCalculationView } from './components/ManualCalculationView';
 import { MaterialAllocationView } from './components/MaterialAllocationView';
 import { MaterialPickupView } from './components/MaterialPickupView';
+import { MaterialFileView } from './components/MaterialFileView';
 import { AsbuiltDrawingView } from './components/AsbuiltDrawingView';
 import { WorkPreparationView } from './components/WorkPreparationView';
+import { SCurveMonitoringView } from './components/SCurveMonitoringView';
 import { AiBotView, AddAsbuiltElementsPayload } from './components/AiBotView';
 import { GlobalAndroidDownloadSheet } from './components/GlobalAndroidDownloadSheet';
-import { Bot } from 'lucide-react';
+import { Bot, Layers, Wrench, ShieldCheck, Package, Box, FileSpreadsheet, Calculator, MapPin, ClipboardCheck, FolderOpen } from 'lucide-react';
 import {
   AppColorTheme,
   COLOR_THEME_STORAGE_KEY,
@@ -254,7 +266,16 @@ export default function App() {
       const cached = localStorage.getItem('sm_material_pickups_cache_v1');
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) {
+          if (localStorage.getItem('sm_material_pickups_sample_purged_v1') !== '1') {
+            const filtered = parsed.filter(
+              (item: MaterialPickupRecord) => item?.id !== 'PKP-001' && item?.id !== 'PKP-002'
+            );
+            localStorage.setItem('sm_material_pickups_cache_v1', JSON.stringify(filtered));
+            return filtered;
+          }
+          return parsed;
+        }
       }
     } catch {
       // Ignore cache read error
@@ -285,8 +306,45 @@ export default function App() {
     }
     return INITIAL_WORK_PREPARATIONS;
   });
+  const [sCurveProjects, setSCurveProjects] = useState<SCurveProject[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_scurve_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return INITIAL_SCURVE_PROJECTS;
+  });
+  const [workRealizations, setWorkRealizations] = useState<WorkRealizationSheet[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_work_realizations_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return INITIAL_WORK_REALIZATION_SHEETS;
+  });
+  const [materialFiles, setMaterialFiles] = useState<MaterialFileRecord[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_material_files_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return [];
+  });
   const [locationTags, setLocationTags] = useState<LocationTag[]>([]);
   const [selectedSummarySpbjId, setSelectedSummarySpbjId] = useState<string>('');
+  const [selectedSCurveSpbjId, setSelectedSCurveSpbjId] = useState<string>('');
 
   // Modals State
   const [selectedWorkerForModal, setSelectedWorkerForModal] = useState<Worker | null>(null);
@@ -461,6 +519,39 @@ export default function App() {
       }
     });
 
+    const unsubSCurveProjects = subscribeSCurveProjects((data) => {
+      if (data) {
+        setSCurveProjects(data);
+        try {
+          localStorage.setItem('sm_scurve_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
+    });
+
+    const unsubWorkRealizations = subscribeWorkRealizations((data) => {
+      if (data) {
+        setWorkRealizations(data);
+        try {
+          localStorage.setItem('sm_work_realizations_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
+    });
+
+    const unsubMaterialFiles = subscribeMaterialFiles((data) => {
+      if (data) {
+        setMaterialFiles(data);
+        try {
+          localStorage.setItem('sm_material_files_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
+    });
+
     return () => {
       unsubSpbj();
       unsubBoq();
@@ -481,6 +572,9 @@ export default function App() {
       unsubMaterialPickups();
       unsubAsbuiltDrawings();
       unsubWorkPreparations();
+      unsubSCurveProjects();
+      unsubWorkRealizations();
+      unsubMaterialFiles();
     };
   }, []);
 
@@ -509,13 +603,24 @@ export default function App() {
       // Map Maker, Operasional PM, Perhitungan Manual & Alokasi Material are universally available to logged-in users (matches Sidebar.tsx)
       if (
         activeTab === 'map-maker' ||
+        activeTab === 'monitoring-tagging' ||
         activeTab === 'operasional-pm' ||
         activeTab === 'operasional-pm-laporan' ||
         activeTab === 'perhitungan-manual' ||
         activeTab === 'alokasi-material' ||
+        activeTab === 'monitoring-alat' ||
+        activeTab === 'monitoring-apd' ||
+        activeTab === 'monitoring-mdu' ||
+        activeTab === 'monitoring-nonmdu' ||
+        activeTab === 'monitoring-bongkar' ||
         activeTab === 'pengambilan-material' ||
+        activeTab === 'file-material' ||
         activeTab === 'asbuilt-drawing' ||
         activeTab === 'persiapan-pekerjaan' ||
+        activeTab === 'monitoring-kurva-s' ||
+        activeTab === 'monitoring-realisasi' ||
+        activeTab === 'mandor' ||
+        activeTab === 'monitoring-manpower' ||
         activeTab === 'ai-bot'
       ) {
         return;
@@ -955,6 +1060,110 @@ export default function App() {
     );
   };
 
+  // Monitoring Kurva S Actions (Cloud Synchronized)
+  const syncSCurveCache = (next: SCurveProject[]) => {
+    try {
+      localStorage.setItem('sm_scurve_cache_v1', JSON.stringify(next));
+      localStorage.setItem('sm_scurve_seeded_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleUpsertSCurveProject = (project: SCurveProject) => {
+    setSCurveProjects((prev) => {
+      const exists = prev.some((p) => p.id === project.id);
+      const next = exists
+        ? prev.map((p) => (p.id === project.id ? project : p))
+        : [project, ...prev];
+      syncSCurveCache(next);
+      return next;
+    });
+    upsertSCurveProject(project).catch((err) =>
+      console.error('Upsert SCurveProject error:', err)
+    );
+  };
+
+  const handleDeleteSCurveProject = (id: string) => {
+    setSCurveProjects((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      syncSCurveCache(next);
+      return next;
+    });
+    deleteSCurveProject(id).catch((err) =>
+      console.error('Delete SCurveProject error:', err)
+    );
+  };
+
+  // Monitoring Realisasi Actions (Cloud Synchronized)
+  const syncWorkRealizationsCache = (next: WorkRealizationSheet[]) => {
+    try {
+      localStorage.setItem('sm_work_realizations_cache_v1', JSON.stringify(next));
+      localStorage.setItem('sm_work_realizations_seeded_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleUpsertWorkRealization = (sheet: WorkRealizationSheet) => {
+    setWorkRealizations((prev) => {
+      const exists = prev.some((s) => s.id === sheet.id);
+      const next = exists
+        ? prev.map((s) => (s.id === sheet.id ? sheet : s))
+        : [sheet, ...prev];
+      syncWorkRealizationsCache(next);
+      return next;
+    });
+    upsertWorkRealization(sheet).catch((err) =>
+      console.error('Upsert WorkRealization error:', err)
+    );
+  };
+
+  const handleDeleteWorkRealization = (id: string) => {
+    setWorkRealizations((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      syncWorkRealizationsCache(next);
+      return next;
+    });
+    deleteWorkRealization(id).catch((err) =>
+      console.error('Delete WorkRealization error:', err)
+    );
+  };
+
+  // File Material (Import PDF & JPG per SPBJ) Actions (Cloud Synchronized)
+  const syncMaterialFilesCache = (next: MaterialFileRecord[]) => {
+    try {
+      localStorage.setItem('sm_material_files_cache_v1', JSON.stringify(next));
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleUpsertMaterialFile = (record: MaterialFileRecord) => {
+    setMaterialFiles((prev) => {
+      const exists = prev.some((f) => f.id === record.id);
+      const next = exists
+        ? prev.map((f) => (f.id === record.id ? record : f))
+        : [record, ...prev];
+      syncMaterialFilesCache(next);
+      return next;
+    });
+    upsertMaterialFile(record).catch((err) =>
+      console.error('Upsert MaterialFile error:', err)
+    );
+  };
+
+  const handleDeleteMaterialFile = (id: string) => {
+    setMaterialFiles((prev) => {
+      const next = prev.filter((f) => f.id !== id);
+      syncMaterialFilesCache(next);
+      return next;
+    });
+    deleteMaterialFile(id).catch((err) =>
+      console.error('Delete MaterialFile error:', err)
+    );
+  };
+
   const handleAddAsbuiltElements = (payload: AddAsbuiltElementsPayload) => {
     const incomingNodes = Array.isArray(payload.nodes) ? payload.nodes : [];
     const incomingAnnotations = Array.isArray(payload.annotations) ? payload.annotations : [];
@@ -1348,6 +1557,11 @@ export default function App() {
               tasks={tasks}
               locationTags={locationTags}
               workers={workers}
+              sCurveProjects={sCurveProjects}
+              onOpenKurvaS={(spbjId) => {
+                setSelectedSCurveSpbjId(spbjId || '');
+                setActiveTab('monitoring-kurva-s');
+              }}
               onOpenSummary={(spbjId) => {
                 setSelectedSummarySpbjId(spbjId);
                 setActiveTab('spbj-summary');
@@ -1377,6 +1591,35 @@ export default function App() {
             />
           )}
 
+          {['boq', 'perhitungan-manual'].includes(activeTab) && (
+            <div className="mb-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2 shadow-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'boq', label: 'RAB & BOQ Pekerjaan', icon: FileSpreadsheet },
+                  { id: 'perhitungan-manual', label: 'Perhitungan Manual', icon: Calculator },
+                ].map((tab) => {
+                  const TabIcon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-slate-900 text-amber-400 dark:bg-amber-400 dark:text-slate-950 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <TabIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {activeTab === 'boq' && (
             <BoqView
               boqItems={boqItems}
@@ -1398,6 +1641,41 @@ export default function App() {
             />
           )}
 
+          {['alokasi-material', 'pengambilan-material', 'file-material', 'monitoring-alat', 'monitoring-apd', 'monitoring-mdu', 'monitoring-nonmdu', 'monitoring-bongkar'].includes(activeTab) && (
+            <div className="mb-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2 shadow-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'alokasi-material', label: 'Matriks Alokasi Material', icon: Layers },
+                  { id: 'pengambilan-material', label: 'Pengambilan Material', icon: ClipboardCheck },
+                  { id: 'file-material', label: 'FILE MATERIAL', icon: FolderOpen },
+                  { id: 'monitoring-alat', label: 'Alat Kerja', icon: Wrench },
+                  { id: 'monitoring-apd', label: 'Monitoring APD', icon: ShieldCheck },
+                  { id: 'monitoring-mdu', label: 'Material MDU', icon: Package },
+                  { id: 'monitoring-nonmdu', label: 'Material NON MDU', icon: Box },
+                  { id: 'monitoring-bongkar', label: 'Material Bongkar', icon: Package },
+                ].map((tab) => {
+                  const TabIcon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-slate-900 text-amber-400 dark:bg-amber-400 dark:text-slate-950 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <TabIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {activeTab === 'alokasi-material' && (
             <MaterialAllocationView
               allocations={materialAllocations}
@@ -1415,6 +1693,16 @@ export default function App() {
               currentUser={currentUser}
               onUpsertPickup={handleUpsertMaterialPickup}
               onDeletePickup={handleDeleteMaterialPickup}
+            />
+          )}
+
+          {activeTab === 'file-material' && (
+            <MaterialFileView
+              files={materialFiles}
+              spbjList={spbjContracts}
+              currentUser={currentUser}
+              onUpsertFile={handleUpsertMaterialFile}
+              onDeleteFile={handleDeleteMaterialFile}
             />
           )}
 
@@ -1452,13 +1740,18 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'mandor' && (
+          {(activeTab === 'mandor' || activeTab === 'monitoring-manpower') && (
             <MandorView
               mandors={mandors}
               projects={projects}
               spbjList={spbjContracts}
               onAddMandor={handleAddMandor}
               onUpdateMandorLocation={handleUpdateMandorLocation}
+              manpowerRecords={manpowerRecords}
+              onAddManpower={handleAddManpower}
+              onUpdateManpower={handleUpdateManpower}
+              onDeleteManpower={handleDeleteManpower}
+              initialSection={activeTab === 'monitoring-manpower' ? 'manpower' : 'mandor'}
             />
           )}
 
@@ -1468,26 +1761,66 @@ export default function App() {
               projects={projects}
               workers={workers}
               onUpdateTaskStatus={handleUpdateTaskStatus}
+              sCurveProjects={sCurveProjects}
+              onOpenKurvaS={(spbjId) => {
+                setSelectedSCurveSpbjId(spbjId || '');
+                setActiveTab('monitoring-kurva-s');
+              }}
             />
           )}
 
-          {activeTab === 'monitoring-manpower' && (
-            <ManpowerListView
-              manpowerList={manpowerRecords}
+          {activeTab === 'monitoring-kurva-s' && (
+            <SCurveMonitoringView
+              projects={sCurveProjects}
               spbjList={spbjContracts}
-              mandors={mandors}
-              onAddManpower={handleAddManpower}
-              onUpdateManpower={handleUpdateManpower}
-              onDeleteManpower={handleDeleteManpower}
+              boqItems={boqItems}
+              initialSpbjId={selectedSCurveSpbjId}
+              currentUser={currentUser}
+              onUpsertProject={handleUpsertSCurveProject}
+              onDeleteProject={handleDeleteSCurveProject}
             />
           )}
 
           {activeTab === 'monitoring-realisasi' && (
-            <WorkRealizationView spbjList={spbjContracts} />
+            <WorkRealizationView
+              sheets={workRealizations}
+              spbjList={spbjContracts}
+              currentUser={currentUser}
+              onUpsertSheet={handleUpsertWorkRealization}
+              onDeleteSheet={handleDeleteWorkRealization}
+            />
           )}
 
           {activeTab === 'monitoring-tagging' && (
-            <LocationTaggingView />
+            <>
+              <div className="mb-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2 shadow-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: 'map-maker', label: 'Peta & Rute GPS (Map Maker)', icon: MapPin },
+                    { id: 'monitoring-tagging', label: 'Tagging Lokasi', icon: MapPin },
+                  ].map((tab) => {
+                    const TabIcon = tab.icon;
+                    const isActive = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                          isActive
+                            ? 'bg-slate-900 text-amber-400 dark:bg-amber-400 dark:text-slate-950 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <TabIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <LocationTaggingView />
+            </>
           )}
 
           {activeTab === 'monitoring-timeline' && (
@@ -1652,7 +1985,35 @@ export default function App() {
           )}
 
           {activeTab === 'map-maker' && (
-            <MapMakerView spbjList={spbjContracts} locationTags={locationTags} />
+            <>
+              <div className="mb-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2 shadow-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: 'map-maker', label: 'Peta & Rute GPS (Map Maker)', icon: MapPin },
+                    { id: 'monitoring-tagging', label: 'Tagging Lokasi', icon: MapPin },
+                  ].map((tab) => {
+                    const TabIcon = tab.icon;
+                    const isActive = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                          isActive
+                            ? 'bg-slate-900 text-amber-400 dark:bg-amber-400 dark:text-slate-950 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <TabIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <MapMakerView spbjList={spbjContracts} locationTags={locationTags} />
+            </>
           )}
 
           {activeTab === 'asbuilt-drawing' && (

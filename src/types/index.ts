@@ -480,6 +480,37 @@ export interface MaterialPickupRecord {
   items: MaterialPickupItem[];
 }
 
+export type MaterialFileType = 'pdf' | 'jpg';
+
+export type MaterialFileCategory =
+  | 'Surat Jalan / Pengantar'
+  | 'Bon Material (KODE / TUG)'
+  | 'Daftar Material / BOQ'
+  | 'Foto Material Lapangan'
+  | 'Berita Acara / BAST'
+  | 'Lainnya';
+
+export interface MaterialFileRecord {
+  id: string;
+  spbjId: string;
+  spbjNumber?: string;
+  projectName?: string;
+  up3Name?: string;
+  title: string;
+  category: MaterialFileCategory;
+  fileName: string;
+  fileType: MaterialFileType;
+  mimeType: string;
+  fileSizeBytes?: number;
+  fileDataUrl?: string;
+  externalUrl?: string;
+  storageMode: 'cloud' | 'local' | 'url';
+  uploadedDate: string;
+  uploadedBy?: string;
+  notes?: string;
+  updatedAt: string;
+}
+
 export type AsbuiltWorkStatus = 'baru' | 'rehab' | 'bongkar' | 'existing';
 
 export type AsbuiltNodeKind =
@@ -673,4 +704,66 @@ export interface WorkPreparationItem {
   createdBy?: string;
 }
 
+export interface SCurveWorkItem {
+  id: string;
+  itemName: string;
+  category?: string;
+  unit: string;
+  contractVolume: number;
+  weightPercent: number;
+  plannedWeekly: number[];
+  actualWeekly: number[];
+}
+
+export interface SCurveWeeklyNote {
+  weekIndex: number;
+  note: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface SCurveProject {
+  id: string;
+  title: string;
+  spbjId?: string;
+  spbjNumber?: string;
+  up3Name?: string;
+  locationName?: string;
+  contractValue: number;
+  startDate: string;
+  totalWeeks: number;
+  currentWeek: number;
+  items: SCurveWorkItem[];
+  weeklyNotes?: SCurveWeeklyNote[];
+  notes?: string;
+  updatedAt: string;
+  createdBy?: string;
+}
+
+export interface WorkRealizationRow {
+  id: string;
+  description: string;
+  unit: string;
+  plannedVolume: number;
+  realizedVolume: number;
+  decimals?: number;
+  tmPlanned?: number;
+  tmRealized?: number;
+  trPlanned?: number;
+  trRealized?: number;
+  notes?: string;
+}
+
+export interface WorkRealizationSheet {
+  id: string;
+  title: string;
+  spbjId?: string;
+  spbjNumber?: string;
+  up3Name?: string;
+  locationName?: string;
+  rows: WorkRealizationRow[];
+  notes?: string;
+  updatedAt: string;
+  createdBy?: string;
+}
 

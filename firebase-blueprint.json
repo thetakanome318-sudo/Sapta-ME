@@ -435,6 +435,94 @@
         "createdBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "spbjNumber", "jobName", "contractValue", "workLocation", "mduAvailability", "mduItems", "mandorName", "readinessStatus", "updatedAt"]
+    },
+    "SCurveProject": {
+      "title": "SCurveProject",
+      "description": "Monitoring Kurva S pekerjaan proyek berbasis rencana dan realisasi progres mingguan per item pekerjaan",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "spbjNumber": { "type": "string", "maxLength": 128 },
+        "up3Name": { "type": "string", "maxLength": 150 },
+        "locationName": { "type": "string", "maxLength": 250 },
+        "contractValue": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "totalWeeks": { "type": "number" },
+        "currentWeek": { "type": "number" },
+        "items": { "type": "array" },
+        "weeklyNotes": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "title", "contractValue", "startDate", "totalWeeks", "currentWeek", "items", "updatedAt"]
+    },
+    "WorkRealizationSheet": {
+      "title": "WorkRealizationSheet",
+      "description": "Data Monitoring Realisasi fisik per pekerjaan/SPBJ mencakup rincian item TM/TR, volume rencana, realisasi, persentase capaian, dan status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 300 },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "spbjNumber": { "type": "string", "maxLength": 128 },
+        "up3Name": { "type": "string", "maxLength": 150 },
+        "locationName": { "type": "string", "maxLength": 250 },
+        "rows": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "title", "rows", "updatedAt"]
+    },
+    "MaterialFileRecord": {
+      "title": "MaterialFileRecord",
+      "description": "Lampiran file material berformat PDF atau JPG per SPBJ (Surat Jalan, Bon TUG/Kode, Foto Material, BA)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "spbjNumber": { "type": "string", "maxLength": 128 },
+        "projectName": { "type": "string", "maxLength": 300 },
+        "up3Name": { "type": "string", "maxLength": 150 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Surat Jalan / Pengantar",
+            "Bon Material (KODE / TUG)",
+            "Daftar Material / BOQ",
+            "Foto Material Lapangan",
+            "Berita Acara / BAST",
+            "Lainnya"
+          ]
+        },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "fileType": { "type": "string", "enum": ["pdf", "jpg"] },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "fileSizeBytes": { "type": "number" },
+        "fileDataUrl": { "type": "string", "maxLength": 750000 },
+        "externalUrl": { "type": "string", "maxLength": 1000 },
+        "storageMode": { "type": "string", "enum": ["cloud", "local", "url"] },
+        "uploadedDate": { "type": "string", "maxLength": 32 },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "maxLength": 32 }
+      },
+      "required": [
+        "id",
+        "spbjId",
+        "title",
+        "category",
+        "fileName",
+        "fileType",
+        "mimeType",
+        "storageMode",
+        "uploadedDate",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -525,6 +613,18 @@
     "/workPreparations/{prepId}": {
       "schema": "WorkPreparationItem",
       "description": "Daftar persiapan pekerjaan per SPBJ mencakup nilai pekerjaan, lokasi pekerjaan, ketersediaan MDU, dan mandor pelaksana"
+    },
+    "/sCurveProjects/{curveId}": {
+      "schema": "SCurveProject",
+      "description": "Data Monitoring Kurva S mingguan per pekerjaan/SPBJ mencakup bobot item, rencana mingguan, realisasi mingguan, dan deviasi"
+    },
+    "/workRealizations/{sheetId}": {
+      "schema": "WorkRealizationSheet",
+      "description": "Data Monitoring Realisasi pekerjaan fisik per SPBJ/lokasi lengkap dengan breakdown TM/TR, rencana, realisasi, visual progres, dan status"
+    },
+    "/materialFiles/{fileId}": {
+      "schema": "MaterialFileRecord",
+      "description": "Lampiran file material berformat PDF atau JPG per kontrak SPBJ"
     }
   }
 }

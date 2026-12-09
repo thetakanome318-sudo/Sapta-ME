@@ -48,19 +48,21 @@ export const Header: React.FC<HeaderProps> = ({
     switch (tab) {
       case 'dashboard': return 'Ringkasan Proyek & Peta Lapangan';
       case 'attendance': return 'Pekerja & Absensi';
-      case 'spbj': return 'Daftar & Rangkuman 360° SPBJ';
-      case 'spbj-list': return 'Daftar SPBJ Kontrak';
-      case 'spbj-summary': return 'Rangkuman 360° per SPBJ';
+      case 'spbj': return 'Daftar Pekerjaan & Rangkuman';
+      case 'spbj-list': return 'Daftar Pekerjaan';
+      case 'spbj-summary': return 'Rangkuman';
       case 'persiapan-pekerjaan': return 'Persiapan Pekerjaan & Kesiapan Lapangan';
       case 'boq': return 'Bill of Quantities (BOQ) & RAB Pekerjaan';
       case 'perhitungan-manual': return 'Perhitungan Manual Pekerjaan (Deviasi & Surplus)';
       case 'alokasi-material': return 'Alokasi Material Per Lokasi Pekerjaan';
       case 'pengambilan-material': return 'Pengambilan Material PLN (KODE 1-7 / TUG 1-10)';
+      case 'file-material': return 'FILE MATERIAL (Import PDF & JPG per SPBJ)';
       case 'presentation': return 'Mode Presentasi & Slide Eksekutif';
       case 'whatsapp-report': return 'Pelaporan Pekerjaan via WhatsApp';
-      case 'mandor': return 'Mandor Pekerjaan & Monitoring Lokasi';
+      case 'mandor': return 'Database Mandor & Daftar Man Power';
       case 'monitoring-pekerjaan': return 'Monitoring Progres & Pekerjaan';
-      case 'monitoring-manpower': return 'Daftar Man Power & Identitas KTP';
+      case 'monitoring-manpower': return 'Database Mandor & Daftar Man Power';
+      case 'monitoring-kurva-s': return 'Monitoring Kurva S (Progres Mingguan)';
       case 'monitoring-realisasi': return 'Realisasi Pekerjaan & Progres Fisik';
       case 'monitoring-tagging': return 'Tagging Lokasi Proyek & Aset';
       case 'monitoring-timeline': return 'Timeline & Jadwal Pelaksanaan';

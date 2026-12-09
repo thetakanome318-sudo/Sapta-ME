@@ -179,7 +179,7 @@ export const SpbjSummaryView: React.FC<SpbjSummaryViewProps> = ({
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Rangkuman 360° SPBJ - ${selectedSpbj.spbjNumber}</title>
+          <title>Rangkuman Pekerjaan - ${selectedSpbj.spbjNumber}</title>
           <style>
             body { font-family: Arial, sans-serif; padding: 25px; color: #0f172a; line-height: 1.4; font-size: 11px; }
             .header-banner { border-bottom: 2px solid #0284c7; padding-bottom: 12px; margin-bottom: 20px; }
@@ -199,7 +199,7 @@ export const SpbjSummaryView: React.FC<SpbjSummaryViewProps> = ({
         <body>
           <div class="header-banner">
             <h1>PT SAPTA MANUNGGAL KARYA - DIVISI ME</h1>
-            <div style="font-size: 12px; font-weight: bold; color: #475569;">Laporan Konsolidasi Rangkuman 360° SPBJ</div>
+            <div style="font-size: 12px; font-weight: bold; color: #475569;">Laporan Konsolidasi Rangkuman Pekerjaan</div>
             <div style="font-size: 10px; color: #64748b;">Tanggal Cetak: ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</div>
           </div>
 
@@ -313,7 +313,7 @@ export const SpbjSummaryView: React.FC<SpbjSummaryViewProps> = ({
           </table>
 
           <div style="margin-top: 30px; font-size: 10px; color: #64748b;">
-            Dokumen Rangkuman 360° SPBJ PT Sapta Manunggal Karya.
+            Dokumen Rangkuman Pekerjaan PT Sapta Manunggal Karya.
           </div>
         </body>
       </html>
@@ -340,7 +340,7 @@ export const SpbjSummaryView: React.FC<SpbjSummaryViewProps> = ({
             <div>
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-semibold mb-2">
                 <Layers className="w-3.5 h-3.5" />
-                <span>Rangkuman 360° per SPBJ</span>
+                <span>Rangkuman</span>
               </div>
               <h1 className="text-2xl font-bold text-white tracking-tight">
                 Konsolidasi Data SPBJ

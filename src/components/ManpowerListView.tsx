@@ -1,4 +1,7 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import { exportPdfCrossPlatform } from '../utils/pdfDownload';
 import { 
   Users, 
   Plus, 
@@ -32,6 +35,7 @@ interface ManpowerListViewProps {
   onAddManpower: (manpower: Omit<ManpowerRecord, 'id'>) => void;
   onUpdateManpower: (manpower: ManpowerRecord) => void;
   onDeleteManpower: (id: string) => void;
+  initialSelectedMandor?: string;
 }
 
 const ROLE_OPTIONS = [
@@ -54,14 +58,22 @@ export const ManpowerListView: React.FC<ManpowerListViewProps> = ({
   onAddManpower,
   onUpdateManpower,
   onDeleteManpower,
+  initialSelectedMandor,
 }) => {
   // Search & Filters
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedSpbj, setSelectedSpbj] = useState('ALL');
-  const [selectedMandor, setSelectedMandor] = useState('ALL');
+  const [selectedMandor, setSelectedMandor] = useState(initialSelectedMandor || 'ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [ktpFilter, setKtpFilter] = useState<'ALL' | 'HAS_KTP' | 'NO_KTP'>('ALL');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialSelectedMandor) {
+      setSelectedMandor(initialSelectedMandor);
+    }
+  }, [initialSelectedMandor]);
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -186,76 +198,53 @@ export const ManpowerListView: React.FC<ManpowerListViewProps> = ({
     setIsAddModalOpen(false);
   };
 
-  const handleExportPDF = () => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
+  const handleExportPDF = async () => {
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const pageW = doc.internal.pageSize.getWidth();
 
-    const html = `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Daftar Man Power & Data KTP - PT Sapta Manunggal Karya</title>
-          <style>
-            body { font-family: Arial, sans-serif; padding: 25px; color: #1e293b; }
-            h2 { margin: 0 0 4px 0; color: #0f172a; }
-            h4 { margin: 0 0 16px 0; color: #64748b; font-weight: normal; }
-            table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 11px; }
-            th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; }
-            th { background-color: #f1f5f9; font-weight: bold; }
-            .badge { padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: bold; }
-            .aktif { background: #dcfce7; color: #166534; }
-            .standby { background: #fef3c7; color: #92400e; }
-            .nonaktif { background: #fee2e2; color: #991b1b; }
-            .meta { font-size: 11px; color: #64748b; margin-top: 20px; }
-          </style>
-        </head>
-        <body>
-          <h2>PT SAPTA MANUNGGAL KARYA · DIVISI ME</h2>
-          <h4>Rekapitulasi Man Power & Kelengkapan Identitas KTP Tenaga Kerja</h4>
-          <p style="font-size: 11px;">Tanggal Cetak: ${new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })} | Total Personil: ${filteredList.length}</p>
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, pageW, 18, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.text('DAFTAR MAN POWER & IDENTITAS KTP', 14, 8);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text('PT SAPTA MANUNGGAL KARYA — DIVISI MECHANICAL ELECTRICAL', 14, 14);
+    doc.text(
+      `Tanggal Cetak: ${new Date().toLocaleDateString('id-ID')} | Total: ${filteredList.length} Personil`,
+      pageW - 14,
+      14,
+      { align: 'right' }
+    );
 
-          <table>
-            <thead>
-              <tr>
-                <th>No</th>
-                <th>Nama Pekerja</th>
-                <th>NIK / No KTP</th>
-                <th>Status KTP</th>
-                <th>Keahlian / Posisi</th>
-                <th>Mandor PJ</th>
-                <th>SPBJ / Lokasi</th>
-                <th>No HP</th>
-                <th>Status Kerja</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filteredList.map((m, idx) => `
-                <tr>
-                  <td>${idx + 1}</td>
-                  <td><strong>${m.name}</strong></td>
-                  <td>${m.ktpNumber || '-'}</td>
-                  <td>${m.ktpPhotoUrl ? '✓ Terlampir' : 'Belum Ada'}</td>
-                  <td>${m.role}</td>
-                  <td>${m.mandorName || '-'}</td>
-                  <td>${m.projectName || m.spbjId || '-'}</td>
-                  <td>${m.phone || '-'}</td>
-                  <td><span class="badge ${m.status === 'Aktif On-Site' ? 'aktif' : m.status === 'Standby' ? 'standby' : 'nonaktif'}">${m.status}</span></td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-          <div class="meta">
-            Dokumen internal pengawasan ketenagakerjaan dan kepatuhan K3 PT Sapta Manunggal Karya.
-          </div>
-        </body>
-      </html>
-    `;
-    printWindow.document.write(html);
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-    }, 500);
+    const rows = filteredList.map((m, idx) => [
+      String(idx + 1),
+      m.name,
+      m.ktpNumber || '-',
+      m.ktpPhotoUrl ? 'Terlampir' : 'Belum Ada',
+      m.role,
+      m.mandorName || '-',
+      m.projectName || m.spbjId || '-',
+      m.phone || '-',
+      m.status,
+    ]);
+
+    autoTable(doc, {
+      startY: 24,
+      head: [['No', 'Nama Pekerja', 'NIK / No KTP', 'Status KTP', 'Keahlian / Posisi', 'Mandor PJ', 'SPBJ / Lokasi', 'No HP', 'Status']],
+      body: rows,
+      theme: 'grid',
+      styles: { fontSize: 8, cellPadding: 2.5, textColor: [30, 41, 59] },
+      headStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 10 },
+        3: { halign: 'center', cellWidth: 22 },
+        8: { halign: 'center', cellWidth: 26 },
+      },
+    });
+
+    await exportPdfCrossPlatform(doc, `Daftar_ManPower_KTP_${new Date().toISOString().slice(0, 10)}.pdf`);
   };
 
   return (
@@ -269,7 +258,7 @@ export const ManpowerListView: React.FC<ManpowerListViewProps> = ({
           <div>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-semibold mb-2">
               <CreditCard className="w-3.5 h-3.5" />
-              <span>Monitoring Pekerjaan: Daftar Man Power & KTP</span>
+              <span>Database Mandor: Daftar Man Power & KTP</span>
             </div>
             <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2">
               <span>Daftar Man Power & Identitas KTP</span>
@@ -552,17 +541,36 @@ export const ManpowerListView: React.FC<ManpowerListViewProps> = ({
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          onClick={() => {
-                            if (window.confirm(`Hapus data pekerja ${item.name}?`)) {
-                              onDeleteManpower(item.id);
-                            }
-                          }}
-                          className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition-colors"
-                          title="Hapus"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {confirmDeleteId === item.id ? (
+                          <div className="inline-flex items-center gap-1.5 bg-rose-950/70 border border-rose-500/40 px-2 py-1 rounded-lg">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteManpower(item.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="text-[11px] font-bold text-rose-400 hover:underline"
+                            >
+                              Ya
+                            </button>
+                            <span className="text-slate-600">/</span>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="text-[11px] font-medium text-slate-400 hover:underline"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setConfirmDeleteId(item.id)}
+                            className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition-colors"
+                            title="Hapus"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -668,17 +676,36 @@ export const ManpowerListView: React.FC<ManpowerListViewProps> = ({
                   <Edit3 className="w-3.5 h-3.5" />
                   Edit
                 </button>
-                <button
-                  onClick={() => {
-                    if (window.confirm(`Hapus data pekerja ${item.name}?`)) {
-                      onDeleteManpower(item.id);
-                    }
-                  }}
-                  className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Hapus
-                </button>
+                {confirmDeleteId === item.id ? (
+                  <div className="inline-flex items-center gap-2 bg-rose-950/70 border border-rose-500/40 px-2.5 py-1.5 rounded-lg text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteManpower(item.id);
+                        setConfirmDeleteId(null);
+                      }}
+                      className="font-bold text-rose-400 hover:underline"
+                    >
+                      Hapus
+                    </button>
+                    <span className="text-slate-600">|</span>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="font-medium text-slate-400 hover:underline"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setConfirmDeleteId(item.id)}
+                    className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Hapus
+                  </button>
+                )}
               </div>
             </div>
           ))}
