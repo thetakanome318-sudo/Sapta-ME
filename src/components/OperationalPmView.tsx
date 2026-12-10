@@ -229,17 +229,47 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
   onDeleteItem,
   onBulkDeleteItems,
 }) => {
+  const userKey = currentUser?.id || 'guest';
+  const reportsStorageKey = `sm_opm_reports_${userKey}_v1`;
+
   const [reports, setReports] = useState<Array<{ id: string; title: string }>>(() => {
     try {
-      const cached = localStorage.getItem('sm_opm_reports_v1');
+      const cached = localStorage.getItem(reportsStorageKey);
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {}
-    return [{ id: 'rep-default', title: 'Laporan 1' }];
+    return [{ id: `rep-default-${userKey}`, title: 'Laporan 1' }];
   });
-  const [activeReportId, setActiveReportId] = useState<string>(() => reports[0]?.id || 'rep-default');
+  const [activeReportId, setActiveReportId] = useState<string>(() => reports[0]?.id || `rep-default-${userKey}`);
+
+  useEffect(() => {
+    const uKey = currentUser?.id || 'guest';
+    const sKey = `sm_opm_reports_${uKey}_v1`;
+    try {
+      const cached = localStorage.getItem(sKey);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setReports(parsed);
+          setActiveReportId(parsed[0].id);
+          setReportTitle(parsed[0].title.toUpperCase());
+          return;
+        }
+      }
+    } catch {}
+    const defaultRep = [{ id: `rep-default-${uKey}`, title: 'Laporan 1' }];
+    setReports(defaultRep);
+    setActiveReportId(defaultRep[0].id);
+    setReportTitle('LAPORAN OPERASIONAL');
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(reportsStorageKey, JSON.stringify(reports));
+    } catch {}
+  }, [reports, reportsStorageKey]);
 
   const [reportTitle, setReportTitle] = useState('LAPORAN OPERASIONAL');
   const [viewMode, setViewMode] = useState<'table' | 'live-paper'>('table');
