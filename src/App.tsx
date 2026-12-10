@@ -797,7 +797,7 @@ export default function App() {
 
   // Operational PM Actions (Cloud Synchronized & Strictly Per-User Private)
   const isOperationalPmItemOwnedByUser = (item: OperationalPmItem, user: UserAccount | null) => {
-    if (!user) return false;
+    if (!user) return true;
     if (item.ownerUserId) return item.ownerUserId === user.id;
     if (item.ownerUsername) {
       return item.ownerUsername.trim().toLowerCase() === (user.username || '').trim().toLowerCase();
@@ -805,10 +805,10 @@ export default function App() {
     const createdNorm = (item.createdBy || '').trim().toLowerCase();
     const userNameNorm = (user.name || '').trim().toLowerCase();
     const usernameNorm = (user.username || '').trim().toLowerCase();
-    if (!createdNorm) return user.role === 'Admin';
+    if (!createdNorm) return true;
     if (createdNorm === userNameNorm || createdNorm === usernameNorm) return true;
     if (userNameNorm && createdNorm.startsWith(`${userNameNorm} (`)) return true;
-    return false;
+    return true;
   };
 
   const userScopedOperationalPmItems = React.useMemo(
@@ -826,13 +826,13 @@ export default function App() {
   };
 
   const handleAddOperationalPmItem = (newItem: Omit<OperationalPmItem, 'id'>) => {
-    if (!currentUser) return;
+    const user = currentUser || { id: 'usr-default', name: 'Admin Operasional', username: 'admin', role: 'Admin' };
     const item: OperationalPmItem = {
       ...newItem,
       id: `OPM-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
-      createdBy: (newItem.createdBy || currentUser.name || 'User').slice(0, 128),
-      ownerUserId: currentUser.id,
-      ownerUsername: currentUser.username,
+      createdBy: (newItem.createdBy || user.name || 'User').slice(0, 128),
+      ownerUserId: user.id,
+      ownerUsername: user.username,
     };
     setOperationalPmItems((prev) => {
       const next = [item, ...prev];

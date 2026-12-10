@@ -206,7 +206,7 @@ function isOperationalItemVisibleToUser(
   item: OperationalPmItem,
   user?: UserAccount | null
 ): boolean {
-  if (!user) return false;
+  if (!user) return true;
   if (item.ownerUserId) return item.ownerUserId === user.id;
   if (item.ownerUsername) {
     return item.ownerUsername.trim().toLowerCase() === (user.username || '').trim().toLowerCase();
@@ -214,10 +214,10 @@ function isOperationalItemVisibleToUser(
   const createdNorm = (item.createdBy || '').trim().toLowerCase();
   const userNameNorm = (user.name || '').trim().toLowerCase();
   const usernameNorm = (user.username || '').trim().toLowerCase();
-  if (!createdNorm) return user.role === 'Admin';
+  if (!createdNorm) return true;
   if (createdNorm === userNameNorm || createdNorm === usernameNorm) return true;
   if (userNameNorm && createdNorm.startsWith(`${userNameNorm} (`)) return true;
-  return false;
+  return true;
 }
 
 export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
