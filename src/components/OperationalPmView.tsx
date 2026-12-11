@@ -361,15 +361,21 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
     }
   };
 
-  // Strict per-user & per-report visibility
+  // Strict per-user & per-report visibility with robust legacy report mapping
   const userScopedItems = useMemo(
     () =>
       items.filter((item) => {
         const isVisibleUser = isOperationalItemVisibleToUser(item, currentUser);
-        const itemRepId = item.reportId || 'rep-default';
-        return isVisibleUser && itemRepId === activeReportId;
+        const defaultRepId = reports[0]?.id || 'rep-default';
+        const itemRepId = (!item.reportId || item.reportId === 'rep-default' || item.reportId.startsWith('rep-default-'))
+          ? defaultRepId
+          : item.reportId;
+        const currentActiveNorm = (!activeReportId || activeReportId === 'rep-default' || activeReportId.startsWith('rep-default-'))
+          ? defaultRepId
+          : activeReportId;
+        return isVisibleUser && itemRepId === currentActiveNorm;
       }),
-    [items, currentUser, activeReportId]
+    [items, currentUser, activeReportId, reports]
   );
 
   const pekerjaanOptions = useMemo(() => {
