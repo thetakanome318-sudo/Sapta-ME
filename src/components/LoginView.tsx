@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { UserAccount } from '../types';
 import { Lock, User, ArrowRight, AlertCircle } from 'lucide-react';
-import bgTrafoGrid from '../assets/images/trafo_power_grid_1794098426049.jpg';
+import bgCubicleXlpe from '../assets/images/cubicle_terminasi_xlpe_1797136168818.jpg';
 import logoPtSapta from '../assets/images/logo_pt_sapta_manunggal_karya_white.png';
 
 interface LoginViewProps {
@@ -38,26 +38,27 @@ export const LoginView: React.FC<LoginViewProps> = ({ users, onLoginSuccess }) =
 
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col justify-center items-center p-4 relative overflow-hidden font-sans">
-      {/* Background Pekerjaan Trafo dan Jaringan Listrik */}
+      {/* Latar Belakang Real Pemasangan Kubikel 20kV & Terminasi XLPE */}
       <div className="absolute inset-0 z-0">
-        <img 
-          src={bgTrafoGrid} 
-          alt="Pekerjaan Trafo dan Jaringan Listrik" 
-          className="w-full h-full object-cover filter brightness-[0.72] contrast-105"
+        <img
+          src={bgCubicleXlpe}
+          alt="Pemasangan Kubikel 20kV dan Terminasi Kabel XLPE"
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover filter brightness-[0.82] contrast-105"
         />
-        {/* Subtle Vignette & Gradient Overlay to Keep Photo Crisp while Preserving Text Legibility */}
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-slate-950/60" />
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/30 to-slate-950/50" />
       </div>
 
-      {/* Main Login Card (Wider & Spacious) */}
-      <div className="w-full max-w-xl sm:max-w-2xl bg-slate-900/90 backdrop-blur-md border border-slate-700/60 rounded-2xl shadow-2xl overflow-hidden z-10 transition-all">
+      {/* Main Login Card */}
+      <div className="w-full max-w-md sm:max-w-lg bg-slate-900/88 backdrop-blur-md border border-slate-700/60 rounded-2xl shadow-2xl overflow-hidden z-10 transition-all">
         {/* Header Branding with Transparent Official Logo */}
-        <div className="bg-slate-900 px-6 sm:px-10 py-6 text-white text-center relative border-b border-slate-800">
-          <div className="flex flex-col items-center justify-center space-y-2.5">
+        <div className="bg-slate-900/90 px-6 sm:px-8 py-5 text-white text-center relative border-b border-slate-800">
+          <div className="flex flex-col items-center justify-center space-y-2">
             <img 
               src={logoPtSapta} 
               alt="PT Sapta Manunggal Karya" 
-              className="h-28 sm:h-36 w-auto max-w-[340px] sm:max-w-[420px] object-contain drop-shadow-md mx-auto"
+              referrerPolicy="no-referrer"
+              className="h-24 sm:h-32 w-auto max-w-[300px] sm:max-w-[360px] object-contain drop-shadow-md mx-auto"
             />
             <span
               className="text-xs sm:text-sm font-mono font-semibold block tracking-wide"

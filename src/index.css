@@ -286,4 +286,154 @@ textarea:focus-visible {
   .app-accent-btn:hover:not(:disabled) {
     transform: none;
   }
+  .elec-anim-crane,
+  .elec-anim-hoist,
+  .elec-anim-bucket,
+  .elec-anim-trolley,
+  .elec-anim-beacon,
+  .elec-anim-pulse-flow,
+  .elec-anim-cloud,
+  .elec-anim-lamp {
+    animation: none !important;
+  }
 }
+
+@keyframes elecCraneBoom {
+  0%,
+  100% {
+    transform: rotate(-2.4deg);
+  }
+  50% {
+    transform: rotate(2.6deg);
+  }
+}
+
+@keyframes elecHoistLoad {
+  0%,
+  100% {
+    transform: translate3d(0, 4px, 0) rotate(-1.5deg);
+  }
+  50% {
+    transform: translate3d(0, -16px, 0) rotate(1.5deg);
+  }
+}
+
+@keyframes elecBucketLift {
+  0%,
+  100% {
+    transform: translate3d(0, 6px, 0) rotate(-1.2deg);
+  }
+  50% {
+    transform: translate3d(-4px, -10px, 0) rotate(1.2deg);
+  }
+}
+
+@keyframes elecTrolleyGlide {
+  0% {
+    transform: translate3d(245px, 212px, 0);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  48% {
+    transform: translate3d(715px, 268px, 0);
+    opacity: 1;
+  }
+  88% {
+    transform: translate3d(1185px, 210px, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(1205px, 208px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes elecSafetyBeacon {
+  0%,
+  100% {
+    opacity: 0.2;
+    transform: scale(0.8);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.45);
+  }
+  70% {
+    opacity: 0.4;
+    transform: scale(0.95);
+  }
+}
+
+@keyframes elecWireCurrent {
+  0% {
+    stroke-dashoffset: 360;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes elecCloudDrift {
+  0% {
+    transform: translate3d(-4%, 0, 0);
+  }
+  50% {
+    transform: translate3d(4%, 0, 0);
+  }
+  100% {
+    transform: translate3d(-4%, 0, 0);
+  }
+}
+
+@keyframes elecLampGlow {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.elec-anim-crane {
+  animation: elecCraneBoom 8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.elec-anim-hoist {
+  animation: elecHoistLoad 8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.elec-anim-bucket {
+  animation: elecBucketLift 7.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.elec-anim-trolley {
+  animation: elecTrolleyGlide 11s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.elec-anim-beacon {
+  animation: elecSafetyBeacon 1.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.elec-anim-pulse-flow {
+  stroke-dasharray: 32 148;
+  animation: elecWireCurrent 3.8s linear infinite;
+}
+
+.elec-anim-cloud {
+  animation: elecCloudDrift 32s ease-in-out infinite;
+  will-change: transform;
+}
+
+.elec-anim-lamp {
+  animation: elecLampGlow 3.2s ease-in-out infinite;
+}
+
+
