@@ -526,6 +526,7 @@ export type AsbuiltNodeKind =
   | 'pmcb'
   | 'lbs'
   | 'fco'
+  | 'arrester'
   | 'recloser'
   | 'ds';
 
@@ -548,6 +549,7 @@ export type AsbuiltLegendSymbol =
   | 'pmcb'
   | 'lbs'
   | 'fco'
+  | 'arrester'
   | 'recloser'
   | 'ds'
   | 'topang-tarik'
@@ -608,6 +610,8 @@ export interface AsbuiltNode {
   balloonColor?: string;
   lat?: number;
   lng?: number;
+  accessories?: string[];
+  materialNotes?: string;
 }
 
 export interface AsbuiltLine {

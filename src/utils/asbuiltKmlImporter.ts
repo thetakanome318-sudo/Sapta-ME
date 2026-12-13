@@ -105,6 +105,7 @@ function detectNodeKindFromText(text: string): AsbuiltNodeKind | undefined {
   if (/\b(pmcb)\b/i.test(t)) return 'pmcb';
   if (/\b(lbs|load\s*break)\b/i.test(t)) return 'lbs';
   if (/\b(fco|fuse\s*cut\s*out|cut\s*out)\b/i.test(t)) return 'fco';
+  if (/\b(arrester|lightning\s*arrester|\bla\b)\b/i.test(t)) return 'arrester';
   if (/\b(recloser)\b/i.test(t)) return 'recloser';
   if (/\b(ds|disconnecting\s*switch)\b/i.test(t)) return 'ds';
   if (/\b(gardu\s*portal|portal)\b/i.test(t)) return 'gardu-portal';
@@ -145,6 +146,7 @@ function parsePoleLabelParts(
     pmcb: 'PMCB',
     lbs: 'LBS',
     fco: 'FCO',
+    arrester: 'LA',
     recloser: 'REC',
     ds: 'DS',
   };

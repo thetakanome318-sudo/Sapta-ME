@@ -115,6 +115,7 @@ type ToolMode =
   | 'add-pmcb'
   | 'add-lbs'
   | 'add-fco'
+  | 'add-arrester'
   | 'add-recloser'
   | 'add-ds'
   | 'add-sutm'
@@ -162,6 +163,7 @@ const NODE_KIND_LABELS: Record<AsbuiltNodeKind, string> = {
   pmcb: 'PMCB',
   lbs: 'LBS',
   fco: 'FCO',
+  arrester: 'Arrester (LA)',
   recloser: 'Recloser',
   ds: 'DS (Disconnecting Switch)',
 };
@@ -187,6 +189,7 @@ const LEGEND_SYMBOL_LABELS: Record<AsbuiltLegendSymbol, string> = {
   pmcb: 'PMCB',
   lbs: 'LBS',
   fco: 'FCO',
+  arrester: 'Arrester (LA)',
   recloser: 'Recloser',
   ds: 'DS (Disconnecting Switch)',
   'topang-tarik': 'Topang Tarik',
@@ -207,9 +210,27 @@ const NODE_DEFAULT_CODES: Record<AsbuiltNodeKind, string> = {
   pmcb: 'PMCB',
   lbs: 'LBS',
   fco: 'FCO',
+  arrester: 'LA',
   recloser: 'REC',
   ds: 'DS',
 };
+
+const POLE_ACCESSORY_OPTIONS: string[] = [
+  'FCO',
+  'Arrester',
+  'Isolator Tumpu',
+  'Isolator Tarik',
+  'Travers / Cross Arm',
+  'LBS',
+  'Recloser',
+  'PMCB',
+  'DS',
+  'PHB-TR',
+  'Box APP',
+  'Kabel Opstik',
+  'Grounding Rod',
+  'Klem / Clamp',
+];
 
 function mergeMissingLegendSymbol(
   items: AsbuiltLegendItem[],
@@ -226,7 +247,9 @@ function mergeMissingLegendSymbol(
           ? 'LBS (Load Break Switch)'
           : symbolType === 'fco'
             ? 'FCO (Fuse Cut Out)'
-            : LEGEND_SYMBOL_LABELS[symbolType] || symbolType;
+            : symbolType === 'arrester'
+              ? 'Lightning Arrester (LA)'
+              : LEGEND_SYMBOL_LABELS[symbolType] || symbolType;
   return [
     ...items,
     {
@@ -467,6 +490,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   };
   const [zoomPercent, setZoomPercent] = useState<number>(100);
   const [showGrid, setShowGrid] = useState<boolean>(true);
+  const [showCoordsOnCanvas, setShowCoordsOnCanvas] = useState<boolean>(false);
   const [pendingLineStart, setPendingLineStart] = useState<{
     x: number;
     y: number;
@@ -1330,6 +1354,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       'add-pmcb',
       'add-lbs',
       'add-fco',
+      'add-arrester',
       'add-recloser',
       'add-ds',
     ];
@@ -1372,6 +1397,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       'add-pmcb': 'pmcb',
       'add-lbs': 'lbs',
       'add-fco': 'fco',
+      'add-arrester': 'arrester',
       'add-recloser': 'recloser',
       'add-ds': 'ds',
     };
@@ -1920,17 +1946,29 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             y2: l.toNodeId === id ? updatedTarget.y : l.y2,
           }))
         : activeSheet.lines;
-    const nextStays =
-      updatedTarget && (patch.x !== undefined || patch.y !== undefined)
-        ? activeSheet.stays.map((s) =>
-            s.nodeId === id ? { ...s, x: updatedTarget.x, y: updatedTarget.y } : s
-          )
-        : activeSheet.stays;
+    const nextStays = activeSheet.stays.map((s) => {
+      if (s.nodeId !== id) return s;
+      return {
+        ...s,
+        ...(updatedTarget && (patch.x !== undefined || patch.y !== undefined)
+          ? { x: updatedTarget.x, y: updatedTarget.y }
+          : {}),
+        ...(patch.workStatus !== undefined ? { workStatus: patch.workStatus } : {}),
+      };
+    });
+    let nextLegend = activeSheet.legendItems;
+    if (patch.kind) {
+      nextLegend = mergeMissingLegendSymbol(nextLegend, patch.kind);
+    }
+    if (patch.hasGrounding) {
+      nextLegend = mergeMissingLegendSymbol(nextLegend, 'grounding');
+    }
     commitSheet({
       ...activeSheet,
       nodes: nextNodes,
       lines: nextLines,
       stays: nextStays,
+      legendItems: nextLegend,
     });
   };
 
@@ -2386,8 +2424,38 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     );
   };
 
+  const getSmartStayAngle = (node: AsbuiltNode, existingStaysOnNode: AsbuiltStay[]): number => {
+    const effectiveStyle: AsbuiltCalloutStyle =
+      node.calloutStyle || activeSheet?.defaultCalloutStyle || 'kotak';
+    const dx = node.calloutDx ?? (effectiveStyle === 'balon' ? 0 : 28);
+    const dy = node.calloutDy ?? (effectiveStyle === 'balon' ? -34 : 0);
+
+    let baseAngle = defaultPoleStayAngle;
+    // Avoid hiding the stay behind a vertical balloon directly above or below the pole
+    if (Math.abs(dx) <= 18 && dy < -10 && Math.sin((baseAngle * Math.PI) / 180) < -0.5) {
+      baseAngle = 90;
+    } else if (Math.abs(dx) <= 18 && dy > 10 && Math.sin((baseAngle * Math.PI) / 180) > 0.5) {
+      baseAngle = -90;
+    } else if (dx > 14 && Math.abs(dy) <= 14 && Math.cos((baseAngle * Math.PI) / 180) > 0.5) {
+      baseAngle = 180;
+    }
+
+    if (existingStaysOnNode.length === 0) return baseAngle;
+    const offsets = [45, -45, 90, -90, 135, -135, 180];
+    for (const off of offsets) {
+      const candidate = ((baseAngle + off) % 360 + 360) % 360;
+      const used = existingStaysOnNode.some((s) => {
+        const norm = ((s.angleDeg % 360) + 360) % 360;
+        return Math.abs(norm - candidate) < 20;
+      });
+      if (!used) return candidate > 180 ? candidate - 360 : candidate;
+    }
+    return baseAngle + existingStaysOnNode.length * 45;
+  };
+
   const attachStayToNode = (node: AsbuiltNode, stayKind: AsbuiltStayKind) => {
     if (!activeSheet) return;
+    const existingForNode = activeSheet.stays.filter((s) => s.nodeId === node.id);
     const newStay: AsbuiltStay = {
       id: `S-${Date.now().toString().slice(-5)}`,
       kind: stayKind,
@@ -2395,15 +2463,165 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       nodeId: node.id,
       x: node.x,
       y: node.y,
-      angleDeg: defaultPoleStayAngle,
-      length: stayKind === 'kontramast' ? 40 : 36,
+      angleDeg: getSmartStayAngle(node, existingForNode),
+      length: stayKind === 'kontramast' ? 42 : 40,
     };
     commitSheet({
       ...activeSheet,
       stays: [...activeSheet.stays, newStay],
       legendItems: mergeMissingLegendSymbol(activeSheet.legendItems, stayKind),
     });
-    flashNotice(`${STAY_KIND_LABELS[stayKind]} dipasang pada ${node.code || node.id}`);
+    flashNotice(`${STAY_KIND_LABELS[stayKind]} dipasang pada ${node.code || node.id} #${node.poleIndex || ''}`);
+  };
+
+  const toggleNodeStay = (node: AsbuiltNode, stayKind: AsbuiltStayKind) => {
+    if (!activeSheet) return;
+    const existingForNode = activeSheet.stays.filter((s) => s.nodeId === node.id);
+    const sameKind = existingForNode.filter((s) => s.kind === stayKind);
+    if (sameKind.length > 0) {
+      const sameIds = new Set(sameKind.map((s) => s.id));
+      commitSheet({
+        ...activeSheet,
+        stays: activeSheet.stays.filter((s) => !sameIds.has(s.id)),
+      });
+      if (selectedEntity?.type === 'stay' && sameIds.has(selectedEntity.id)) {
+        setSelectedEntity(null);
+      }
+      flashNotice(`${STAY_KIND_LABELS[stayKind]} dilepas dari ${node.code || node.id}`);
+      return;
+    }
+    if (existingForNode.length > 0) {
+      // Replace the pole's existing stay type immediately so the drawing switches cleanly
+      const targetStay = existingForNode[0];
+      const smartAngle = getSmartStayAngle(node, []);
+      const collidesWithBalloon =
+        Math.abs(targetStay.angleDeg - smartAngle) >= 150 &&
+        Math.abs(node.calloutDx ?? 0) <= 18 &&
+        Math.abs(node.calloutDy ?? -34) > 10;
+      const nextStays = activeSheet.stays.map((s) =>
+        s.id === targetStay.id
+          ? {
+              ...s,
+              kind: stayKind,
+              workStatus: node.workStatus || s.workStatus,
+              x: node.x,
+              y: node.y,
+              angleDeg: collidesWithBalloon ? smartAngle : s.angleDeg,
+              length: stayKind === 'kontramast' ? 42 : 40,
+            }
+          : s
+      );
+      commitSheet({
+        ...activeSheet,
+        stays: nextStays,
+        legendItems: mergeMissingLegendSymbol(activeSheet.legendItems, stayKind),
+      });
+      flashNotice(`Topang pada ${node.code || node.id} #${node.poleIndex || ''} diganti ke ${STAY_KIND_LABELS[stayKind]}`);
+      return;
+    }
+    attachStayToNode(node, stayKind);
+  };
+
+  const toggleNodeAccessory = (node: AsbuiltNode, item: string) => {
+    if (!activeSheet) return;
+    const current = node.accessories || [];
+    const exists = current.includes(item);
+    const next = exists ? current.filter((x) => x !== item) : [...current, item];
+
+    const accessoryLegendMap: Record<string, AsbuiltLegendSymbol> = {
+      FCO: 'fco',
+      Arrester: 'arrester',
+      LBS: 'lbs',
+      Recloser: 'recloser',
+      PMCB: 'pmcb',
+      DS: 'ds',
+      'Grounding Rod': 'grounding',
+    };
+    const legendSym = !exists ? accessoryLegendMap[item] : undefined;
+    const nextLegend = legendSym
+      ? mergeMissingLegendSymbol(activeSheet.legendItems, legendSym)
+      : activeSheet.legendItems;
+
+    commitSheet({
+      ...activeSheet,
+      nodes: activeSheet.nodes.map((n) => (n.id === node.id ? { ...n, accessories: next } : n)),
+      legendItems: nextLegend,
+    });
+    flashNotice(
+      exists
+        ? `${item} dilepas dari ${node.code || node.id}`
+        : `${item} dipasang pada ${node.code || node.id}`
+    );
+  };
+
+  const updateNodeCoordinates = (node: AsbuiltNode, nextLat?: number, nextLng?: number) => {
+    if (!activeSheet) return;
+    const validLat =
+      nextLat !== undefined && Number.isFinite(nextLat) && nextLat >= -90 && nextLat <= 90
+        ? Number(nextLat.toFixed(6))
+        : undefined;
+    const validLng =
+      nextLng !== undefined && Number.isFinite(nextLng) && nextLng >= -180 && nextLng <= 180
+        ? Number(nextLng.toFixed(6))
+        : undefined;
+
+    const patch: Partial<AsbuiltNode> = {
+      lat: nextLat === undefined ? undefined : validLat ?? node.lat,
+      lng: nextLng === undefined ? undefined : validLng ?? node.lng,
+    };
+
+    const resolvedLat = nextLat === undefined ? undefined : validLat;
+    const resolvedLng = nextLng === undefined ? undefined : validLng;
+
+    if (
+      resolvedLat !== undefined &&
+      resolvedLng !== undefined &&
+      effectiveAnchor &&
+      effectiveAnchor.enabled
+    ) {
+      const projected = latLngToSvg(
+        resolvedLat,
+        resolvedLng,
+        effectiveAnchor,
+        canvasBoxSize.w,
+        canvasBoxSize.h,
+        activeSheet.canvasWidth,
+        activeSheet.canvasHeight
+      );
+      patch.x = projected.x;
+      patch.y = projected.y;
+    }
+    updateNode(node.id, patch);
+  };
+
+  const syncAllNodeCoordinatesFromMap = () => {
+    if (!activeSheet) return;
+    const cw = activeSheet.canvasWidth || 1000;
+    const ch = activeSheet.canvasHeight || 760;
+    const fallbackInit = inferInitialCoords(activeSheet, locationTags);
+    const anchorToUse =
+      effectiveAnchor && effectiveAnchor.enabled
+        ? effectiveAnchor
+        : {
+            centerLat: fallbackInit.lat,
+            centerLng: fallbackInit.lng,
+            zoom: fallbackInit.zoom,
+          };
+
+    const nextNodes = activeSheet.nodes.map((n) => {
+      const geo = svgToLatLng(n.x, n.y, anchorToUse, canvasBoxSize.w, canvasBoxSize.h, cw, ch);
+      return {
+        ...n,
+        lat: Number(geo.lat.toFixed(6)),
+        lng: Number(geo.lng.toFixed(6)),
+      };
+    });
+    commitSheet({ ...activeSheet, nodes: nextNodes });
+    flashNotice(
+      effectiveAnchor && effectiveAnchor.enabled
+        ? `Koordinat Lat/Lng untuk ${nextNodes.length} titik berhasil disinkronkan dari peta.`
+        : `Koordinat Lat/Lng untuk ${nextNodes.length} titik dihitung dari referensi area ${activeSheet.locationName || 'sheet'}.`
+    );
   };
 
   const handlePickKmlFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -3101,6 +3319,25 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           const [t2x, t2y] = rotPt(1.4, 0);
           doc.circle(t1x, t1y, 0.42, 'FD');
           doc.circle(t2x, t2y, 0.42, 'FD');
+        } else if (node.kind === 'arrester') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.28);
+          drawRotLine(0, -3.5, 0, -1.6);
+          drawRotPolygon(
+            [
+              [-1.1, -1.6],
+              [1.1, -1.6],
+              [1.1, 1.3],
+              [-1.1, 1.3],
+            ],
+            'S'
+          );
+          drawRotLine(-0.5, -1.0, 0.5, -0.4);
+          drawRotLine(0.5, -0.4, -0.5, 0.2);
+          drawRotLine(-0.5, 0.2, 0.5, 0.8);
+          drawRotLine(0, 1.3, 0, 2.5);
+          drawRotLine(-1.1, 2.5, 1.1, 2.5);
+          drawRotLine(-0.7, 3.0, 0.7, 3.0);
         } else if (node.kind === 'recloser') {
           doc.setFillColor(255, 255, 255);
           doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
@@ -3203,6 +3440,70 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
               doc.text((node.code || '').slice(0, 8), boxCx, boxCy + 0.7, { align: 'center' });
             }
           }
+        }
+
+        // Attached Pole Accessories (FCO, Arrester, etc.) & Material Tag in PDF
+        const nodeAccessories = node.accessories || [];
+        const hasFcoAcc = nodeAccessories.includes('FCO') && node.kind !== 'fco';
+        const hasLaAcc = nodeAccessories.includes('Arrester') && node.kind !== 'arrester';
+        if (hasFcoAcc) {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setFillColor(255, 255, 255);
+          doc.setLineWidth(0.22);
+          doc.line(cx + 1.8, cy - 1.2, cx + 3.8, cy - 1.2);
+          doc.line(cx + 2.2, cy - 1.0, cx + 3.8, cy - 2.3);
+          doc.rect(cx + 2.4, cy - 2.0, 1.1, 0.65, 'FD');
+        }
+        if (hasLaAcc) {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setFillColor(255, 255, 255);
+          doc.setLineWidth(0.22);
+          doc.line(cx - 2.9, cy - 2.3, cx - 2.9, cy - 1.5);
+          doc.rect(cx - 3.6, cy - 1.5, 1.4, 1.7, 'FD');
+          doc.line(cx - 2.9, cy + 0.2, cx - 2.9, cy + 1.0);
+          doc.line(cx - 3.6, cy + 1.0, cx - 2.2, cy + 1.0);
+        }
+
+        const accSummary = [
+          ...nodeAccessories.map((a) =>
+            a === 'Arrester'
+              ? 'LA'
+              : a === 'Isolator Tumpu'
+                ? 'Iso.Tumpu'
+                : a === 'Isolator Tarik'
+                  ? 'Iso.Tarik'
+                  : a === 'Travers / Cross Arm'
+                    ? 'Travers'
+                    : a
+          ),
+          ...(node.materialNotes?.trim() ? [node.materialNotes.trim()] : []),
+        ]
+          .join(' • ')
+          .slice(0, 32);
+
+        const effStyleForTag = node.calloutStyle || targetSheet.defaultCalloutStyle || 'kotak';
+        const cDyForTag = node.calloutDy ?? (effStyleForTag === 'balon' ? -35 : 0);
+        const tagOffsetY = cDyForTag >= 0 ? -5.2 : 5.4;
+
+        if (accSummary) {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(4.2);
+          const tagW = Math.max(8, Math.min(26, accSummary.length * 1.1 + 2.5));
+          doc.setFillColor(236, 253, 245);
+          doc.setDrawColor(16, 185, 129);
+          doc.setLineWidth(0.18);
+          doc.roundedRect(cx - tagW / 2, cy + tagOffsetY - 1.6, tagW, 2.5, 0.7, 0.7, 'FD');
+          doc.setTextColor(6, 95, 70);
+          doc.text(accSummary, cx, cy + tagOffsetY + 0.15, { align: 'center' });
+        }
+
+        if (showCoordsOnCanvas && node.lat !== undefined && node.lng !== undefined) {
+          const coordTxt = `${node.lat.toFixed(5)}, ${node.lng.toFixed(5)}`;
+          const coordY = accSummary ? cy + tagOffsetY + 2.8 : cy + tagOffsetY + 0.4;
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(3.8);
+          doc.setTextColor(30, 41, 59);
+          doc.text(coordTxt, cx, coordY, { align: 'center' });
         }
       }
 
@@ -3396,6 +3697,13 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           doc.line(iconCx + 1.2, ry - 0.2, iconCx + 2.9, ry - 0.2);
           doc.line(iconCx - 1.2, ry + 0.3, iconCx + 1.2, ry - 1.2);
           doc.rect(iconCx - 0.7, ry - 0.85, 1.4, 0.8, 'FD');
+        } else if (leg.symbolType === 'arrester') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.24);
+          doc.line(iconCx, ry - 1.9, iconCx, ry - 1.1);
+          doc.rect(iconCx - 0.85, ry - 1.1, 1.7, 1.8, 'S');
+          doc.line(iconCx, ry + 0.7, iconCx, ry + 1.4);
+          doc.line(iconCx - 0.85, ry + 1.4, iconCx + 0.85, ry + 1.4);
         } else if (leg.symbolType === 'recloser') {
           doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
           doc.setFillColor(255, 255, 255);
@@ -3898,6 +4206,17 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             <circle cx="18" cy="9" r="1.4" fill="#FFFFFF" stroke={color} strokeWidth="1" />
           </svg>
         );
+      case 'arrester':
+        return (
+          <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
+            <line x1="13" y1="1.2" x2="13" y2="3.8" stroke={color} strokeWidth="1.2" />
+            <rect x="8.5" y="3.8" width="9" height="7" fill="#FFFFFF" stroke={color} strokeWidth="1.1" />
+            <polyline points="11,5.2 15,6.6 11,8 15,9.5" fill="none" stroke={color} strokeWidth="1" />
+            <line x1="13" y1="10.8" x2="13" y2="13" stroke={color} strokeWidth="1.2" />
+            <line x1="9.5" y1="13" x2="16.5" y2="13" stroke={color} strokeWidth="1.2" />
+            <line x1="11" y1="14.6" x2="15" y2="14.6" stroke={color} strokeWidth="1.1" />
+          </svg>
+        );
       case 'recloser':
         return (
           <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
@@ -4153,6 +4472,17 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             <circle cx="19.5" cy="11.5" r="1.6" fill="#FFFFFF" stroke={stColor} strokeWidth="1.1" />
           </svg>
         );
+      case 'add-arrester':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <line x1="14" y1="1.5" x2="14" y2="4.5" stroke={stColor} strokeWidth="1.4" />
+            <rect x="9" y="4.5" width="10" height="8.5" fill="#FFFFFF" stroke={stColor} strokeWidth="1.3" />
+            <polyline points="11.8,6.2 16.2,7.8 11.8,9.5 16.2,11.2" fill="none" stroke={stColor} strokeWidth="1.2" />
+            <line x1="14" y1="13" x2="14" y2="15.8" stroke={stColor} strokeWidth="1.4" />
+            <line x1="9.5" y1="15.8" x2="18.5" y2="15.8" stroke={stColor} strokeWidth="1.3" />
+            <line x1="11.5" y1="17.8" x2="16.5" y2="17.8" stroke={stColor} strokeWidth="1.2" />
+          </svg>
+        );
       case 'add-recloser':
         return (
           <svg width="28" height="20" viewBox="0 0 28 20">
@@ -4357,6 +4687,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         { id: 'add-pmcb', label: 'PMCB', hint: 'Klik di kanvas untuk menempatkan Pole Mounted Circuit Breaker (PMCB).' },
         { id: 'add-lbs', label: 'LBS', hint: 'Klik di kanvas untuk menempatkan Load Break Switch (LBS).' },
         { id: 'add-fco', label: 'FCO', hint: 'Klik di kanvas untuk menempatkan Fuse Cut Out (FCO).' },
+        { id: 'add-arrester', label: 'Arrester', hint: 'Klik di kanvas untuk menempatkan Lightning Arrester (LA).' },
         { id: 'add-recloser', label: 'Recloser', hint: 'Klik di kanvas untuk menempatkan Automatic Circuit Recloser.' },
         { id: 'add-ds', label: 'DS', hint: 'Klik di kanvas untuk menempatkan Disconnecting Switch (DS).' },
       ],
@@ -4774,6 +5105,19 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
               >
                 <PanelRight className="w-3 h-3" />
                 <span className="hidden xl:inline">Properti</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCoordsOnCanvas((s) => !s)}
+                className={`px-2 py-1 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                  showCoordsOnCanvas
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+                title="Tampilkan / Sembunyikan Label Koordinat GPS pada Gambar Kanvas"
+              >
+                <MapPin className="w-3 h-3" />
+                <span className="hidden xl:inline">Koordinat</span>
               </button>
               <button
                 type="button"
@@ -6841,6 +7185,58 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         </g>
                       )}
 
+                      {node.kind === 'arrester' && (
+                        <g transform={rotDeg ? `rotate(${rotDeg} ${node.x} ${node.y})` : undefined}>
+                          <line
+                            x1={node.x}
+                            y1={node.y - 13}
+                            x2={node.x}
+                            y2={node.y - 6.5}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <rect
+                            x={node.x - 4.5}
+                            y={node.y - 6.5}
+                            width="9"
+                            height="10.5"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <polyline
+                            points={`${node.x - 2.2},${node.y - 4} ${node.x + 2.2},${node.y - 2} ${node.x - 2.2},${node.y} ${node.x + 2.2},${node.y + 2}`}
+                            fill="none"
+                            stroke={color}
+                            strokeWidth="1.3"
+                          />
+                          <line
+                            x1={node.x}
+                            y1={node.y + 4}
+                            x2={node.x}
+                            y2={node.y + 8.5}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <line
+                            x1={node.x - 4.5}
+                            y1={node.y + 8.5}
+                            x2={node.x + 4.5}
+                            y2={node.y + 8.5}
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <line
+                            x1={node.x - 2.5}
+                            y1={node.y + 11}
+                            x2={node.x + 2.5}
+                            y2={node.y + 11}
+                            stroke={color}
+                            strokeWidth="1.3"
+                          />
+                        </g>
+                      )}
+
                       {node.kind === 'recloser' && (
                         <g transform={rotDeg ? `rotate(${rotDeg} ${node.x} ${node.y})` : undefined}>
                           <line
@@ -7122,6 +7518,131 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           )}
                         </>
                       )}
+
+                      {/* Attached Pole Accessories (FCO, Arrester, Material Notes) & Optional GPS Coords */}
+                      {(() => {
+                        const accList = node.accessories || [];
+                        const hasFcoAcc = accList.includes('FCO') && node.kind !== 'fco';
+                        const hasLaAcc = accList.includes('Arrester') && node.kind !== 'arrester';
+                        const accSummary = [
+                          ...accList.map((a) =>
+                            a === 'Arrester'
+                              ? 'LA'
+                              : a === 'Isolator Tumpu'
+                                ? 'Iso.Tumpu'
+                                : a === 'Isolator Tarik'
+                                  ? 'Iso.Tarik'
+                                  : a === 'Travers / Cross Arm'
+                                    ? 'Travers'
+                                    : a
+                          ),
+                          ...(node.materialNotes?.trim() ? [node.materialNotes.trim()] : []),
+                        ]
+                          .join(' • ')
+                          .slice(0, 32);
+                        const calloutDyVal =
+                          node.calloutDy ?? (effectiveStyle === 'balon' ? -34 : 0);
+                        const tagOffsetY = calloutDyVal >= 0 ? -20 : 21;
+                        const tagW = Math.max(28, Math.min(118, accSummary.length * 4.8 + 12));
+                        const showCoordTag =
+                          showCoordsOnCanvas && node.lat !== undefined && node.lng !== undefined;
+
+                        return (
+                          <g className="pointer-events-none">
+                            {hasFcoAcc && (
+                              <g transform={`translate(${node.x + 11}, ${node.y - 4})`}>
+                                <line x1="-4" y1="2" x2="0" y2="2" stroke={color} strokeWidth="1.2" />
+                                <line x1="0" y1="3" x2="7.5" y2="-2.5" stroke={color} strokeWidth="1.3" />
+                                <rect
+                                  x="1.5"
+                                  y="-1.5"
+                                  width="4.5"
+                                  height="2.8"
+                                  fill="#FFFFFF"
+                                  stroke={color}
+                                  strokeWidth="1"
+                                />
+                              </g>
+                            )}
+                            {hasLaAcc && (
+                              <g transform={`translate(${node.x - 13}, ${node.y - 3})`}>
+                                <line x1="0" y1="-6" x2="0" y2="-3" stroke={color} strokeWidth="1.2" />
+                                <rect
+                                  x="-2.8"
+                                  y="-3"
+                                  width="5.6"
+                                  height="6.2"
+                                  fill="#FFFFFF"
+                                  stroke={color}
+                                  strokeWidth="1"
+                                />
+                                <polyline
+                                  points="-1.4,-1.4 1.4,-0.2 -1.4,1.0 1.4,2.2"
+                                  fill="none"
+                                  stroke={color}
+                                  strokeWidth="0.9"
+                                />
+                                <line x1="0" y1="3.2" x2="0" y2="5.5" stroke={color} strokeWidth="1.2" />
+                                <line x1="-2.8" y1="5.5" x2="2.8" y2="5.5" stroke={color} strokeWidth="1.1" />
+                              </g>
+                            )}
+                            {accSummary && (
+                              <g transform={`translate(${node.x}, ${node.y + tagOffsetY})`}>
+                                <rect
+                                  x={-tagW / 2}
+                                  y="-6.5"
+                                  width={tagW}
+                                  height="12"
+                                  rx="3"
+                                  fill="#ECFDF5"
+                                  stroke="#10B981"
+                                  strokeWidth="0.8"
+                                />
+                                <text
+                                  x="0"
+                                  y="2"
+                                  textAnchor="middle"
+                                  fontSize="7.2"
+                                  fontWeight="700"
+                                  fill="#065F46"
+                                >
+                                  {accSummary}
+                                </text>
+                              </g>
+                            )}
+                            {showCoordTag && (
+                              <g
+                                transform={`translate(${node.x}, ${
+                                  node.y + (accSummary ? tagOffsetY + 12 : tagOffsetY + 1)
+                                })`}
+                              >
+                                <rect
+                                  x="-44"
+                                  y="-5.5"
+                                  width="88"
+                                  height="10.5"
+                                  rx="2.5"
+                                  fill="#FFFFFF"
+                                  fillOpacity="0.92"
+                                  stroke="#CBD5E1"
+                                  strokeWidth="0.6"
+                                />
+                                <text
+                                  x="0"
+                                  y="2"
+                                  textAnchor="middle"
+                                  fontSize="6.6"
+                                  fontWeight="600"
+                                  fontFamily="monospace"
+                                  fill="#334155"
+                                >
+                                  {node.lat!.toFixed(5)}, {node.lng!.toFixed(5)}
+                                </text>
+                              </g>
+                            )}
+                          </g>
+                        );
+                      })()}
                     </g>
                   );
                 })}
@@ -7872,33 +8393,135 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                                   />
                                 </div>
                               </div>
-                              {(selectedNode.kind === 'tiang-tm' || selectedNode.kind === 'tiang-tr') && (
+                              <div className="col-span-2 pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                    Titik Koordinat GPS (Lat / Lng)
+                                  </label>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const fallback = inferInitialCoords(activeSheet, locationTags);
+                                        const anchorToUse =
+                                          effectiveAnchor && effectiveAnchor.enabled
+                                            ? effectiveAnchor
+                                            : {
+                                                centerLat: fallback.lat,
+                                                centerLng: fallback.lng,
+                                                zoom: fallback.zoom,
+                                              };
+                                        const geo = svgToLatLng(
+                                          selectedNode.x,
+                                          selectedNode.y,
+                                          anchorToUse,
+                                          canvasBoxSize.w,
+                                          canvasBoxSize.h,
+                                          activeSheet.canvasWidth,
+                                          activeSheet.canvasHeight
+                                        );
+                                        updateNode(selectedNode.id, {
+                                          lat: Number(geo.lat.toFixed(6)),
+                                          lng: Number(geo.lng.toFixed(6)),
+                                        });
+                                        flashNotice('Koordinat GPS diperbarui dari posisi kanvas');
+                                      }}
+                                      className="px-1.5 py-0.5 rounded border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 text-[10px] font-semibold cursor-pointer"
+                                    >
+                                      Hitung dari Kanvas
+                                    </button>
+                                    {selectedNode.lat !== undefined && selectedNode.lng !== undefined && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          navigator.clipboard?.writeText(
+                                            `${selectedNode.lat!.toFixed(6)}, ${selectedNode.lng!.toFixed(6)}`
+                                          );
+                                          flashNotice('Koordinat disalin ke clipboard');
+                                        }}
+                                        className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[10px] font-semibold cursor-pointer"
+                                        title="Salin Lat, Lng"
+                                      >
+                                        Salin
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <div>
+                                    <span className="block text-[10px] text-slate-400 mb-0.5">Latitude</span>
+                                    <input
+                                      type="number"
+                                      step="0.000001"
+                                      value={selectedNode.lat ?? ''}
+                                      onChange={(e) => {
+                                        const val = e.target.value.trim();
+                                        updateNodeCoordinates(
+                                          selectedNode,
+                                          val === '' ? undefined : Number(val),
+                                          selectedNode.lng
+                                        );
+                                      }}
+                                      placeholder="-3.695400"
+                                      className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                    />
+                                  </div>
+                                  <div>
+                                    <span className="block text-[10px] text-slate-400 mb-0.5">Longitude</span>
+                                    <input
+                                      type="number"
+                                      step="0.000001"
+                                      value={selectedNode.lng ?? ''}
+                                      onChange={(e) => {
+                                        const val = e.target.value.trim();
+                                        updateNodeCoordinates(
+                                          selectedNode,
+                                          selectedNode.lat,
+                                          val === '' ? undefined : Number(val)
+                                        );
+                                      }}
+                                      placeholder="128.181400"
+                                      className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+
+                              {(selectedNode.kind === 'tiang-tm' ||
+                                selectedNode.kind === 'tiang-tr' ||
+                                selectedNode.kind === 'gardu-cantol' ||
+                                selectedNode.kind === 'gardu-portal') && (
                                 <div className="col-span-2 pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
                                   <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                    Pasang Topang pada Tiang Ini
+                                    Topang / Penahan Tiang
                                   </label>
                                   <div className="grid grid-cols-3 gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => attachStayToNode(selectedNode, 'topang-tarik')}
-                                      className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-sky-50 text-[10px] font-bold cursor-pointer"
-                                    >
-                                      + Tarik
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => attachStayToNode(selectedNode, 'topang-tekan')}
-                                      className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-sky-50 text-[10px] font-bold cursor-pointer"
-                                    >
-                                      + Tekan
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => attachStayToNode(selectedNode, 'kontramast')}
-                                      className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-sky-50 text-[10px] font-bold cursor-pointer"
-                                    >
-                                      + Kontramast
-                                    </button>
+                                    {(
+                                      [
+                                        { kind: 'topang-tarik', label: 'Topang Tarik' },
+                                        { kind: 'topang-tekan', label: 'Topang Tekan' },
+                                        { kind: 'kontramast', label: 'Kontramast' },
+                                      ] as const
+                                    ).map((opt) => {
+                                      const count = activeSheet.stays.filter(
+                                        (s) => s.nodeId === selectedNode.id && s.kind === opt.kind
+                                      ).length;
+                                      return (
+                                        <button
+                                          key={opt.kind}
+                                          type="button"
+                                          onClick={() => attachStayToNode(selectedNode, opt.kind)}
+                                          className={`px-1.5 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                                            count > 0
+                                              ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
+                                              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-sky-50 text-slate-700 dark:text-slate-200'
+                                          }`}
+                                        >
+                                          + {opt.label}
+                                          {count > 0 ? ` (${count})` : ''}
+                                        </button>
+                                      );
+                                    })}
                                   </div>
                                   {activeSheet.stays.filter((s) => s.nodeId === selectedNode.id).length > 0 && (
                                     <div className="space-y-1 pt-1">
@@ -7937,6 +8560,41 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                                   )}
                                 </div>
                               )}
+
+                              <div className="col-span-2 pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                  Material Lain (FCO, Arrester, Isolator, dll.)
+                                </label>
+                                <div className="flex flex-wrap gap-1">
+                                  {POLE_ACCESSORY_OPTIONS.map((mat) => {
+                                    const active = (selectedNode.accessories || []).includes(mat);
+                                    return (
+                                      <button
+                                        key={mat}
+                                        type="button"
+                                        onClick={() => toggleNodeAccessory(selectedNode, mat)}
+                                        className={`px-2 py-1 rounded-md border text-[10px] font-semibold cursor-pointer transition-colors ${
+                                          active
+                                            ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                                        }`}
+                                      >
+                                        {active ? '✓ ' : '+ '}
+                                        {mat}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                <input
+                                  type="text"
+                                  value={selectedNode.materialNotes || ''}
+                                  onChange={(e) =>
+                                    updateNode(selectedNode.id, { materialNotes: e.target.value })
+                                  }
+                                  placeholder="Ket. material tambahan (mis: FCO 20kV, LA 24kV, Travers UNP...)"
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                                />
+                              </div>
                             </div>
                           </div>
                         )}
@@ -8713,10 +9371,69 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 {dataDrawerTab === 'nodes' && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                        Daftar Seluruh Tiang &amp; Gardu ({activeSheet.nodes.length} item)
-                      </span>
+                      <div className="space-y-1">
+                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+                          Daftar Seluruh Tiang, Gardu, Topang, Koordinat &amp; Material ({activeSheet.nodes.length} item)
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 font-semibold">
+                            Topang Tarik: {activeSheet.stays.filter((s) => s.kind === 'topang-tarik').length}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-semibold">
+                            Topang Tekan: {activeSheet.stays.filter((s) => s.kind === 'topang-tekan').length}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-semibold">
+                            Kontramast: {activeSheet.stays.filter((s) => s.kind === 'kontramast').length}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-semibold">
+                            Grounding: {activeSheet.nodes.filter((n) => n.hasGrounding).length}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold">
+                            FCO:{' '}
+                            {
+                              activeSheet.nodes.filter(
+                                (n) => n.kind === 'fco' || (n.accessories || []).includes('FCO')
+                              ).length
+                            }
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold">
+                            Arrester:{' '}
+                            {
+                              activeSheet.nodes.filter(
+                                (n) =>
+                                  n.kind === 'arrester' || (n.accessories || []).includes('Arrester')
+                              ).length
+                            }
+                          </span>
+                        </div>
+                      </div>
                       <div className="flex flex-wrap items-center gap-2">
+                        {activeSheet.nodes.length > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setShowCoordsOnCanvas((s) => !s)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1 cursor-pointer ${
+                                showCoordsOnCanvas
+                                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                              }`}
+                              title="Tampilkan / Sembunyikan Koordinat GPS pada Gambar As-Built"
+                            >
+                              <MapPin className="w-3.5 h-3.5" />
+                              {showCoordsOnCanvas ? 'Koordinat Tampil di Gambar' : 'Tampilkan Koordinat di Gambar'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={syncAllNodeCoordinatesFromMap}
+                              className="px-2.5 py-1.5 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-sky-700 dark:text-sky-300 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                              title="Hitung koordinat Lat/Lng seluruh titik dari peta / kanvas"
+                            >
+                              <LocateFixed className="w-3.5 h-3.5" />
+                              Sync Koordinat GPS
+                            </button>
+                          </>
+                        )}
                         {activeSheet.nodes.length > 0 && (
                           confirmClearCategory === 'nodes' ? (
                             <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
@@ -8772,12 +9489,32 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           onClick={() => {
                             const nextNum = activeSheet.nodes.length + 1;
                             const defaultCallout = activeSheet.defaultCalloutStyle || 'kotak';
+                            const fallbackInit = inferInitialCoords(activeSheet, locationTags);
+                            const anchorToUse =
+                              effectiveAnchor && effectiveAnchor.enabled
+                                ? effectiveAnchor
+                                : {
+                                    centerLat: fallbackInit.lat,
+                                    centerLng: fallbackInit.lng,
+                                    zoom: fallbackInit.zoom,
+                                  };
+                            const geo = svgToLatLng(
+                              480,
+                              360,
+                              anchorToUse,
+                              canvasBoxSize.w,
+                              canvasBoxSize.h,
+                              activeSheet.canvasWidth,
+                              activeSheet.canvasHeight
+                            );
                             const newNode: AsbuiltNode = {
                               id: `N-${Date.now().toString().slice(-5)}`,
                               kind: 'tiang-tr',
                               workStatus: activeWorkStatus,
                               x: 480,
                               y: 360,
+                              lat: Number(geo.lat.toFixed(6)),
+                              lng: Number(geo.lng.toFixed(6)),
                               code: 'TR1',
                               poleIndex: String(nextNum),
                               poleTotal: defaultCallout === 'balon' ? '12' : String(nextNum),
@@ -8805,124 +9542,323 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                       </div>
                     </div>
                     <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-                      <table className="w-full text-xs text-left">
+                      <table className="w-full text-xs text-left min-w-[1260px]">
                         <thead className="app-table-head text-[11px]">
                           <tr>
-                            <th className="px-3 py-2.5">Kode</th>
-                            <th className="px-3 py-2.5">No</th>
-                            <th className="px-3 py-2.5">Total</th>
-                            <th className="px-3 py-2.5">Jenis Simbol</th>
-                            <th className="px-3 py-2.5">Status</th>
-                            <th className="px-3 py-2.5">X / Y</th>
-                            <th className="px-3 py-2.5">Grounding</th>
-                            <th className="px-3 py-2.5 text-right">Aksi</th>
+                            <th className="px-2.5 py-2.5">Kode</th>
+                            <th className="px-2 py-2.5">No</th>
+                            <th className="px-2 py-2.5">Total</th>
+                            <th className="px-2.5 py-2.5">Jenis Simbol</th>
+                            <th className="px-2.5 py-2.5">Status</th>
+                            <th className="px-2.5 py-2.5">Topang (Tarik / Tekan / Kontramast)</th>
+                            <th className="px-2.5 py-2.5">Titik Koordinat Lengkap (Lat, Lng &amp; X/Y)</th>
+                            <th className="px-2.5 py-2.5">Grounding</th>
+                            <th className="px-2.5 py-2.5">Material Lain (FCO, Arrester, dll.)</th>
+                            <th className="px-2.5 py-2.5 text-right">Aksi</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                          {activeSheet.nodes.map((node) => (
-                            <tr key={node.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                              <td className="px-2 py-1.5">
-                                <input
-                                  type="text"
-                                  value={node.code}
-                                  onChange={(e) => updateNode(node.id, { code: e.target.value })}
-                                  className="w-20 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
-                                />
-                              </td>
-                              <td className="px-2 py-1.5">
-                                <input
-                                  type="text"
-                                  value={node.poleIndex || ''}
-                                  onChange={(e) => updateNode(node.id, { poleIndex: e.target.value })}
-                                  className="w-12 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
-                                />
-                              </td>
-                              <td className="px-2 py-1.5">
-                                <input
-                                  type="text"
-                                  value={node.poleTotal || ''}
-                                  onChange={(e) => updateNode(node.id, { poleTotal: e.target.value })}
-                                  className="w-12 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
-                                />
-                              </td>
-                              <td className="px-2 py-1.5">
-                                <select
-                                  value={node.kind}
-                                  onChange={(e) =>
-                                    updateNode(node.id, { kind: e.target.value as AsbuiltNodeKind })
-                                  }
-                                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                                >
-                                  {Object.entries(NODE_KIND_LABELS).map(([k, lbl]) => (
-                                    <option key={k} value={k}>
-                                      {lbl}
-                                    </option>
-                                  ))}
-                                </select>
-                              </td>
-                              <td className="px-2 py-1.5">
-                                <select
-                                  value={node.workStatus}
-                                  onChange={(e) =>
-                                    updateNode(node.id, {
-                                      workStatus: e.target.value as AsbuiltWorkStatus,
-                                    })
-                                  }
-                                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                                >
-                                  <option value="baru">Baru</option>
-                                  <option value="rehab">Rehab</option>
-                                  <option value="bongkar">Bongkar</option>
-                                  <option value="existing">Existing</option>
-                                </select>
-                              </td>
-                              <td className="px-2 py-1.5 font-mono tabular-nums">
-                                <div className="flex items-center gap-1">
+                          {activeSheet.nodes.map((node) => {
+                            const nodeStays = activeSheet.stays.filter((s) => s.nodeId === node.id);
+                            const tarikCount = nodeStays.filter((s) => s.kind === 'topang-tarik').length;
+                            const tekanCount = nodeStays.filter((s) => s.kind === 'topang-tekan').length;
+                            const kontramastCount = nodeStays.filter((s) => s.kind === 'kontramast').length;
+                            const accessories = node.accessories || [];
+
+                            return (
+                              <tr key={node.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 align-top">
+                                <td className="px-2 py-2">
                                   <input
-                                    type="number"
-                                    value={node.x}
-                                    onChange={(e) =>
-                                      updateNode(node.id, { x: Number(e.target.value) || 0 })
-                                    }
-                                    className="w-14 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                                    type="text"
+                                    value={node.code}
+                                    onChange={(e) => updateNode(node.id, { code: e.target.value })}
+                                    className="w-16 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
                                   />
+                                </td>
+                                <td className="px-1.5 py-2">
                                   <input
-                                    type="number"
-                                    value={node.y}
-                                    onChange={(e) =>
-                                      updateNode(node.id, { y: Number(e.target.value) || 0 })
-                                    }
-                                    className="w-14 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                                    type="text"
+                                    value={node.poleIndex || ''}
+                                    onChange={(e) => updateNode(node.id, { poleIndex: e.target.value })}
+                                    className="w-11 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
                                   />
-                                </div>
-                              </td>
-                              <td className="px-2 py-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateNode(node.id, { hasGrounding: !node.hasGrounding })
-                                  }
-                                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                                    node.hasGrounding
-                                      ? 'app-accent-soft'
-                                      : 'border-slate-200 dark:border-slate-700 text-slate-400'
-                                  }`}
-                                >
-                                  {node.hasGrounding ? 'Ya' : 'Tidak'}
-                                </button>
-                              </td>
-                              <td className="px-2 py-1.5 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => deleteNode(node.id)}
-                                  className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
-                                  title="Hapus Tiang"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
+                                </td>
+                                <td className="px-1.5 py-2">
+                                  <input
+                                    type="text"
+                                    value={node.poleTotal || ''}
+                                    onChange={(e) => updateNode(node.id, { poleTotal: e.target.value })}
+                                    className="w-11 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
+                                  />
+                                </td>
+                                <td className="px-2 py-2">
+                                  <select
+                                    value={node.kind}
+                                    onChange={(e) =>
+                                      updateNode(node.id, { kind: e.target.value as AsbuiltNodeKind })
+                                    }
+                                    className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                                  >
+                                    {Object.entries(NODE_KIND_LABELS).map(([k, lbl]) => (
+                                      <option key={k} value={k}>
+                                        {lbl}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td className="px-2 py-2">
+                                  <select
+                                    value={node.workStatus}
+                                    onChange={(e) =>
+                                      updateNode(node.id, {
+                                        workStatus: e.target.value as AsbuiltWorkStatus,
+                                      })
+                                    }
+                                    className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                                  >
+                                    <option value="baru">Baru</option>
+                                    <option value="rehab">Rehab</option>
+                                    <option value="bongkar">Bongkar</option>
+                                    <option value="existing">Existing</option>
+                                  </select>
+                                </td>
+                                <td className="px-2 py-2">
+                                  <div className="flex flex-wrap items-center gap-1 min-w-[205px]">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleNodeStay(node, 'topang-tarik')}
+                                      className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
+                                        tarikCount > 0
+                                          ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:bg-slate-100'
+                                      }`}
+                                      title="Klik untuk pasang / lepas Topang Tarik"
+                                    >
+                                      Tarik{tarikCount > 1 ? ` (${tarikCount})` : tarikCount === 1 ? ' ✓' : ''}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleNodeStay(node, 'topang-tekan')}
+                                      className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
+                                        tekanCount > 0
+                                          ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:bg-slate-100'
+                                      }`}
+                                      title="Klik untuk pasang / lepas Topang Tekan"
+                                    >
+                                      Tekan{tekanCount > 1 ? ` (${tekanCount})` : tekanCount === 1 ? ' ✓' : ''}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleNodeStay(node, 'kontramast')}
+                                      className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
+                                        kontramastCount > 0
+                                          ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:bg-slate-100'
+                                      }`}
+                                      title="Klik untuk pasang / lepas Kontramast"
+                                    >
+                                      Kontramast
+                                      {kontramastCount > 1
+                                        ? ` (${kontramastCount})`
+                                        : kontramastCount === 1
+                                          ? ' ✓'
+                                          : ''}
+                                    </button>
+                                  </div>
+                                </td>
+                                <td className="px-2 py-2 font-mono tabular-nums">
+                                  <div className="space-y-1 min-w-[235px]">
+                                    <div className="flex items-center gap-1">
+                                      <input
+                                        type="number"
+                                        step="0.000001"
+                                        value={node.lat ?? ''}
+                                        onChange={(e) => {
+                                          const val = e.target.value.trim();
+                                          updateNodeCoordinates(
+                                            node,
+                                            val === '' ? undefined : Number(val),
+                                            node.lng
+                                          );
+                                        }}
+                                        placeholder="Lat (-3.6954)"
+                                        title="Latitude GPS"
+                                        className="w-28 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px]"
+                                      />
+                                      <input
+                                        type="number"
+                                        step="0.000001"
+                                        value={node.lng ?? ''}
+                                        onChange={(e) => {
+                                          const val = e.target.value.trim();
+                                          updateNodeCoordinates(
+                                            node,
+                                            node.lat,
+                                            val === '' ? undefined : Number(val)
+                                          );
+                                        }}
+                                        placeholder="Lng (128.1814)"
+                                        title="Longitude GPS"
+                                        className="w-28 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px]"
+                                      />
+                                      {node.lat !== undefined && node.lng !== undefined && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            navigator.clipboard?.writeText(
+                                              `${node.lat!.toFixed(6)}, ${node.lng!.toFixed(6)}`
+                                            );
+                                            flashNotice('Koordinat GPS disalin');
+                                          }}
+                                          className="p-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:text-sky-600 cursor-pointer"
+                                          title="Salin Lat, Lng"
+                                        >
+                                          <Copy className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                                      <span>X:</span>
+                                      <input
+                                        type="number"
+                                        value={node.x}
+                                        onChange={(e) =>
+                                          updateNode(node.id, { x: Number(e.target.value) || 0 })
+                                        }
+                                        className="w-14 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                                      />
+                                      <span>Y:</span>
+                                      <input
+                                        type="number"
+                                        value={node.y}
+                                        onChange={(e) =>
+                                          updateNode(node.id, { y: Number(e.target.value) || 0 })
+                                        }
+                                        className="w-14 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                                      />
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-2 py-2">
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateNode(node.id, { hasGrounding: !node.hasGrounding })
+                                      }
+                                      className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                        node.hasGrounding
+                                          ? 'app-accent-soft'
+                                          : 'border-slate-200 dark:border-slate-700 text-slate-400'
+                                      }`}
+                                    >
+                                      {node.hasGrounding ? 'Ya' : 'Tidak'}
+                                    </button>
+                                    {node.hasGrounding && (
+                                      <select
+                                        value={node.groundingDir || 'bottom'}
+                                        onChange={(e) =>
+                                          updateNode(node.id, {
+                                            groundingDir: e.target.value as 'left' | 'right' | 'top' | 'bottom',
+                                          })
+                                        }
+                                        className="px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px]"
+                                      >
+                                        <option value="bottom">Bawah</option>
+                                        <option value="top">Atas</option>
+                                        <option value="left">Kiri</option>
+                                        <option value="right">Kanan</option>
+                                      </select>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-2 py-2">
+                                  <div className="space-y-1 min-w-[235px]">
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      {(['FCO', 'Arrester'] as const).map((quickMat) => {
+                                        const hasIt = accessories.includes(quickMat);
+                                        return (
+                                          <button
+                                            key={quickMat}
+                                            type="button"
+                                            onClick={() => toggleNodeAccessory(node, quickMat)}
+                                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                                              hasIt
+                                                ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:bg-slate-100'
+                                            }`}
+                                          >
+                                            {hasIt ? '✓ ' : '+ '}
+                                            {quickMat}
+                                          </button>
+                                        );
+                                      })}
+                                      {accessories
+                                        .filter((m) => m !== 'FCO' && m !== 'Arrester')
+                                        .map((mat) => (
+                                          <button
+                                            key={mat}
+                                            type="button"
+                                            onClick={() => toggleNodeAccessory(node, mat)}
+                                            className="px-1.5 py-0.5 rounded text-[10px] font-semibold border border-emerald-300 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                                            title="Klik untuk hapus material ini"
+                                          >
+                                            {mat} ×
+                                          </button>
+                                        ))}
+                                      <select
+                                        value=""
+                                        onChange={(e) => {
+                                          if (e.target.value) {
+                                            toggleNodeAccessory(node, e.target.value);
+                                          }
+                                        }}
+                                        className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[10px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                                      >
+                                        <option value="">+ Lainnya...</option>
+                                        {POLE_ACCESSORY_OPTIONS.map((opt) => (
+                                          <option key={opt} value={opt}>
+                                            {accessories.includes(opt) ? `✓ ${opt}` : `+ ${opt}`}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                    <input
+                                      type="text"
+                                      value={node.materialNotes || ''}
+                                      onChange={(e) =>
+                                        updateNode(node.id, { materialNotes: e.target.value })
+                                      }
+                                      placeholder="Ket. material lain (Travers, Isolator, dll.)"
+                                      className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px]"
+                                    />
+                                  </div>
+                                </td>
+                                <td className="px-2 py-2 text-right whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedEntity({ type: 'node', id: node.id });
+                                      setInspectorTab('selected');
+                                    }}
+                                    className="p-1.5 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40 rounded-lg cursor-pointer mr-0.5"
+                                    title="Pilih di Kanvas"
+                                  >
+                                    <LocateFixed className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteNode(node.id)}
+                                    className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
+                                    title="Hapus Tiang"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -9411,6 +10347,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                               {activeSheet.nodes.map((n) => (
                                 <option key={n.id} value={n.id}>
                                   {n.code || n.id}
+                                  {n.poleIndex ? ` (#${n.poleIndex})` : ''}
                                 </option>
                               ))}
                             </select>
