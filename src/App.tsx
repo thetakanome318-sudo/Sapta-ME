@@ -1771,8 +1771,13 @@ export default function App() {
           {activeTab === 'presentation' && (
             <PresentationView
               spbjList={spbjContracts}
+              workPreparations={workPreparations}
               tasks={tasks}
               boqItems={boqItems}
+              manualJobCalculations={manualJobCalculations}
+              materialAllocations={materialAllocations}
+              materialPickups={materialPickups}
+              materialFiles={materialFiles}
               mandors={mandors}
               mduMaterials={mduMaterials}
               nonMduMaterials={nonMduMaterials}
@@ -1780,6 +1785,8 @@ export default function App() {
               manpowerList={manpowerRecords}
               bopItems={bopItems}
               logisticsLaborCosts={logisticsLaborCosts}
+              wageAdvances={wageAdvances}
+              operationalPmItems={userScopedOperationalPmItems}
               companyVehicles={companyVehicles}
               leaseVehicles={leaseVehicles}
               emergencyWorks={emergencyWorks}
@@ -1788,6 +1795,10 @@ export default function App() {
               attendanceLog={attendanceLog}
               locationTags={locationTags}
               projects={projects}
+              workRealizations={workRealizations}
+              sCurveProjects={sCurveProjects}
+              planItems={planItems}
+              asbuiltDrawings={asbuiltDrawings}
             />
           )}
 

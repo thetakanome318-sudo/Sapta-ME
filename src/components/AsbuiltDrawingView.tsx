@@ -538,10 +538,15 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   const [kmlConnectSeq, setKmlConnectSeq] = useState<boolean>(true);
   const [kmlShowMap, setKmlShowMap] = useState<boolean>(true);
 
+  // Balloon vertical alignment & quick pole-stay preferences
+  const [defaultBalloonSide, setDefaultBalloonSide] = useState<'top' | 'bottom'>('top');
+  const [defaultPoleStay, setDefaultPoleStay] = useState<'none' | AsbuiltStayKind>('none');
+  const [defaultPoleStayAngle, setDefaultPoleStayAngle] = useState<number>(-90);
+
   // Dragging state on SVG canvas
   const svgRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef<{
-    type: 'node' | 'annotation' | 'stay' | 'callout' | 'road-vertex' | 'road-body';
+    type: 'node' | 'annotation' | 'stay' | 'stay-tip' | 'callout' | 'road-vertex' | 'road-body';
     id: string;
     vertexIndex?: number;
     offsetX: number;
@@ -1378,6 +1383,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       const nextIndex = String(activeSheet.nodes.length + 1);
       const defaultCode = NODE_DEFAULT_CODES[kind] || 'TM1';
       const defaultCallout = activeSheet.defaultCalloutStyle || 'kotak';
+      const balloonOffsetY = defaultBalloonSide === 'bottom' ? 34 : -34;
       const newNode: AsbuiltNode = {
         id: `N-${Date.now().toString().slice(-5)}`,
         kind,
@@ -1397,7 +1403,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         hasGrounding: false,
         groundingDir: 'bottom',
         calloutDx: defaultCallout === 'balon' ? 0 : 28,
-        calloutDy: defaultCallout === 'balon' ? -34 : -10,
+        calloutDy: defaultCallout === 'balon' ? balloonOffsetY : -10,
         calloutStyle: defaultCallout,
         balloonColor: '#B91C1C',
         ...(geoAtClick
@@ -1407,15 +1413,34 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             }
           : {}),
       };
+      const isPoleKind = kind === 'tiang-tm' || kind === 'tiang-tr';
+      const attachedStay: AsbuiltStay | null =
+        isPoleKind && defaultPoleStay !== 'none'
+          ? {
+              id: `S-${Date.now().toString().slice(-5)}`,
+              kind: defaultPoleStay,
+              workStatus: activeWorkStatus,
+              nodeId: newNode.id,
+              x: newNode.x,
+              y: newNode.y,
+              angleDeg: defaultPoleStayAngle,
+              length: defaultPoleStay === 'kontramast' ? 40 : 36,
+            }
+          : null;
+      let nextLegend = mergeMissingLegendSymbol(activeSheet.legendItems, kind);
+      if (attachedStay) {
+        nextLegend = mergeMissingLegendSymbol(nextLegend, attachedStay.kind);
+      }
       commitSheet({
         ...activeSheet,
         nodes: [...activeSheet.nodes, newNode],
-        legendItems: mergeMissingLegendSymbol(activeSheet.legendItems, kind),
+        stays: attachedStay ? [...activeSheet.stays, attachedStay] : activeSheet.stays,
+        legendItems: nextLegend,
       });
       setSelectedEntity({ type: 'node', id: newNode.id });
       setInspectorTab('selected');
       flashNotice(
-        `${NODE_KIND_LABELS[kind]} ditambahkan${
+        `${NODE_KIND_LABELS[kind]}${attachedStay ? ` + ${STAY_KIND_LABELS[attachedStay.kind]}` : ''} ditambahkan${
           snappedToRoad ? ' & diselaraskan ke garis jalan' : ''
         }${geoAtClick ? ' (terikat koordinat peta)' : ''}`
       );
@@ -1510,8 +1535,8 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         nodeId: snappedNode?.id,
         x: snappedNode ? snappedNode.x : x,
         y: snappedNode ? snappedNode.y : y,
-        angleDeg: -90,
-        length: stayKind === 'kontramast' ? 40 : 34,
+        angleDeg: snappedNode ? defaultPoleStayAngle : 0,
+        length: stayKind === 'kontramast' ? 40 : 36,
       };
       commitSheet({
         ...activeSheet,
@@ -1777,6 +1802,22 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           ...activeSheet,
           stays: activeSheet.stays.map((s) =>
             s.id === drag.id ? { ...s, x: nx, y: ny, nodeId: undefined } : s
+          ),
+        },
+        shouldPushUndo
+      );
+    } else if (drag.type === 'stay-tip') {
+      const targetStay = currentView.stays.find((s) => s.id === drag.id);
+      if (!targetStay) return;
+      const dx = x - targetStay.x;
+      const dy = y - targetStay.y;
+      const nextAngle = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
+      const nextLength = Math.round(Math.max(22, Math.min(95, Math.hypot(dx, dy))));
+      commitSheet(
+        {
+          ...activeSheet,
+          stays: activeSheet.stays.map((s) =>
+            s.id === drag.id ? { ...s, angleDeg: nextAngle, length: nextLength } : s
           ),
         },
         shouldPushUndo
@@ -2297,17 +2338,40 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  const applyCalloutStyleToAllNodes = (style: AsbuiltCalloutStyle) => {
+  const applyCalloutStyleToAllNodes = (
+    style: AsbuiltCalloutStyle,
+    forcedSide?: 'top' | 'bottom'
+  ) => {
     if (!activeSheet) return;
-    const nextNodes = activeSheet.nodes.map((n, idx) => {
-      const side = idx % 2 === 0 ? -1 : 1;
+    const effectiveSide = forcedSide || defaultBalloonSide;
+    if (forcedSide) setDefaultBalloonSide(forcedSide);
+    const nextNodes = activeSheet.nodes.map((n) => {
+      if (style === 'balon') {
+        const nextDy = forcedSide
+          ? forcedSide === 'bottom'
+            ? 34
+            : -34
+          : Math.abs(n.calloutDy || 0) >= 22
+            ? n.calloutDy! > 0
+              ? 34
+              : -34
+            : effectiveSide === 'bottom'
+              ? 34
+              : -34;
+        return {
+          ...n,
+          calloutStyle: style,
+          poleTotal: !n.poleTotal ? '12' : n.poleTotal,
+          balloonColor: n.balloonColor || '#B91C1C',
+          calloutDx: 0,
+          calloutDy: nextDy,
+        };
+      }
       return {
         ...n,
         calloutStyle: style,
-        poleTotal: style === 'balon' && !n.poleTotal ? '12' : n.poleTotal,
-        balloonColor: n.balloonColor || '#B91C1C',
-        calloutDx: style === 'balon' ? n.calloutDx ?? 0 : n.calloutDx ?? 28,
-        calloutDy: style === 'balon' ? (n.calloutDy === undefined || n.calloutDy === 0 ? side * 35 : n.calloutDy) : n.calloutDy ?? 0,
+        calloutDx: n.calloutDx === 0 ? 28 : n.calloutDx ?? 28,
+        calloutDy: Math.abs(n.calloutDy || 0) >= 28 ? 0 : n.calloutDy ?? 0,
       };
     });
     commitSheet({
@@ -2317,9 +2381,29 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     });
     flashNotice(
       style === 'balon'
-        ? 'Seluruh label tiang diubah menjadi Balon Bulat'
+        ? `Seluruh label tiang disusun Balon Bulat (${effectiveSide === 'bottom' ? 'Bawah' : 'Atas'})`
         : 'Seluruh label tiang diubah menjadi Kotak Pil'
     );
+  };
+
+  const attachStayToNode = (node: AsbuiltNode, stayKind: AsbuiltStayKind) => {
+    if (!activeSheet) return;
+    const newStay: AsbuiltStay = {
+      id: `S-${Date.now().toString().slice(-5)}`,
+      kind: stayKind,
+      workStatus: node.workStatus || activeWorkStatus,
+      nodeId: node.id,
+      x: node.x,
+      y: node.y,
+      angleDeg: defaultPoleStayAngle,
+      length: stayKind === 'kontramast' ? 40 : 36,
+    };
+    commitSheet({
+      ...activeSheet,
+      stays: [...activeSheet.stays, newStay],
+      legendItems: mergeMissingLegendSymbol(activeSheet.legendItems, stayKind),
+    });
+    flashNotice(`${STAY_KIND_LABELS[stayKind]} dipasang pada ${node.code || node.id}`);
   };
 
   const handlePickKmlFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2712,11 +2796,16 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           doc.setLineWidth(0.32);
           doc.line(barX - px * 1.8, barY - py * 1.8, barX + px * 1.8, barY + py * 1.8);
         } else if (stay.kind === 'topang-tekan') {
-          const tipOffset = stay.nodeId ? 2.1 : 0;
+          const tipOffset = stay.nodeId ? 2.2 : 1.45;
           const tx = sx + Math.cos(rad) * tipOffset;
           const ty = sy + Math.sin(rad) * tipOffset;
-          const lsx = sx + Math.cos(rad) * (tipOffset + 1.2);
-          const lsy = sy + Math.sin(rad) * (tipOffset + 1.2);
+          const lsx = sx + Math.cos(rad) * (tipOffset + 1.4);
+          const lsy = sy + Math.sin(rad) * (tipOffset + 1.4);
+          if (!stay.nodeId) {
+            doc.setFillColor(255, 255, 255);
+            doc.circle(sx, sy, 1.15, 'FD');
+          }
+          doc.setFillColor(rgb[0], rgb[1], rgb[2]);
           doc.line(lsx, lsy, ex, ey);
           const headLen = 2.0;
           const revRad = rad + Math.PI;
@@ -2732,8 +2821,16 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             'F'
           );
         } else {
-          doc.line(sx, sy, ex, ey);
-          // Arrowhead at end
+          const baseOffset = stay.nodeId ? 1.85 : 1.15;
+          const lsx = sx + Math.cos(rad) * baseOffset;
+          const lsy = sy + Math.sin(rad) * baseOffset;
+          if (!stay.nodeId) {
+            doc.setFillColor(255, 255, 255);
+            doc.circle(sx, sy, 1.15, 'FD');
+          }
+          doc.setFillColor(rgb[0], rgb[1], rgb[2]);
+          doc.line(lsx, lsy, ex, ey);
+          // Arrowhead at outer end pointing away from pole/circle
           const headLen = 2.0;
           const a1 = rad + Math.PI * 0.82;
           const a2 = rad - Math.PI * 0.82;
@@ -4523,6 +4620,34 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                     </button>
                   );
                 })}
+                {(activeSheet.defaultCalloutStyle || 'kotak') === 'balon' && (
+                  <div className="inline-flex items-center gap-0.5 pl-1 ml-0.5 border-l border-slate-300 dark:border-slate-600">
+                    <button
+                      type="button"
+                      onClick={() => applyCalloutStyleToAllNodes('balon', 'top')}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                        defaultBalloonSide === 'top'
+                          ? 'bg-sky-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700'
+                      }`}
+                      title="Tempatkan semua titik balon di bagian Atas tiang"
+                    >
+                      ↑ Atas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyCalloutStyleToAllNodes('balon', 'bottom')}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                        defaultBalloonSide === 'bottom'
+                          ? 'bg-sky-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700'
+                      }`}
+                      title="Tempatkan semua titik balon di bagian Bawah tiang"
+                    >
+                      ↓ Bawah
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
@@ -5069,6 +5194,66 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                             );
                           })}
                         </div>
+                        {group.title === 'Tiang, Gardu & Bangunan' && (
+                          <div className="mt-1.5 p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
+                            <div className="flex items-center justify-between text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                              <span>Topang Otomatis Tiang</span>
+                              {defaultPoleStay !== 'none' && (
+                                <span className="text-sky-600 dark:text-sky-400">Aktif</span>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-2 gap-1">
+                              {(
+                                [
+                                  { id: 'none', label: 'Tanpa' },
+                                  { id: 'topang-tarik', label: 'Topang Tarik' },
+                                  { id: 'topang-tekan', label: 'Topang Tekan' },
+                                  { id: 'kontramast', label: 'Kontramast' },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setDefaultPoleStay(opt.id)}
+                                  className={`px-1.5 py-1 rounded text-[10px] font-semibold border cursor-pointer truncate ${
+                                    defaultPoleStay === opt.id
+                                      ? 'bg-sky-600 border-sky-600 text-white'
+                                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                            {defaultPoleStay !== 'none' && (
+                              <div className="flex items-center justify-between gap-1 pt-0.5">
+                                <span className="text-[9px] text-slate-500 font-medium">Arah:</span>
+                                <div className="flex items-center gap-0.5">
+                                  {[
+                                    { label: '↑', deg: -90, title: 'Atas (-90°)' },
+                                    { label: '↓', deg: 90, title: 'Bawah (90°)' },
+                                    { label: '←', deg: 180, title: 'Kiri (180°)' },
+                                    { label: '→', deg: 0, title: 'Kanan (0°)' },
+                                  ].map((dir) => (
+                                    <button
+                                      key={dir.deg}
+                                      type="button"
+                                      title={dir.title}
+                                      onClick={() => setDefaultPoleStayAngle(dir.deg)}
+                                      className={`w-5 h-5 rounded text-[10px] font-bold border cursor-pointer ${
+                                        defaultPoleStayAngle === dir.deg
+                                          ? 'bg-slate-900 dark:bg-sky-500 text-white border-slate-900 dark:border-sky-500'
+                                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {dir.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -5216,15 +5401,94 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           )}
 
                           {selectedNode && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateNode(selectedNode.id, { hasGrounding: !selectedNode.hasGrounding })
-                              }
-                              className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold cursor-pointer"
-                            >
-                              {selectedNode.hasGrounding ? 'Hapus Arde' : '+ Arde'}
-                            </button>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <div className="inline-flex items-center rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
+                                <span className="px-1.5 text-[10px] font-semibold text-slate-500">
+                                  Balon:
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateNode(selectedNode.id, {
+                                      calloutStyle: 'balon',
+                                      poleTotal: selectedNode.poleTotal || '12',
+                                      calloutDx: 0,
+                                      calloutDy: -34,
+                                    })
+                                  }
+                                  className={`px-1.5 py-0.5 font-semibold cursor-pointer ${
+                                    (selectedNode.calloutStyle || activeSheet.defaultCalloutStyle) === 'balon' &&
+                                    (selectedNode.calloutDy ?? -34) < 0 &&
+                                    Math.abs(selectedNode.calloutDx ?? 0) <= 4
+                                      ? 'bg-sky-600 text-white'
+                                      : 'hover:bg-slate-100 dark:hover:bg-slate-700'
+                                  }`}
+                                  title="Taruh titik balon tepat di Atas tiang"
+                                >
+                                  ↑ Atas
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateNode(selectedNode.id, {
+                                      calloutStyle: 'balon',
+                                      poleTotal: selectedNode.poleTotal || '12',
+                                      calloutDx: 0,
+                                      calloutDy: 34,
+                                    })
+                                  }
+                                  className={`px-1.5 py-0.5 font-semibold cursor-pointer ${
+                                    (selectedNode.calloutStyle || activeSheet.defaultCalloutStyle) === 'balon' &&
+                                    (selectedNode.calloutDy ?? 0) > 0 &&
+                                    Math.abs(selectedNode.calloutDx ?? 0) <= 4
+                                      ? 'bg-sky-600 text-white'
+                                      : 'hover:bg-slate-100 dark:hover:bg-slate-700'
+                                  }`}
+                                  title="Taruh titik balon tepat di Bawah tiang"
+                                >
+                                  ↓ Bawah
+                                </button>
+                              </div>
+
+                              {(selectedNode.kind === 'tiang-tm' || selectedNode.kind === 'tiang-tr') && (
+                                <div className="inline-flex items-center rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
+                                  <button
+                                    type="button"
+                                    onClick={() => attachStayToNode(selectedNode, 'topang-tarik')}
+                                    className="px-1.5 py-0.5 font-semibold hover:bg-sky-50 dark:hover:bg-slate-700 cursor-pointer border-r border-slate-200 dark:border-slate-700"
+                                    title="Pasang Topang Tarik di tiang ini"
+                                  >
+                                    + Tarik
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => attachStayToNode(selectedNode, 'topang-tekan')}
+                                    className="px-1.5 py-0.5 font-semibold hover:bg-sky-50 dark:hover:bg-slate-700 cursor-pointer border-r border-slate-200 dark:border-slate-700"
+                                    title="Pasang Topang Tekan di tiang ini"
+                                  >
+                                    + Tekan
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => attachStayToNode(selectedNode, 'kontramast')}
+                                    className="px-1.5 py-0.5 font-semibold hover:bg-sky-50 dark:hover:bg-slate-700 cursor-pointer"
+                                    title="Pasang Kontramast di tiang ini"
+                                  >
+                                    + Kontramast
+                                  </button>
+                                </div>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateNode(selectedNode.id, { hasGrounding: !selectedNode.hasGrounding })
+                                }
+                                className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold cursor-pointer"
+                              >
+                                {selectedNode.hasGrounding ? 'Hapus Arde' : '+ Arde'}
+                              </button>
+                            </div>
                           )}
                         </div>
                       )
@@ -5809,16 +6073,19 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   const isTekan = stay.kind === 'topang-tekan';
                   const px = -Math.sin(rad);
                   const py = Math.cos(rad);
-                  const headLen = 8;
-                  const tipOffset = isTekan && stay.nodeId ? 8 : 0;
+                  const headLen = 8.5;
+                  const tipOffset = isTekan ? (stay.nodeId ? 8 : 5) : 0;
                   const tipX = isTekan ? stay.x + Math.cos(rad) * tipOffset : ex;
                   const tipY = isTekan ? stay.y + Math.sin(rad) * tipOffset : ey;
+                  const tarikStartOffset = stay.nodeId ? 7 : 4.5;
                   const shaftStartX = isTekan
-                    ? stay.x + Math.cos(rad) * (tipOffset + 5)
-                    : stay.x;
+                    ? stay.x + Math.cos(rad) * (tipOffset + 6)
+                    : stay.x + Math.cos(rad) * tarikStartOffset;
                   const shaftStartY = isTekan
-                    ? stay.y + Math.sin(rad) * (tipOffset + 5)
-                    : stay.y;
+                    ? stay.y + Math.sin(rad) * (tipOffset + 6)
+                    : stay.y + Math.sin(rad) * tarikStartOffset;
+                  const shaftEndX = isTekan ? ex : stay.x + Math.cos(rad) * Math.max(tarikStartOffset + 4, len - 5.5);
+                  const shaftEndY = isTekan ? ey : stay.y + Math.sin(rad) * Math.max(tarikStartOffset + 4, len - 5.5);
                   const headAngle = isTekan ? rad + Math.PI : rad;
                   const a1 = headAngle + Math.PI * 0.82;
                   const a2 = headAngle - Math.PI * 0.82;
@@ -5928,16 +6195,53 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         </g>
                       ) : (
                         <>
+                          {!stay.nodeId && (
+                            <circle
+                              cx={stay.x}
+                              cy={stay.y}
+                              r="4.5"
+                              fill="#FFFFFF"
+                              stroke={color}
+                              strokeWidth="1.5"
+                            />
+                          )}
                           <line
                             x1={shaftStartX}
                             y1={shaftStartY}
-                            x2={ex}
-                            y2={ey}
+                            x2={shaftEndX}
+                            y2={shaftEndY}
                             stroke={color}
                             strokeWidth="1.6"
                           />
-                          <polygon points={`${tipX},${tipY} ${p1x},${p1y} ${p2x},${p2y}`} fill={color} />
+                          <polygon
+                            points={`${tipX},${tipY} ${p1x},${p1y} ${p2x},${p2y}`}
+                            fill={color}
+                            stroke="#FFFFFF"
+                            strokeWidth="0.9"
+                            paintOrder="stroke"
+                          />
                         </>
+                      )}
+                      {isSel && toolMode === 'select' && (
+                        <circle
+                          cx={ex}
+                          cy={ey}
+                          r="4.5"
+                          fill="#FFFFFF"
+                          stroke="#F97316"
+                          strokeWidth="1.6"
+                          className="cursor-grab active:cursor-grabbing"
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            draggingRef.current = {
+                              type: 'stay-tip',
+                              id: stay.id,
+                              offsetX: 0,
+                              offsetY: 0,
+                              hasSnapshot: false,
+                            };
+                          }}
+                        />
                       )}
                     </g>
                   );
@@ -6058,8 +6362,8 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                             nodeId: node.id,
                             x: node.x,
                             y: node.y,
-                            angleDeg: -90,
-                            length: stayKind === 'kontramast' ? 40 : 34,
+                            angleDeg: defaultPoleStayAngle,
+                            length: stayKind === 'kontramast' ? 40 : 36,
                           };
                           commitSheet({
                             ...activeSheet,
@@ -6070,6 +6374,16 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           setInspectorTab('selected');
                           flashNotice(`${STAY_KIND_LABELS[stayKind]} terpasang pada tiang`);
                           return;
+                        }
+                        if (
+                          effectiveStyle === 'balon' &&
+                          node.calloutDx === 28 &&
+                          (node.calloutDy === -10 || node.calloutDy === undefined)
+                        ) {
+                          updateNode(node.id, {
+                            calloutDx: 0,
+                            calloutDy: defaultBalloonSide === 'bottom' ? 34 : -34,
+                          });
                         }
                         setSelectedEntity({ type: 'node', id: node.id });
                         setInspectorTab('selected');
@@ -7463,11 +7777,23 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                                     activeSheet.defaultCalloutStyle ||
                                     'kotak'
                                   }
-                                  onChange={(e) =>
-                                    updateNode(selectedNode.id, {
-                                      calloutStyle: e.target.value as AsbuiltCalloutStyle,
-                                    })
-                                  }
+                                  onChange={(e) => {
+                                    const nextStyle = e.target.value as AsbuiltCalloutStyle;
+                                    if (nextStyle === 'balon') {
+                                      updateNode(selectedNode.id, {
+                                        calloutStyle: 'balon',
+                                        poleTotal: selectedNode.poleTotal || '12',
+                                        calloutDx: 0,
+                                        calloutDy: defaultBalloonSide === 'bottom' ? 34 : -34,
+                                      });
+                                    } else {
+                                      updateNode(selectedNode.id, {
+                                        calloutStyle: 'kotak',
+                                        calloutDx: 28,
+                                        calloutDy: 0,
+                                      });
+                                    }
+                                  }}
                                   className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
                                 >
                                   <option value="kotak">Kotak Pil</option>
@@ -7475,6 +7801,53 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                                 </select>
                               </div>
                               <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Posisi Balon (Atas / Bawah)
+                                </label>
+                                <div className="grid grid-cols-2 gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateNode(selectedNode.id, {
+                                        calloutStyle: 'balon',
+                                        poleTotal: selectedNode.poleTotal || '12',
+                                        calloutDx: 0,
+                                        calloutDy: -34,
+                                      })
+                                    }
+                                    className={`py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                                      (selectedNode.calloutStyle || activeSheet.defaultCalloutStyle) === 'balon' &&
+                                      (selectedNode.calloutDy ?? -34) < 0 &&
+                                      Math.abs(selectedNode.calloutDx ?? 0) <= 4
+                                        ? 'bg-sky-600 border-sky-600 text-white'
+                                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                                    }`}
+                                  >
+                                    ↑ Atas
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateNode(selectedNode.id, {
+                                        calloutStyle: 'balon',
+                                        poleTotal: selectedNode.poleTotal || '12',
+                                        calloutDx: 0,
+                                        calloutDy: 34,
+                                      })
+                                    }
+                                    className={`py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                                      (selectedNode.calloutStyle || activeSheet.defaultCalloutStyle) === 'balon' &&
+                                      (selectedNode.calloutDy ?? 0) > 0 &&
+                                      Math.abs(selectedNode.calloutDx ?? 0) <= 4
+                                        ? 'bg-sky-600 border-sky-600 text-white'
+                                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                                    }`}
+                                  >
+                                    ↓ Bawah
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="col-span-2">
                                 <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                                   Warna &amp; Ket. Balon
                                 </label>
@@ -7499,6 +7872,71 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                                   />
                                 </div>
                               </div>
+                              {(selectedNode.kind === 'tiang-tm' || selectedNode.kind === 'tiang-tr') && (
+                                <div className="col-span-2 pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                                  <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                    Pasang Topang pada Tiang Ini
+                                  </label>
+                                  <div className="grid grid-cols-3 gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => attachStayToNode(selectedNode, 'topang-tarik')}
+                                      className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-sky-50 text-[10px] font-bold cursor-pointer"
+                                    >
+                                      + Tarik
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => attachStayToNode(selectedNode, 'topang-tekan')}
+                                      className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-sky-50 text-[10px] font-bold cursor-pointer"
+                                    >
+                                      + Tekan
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => attachStayToNode(selectedNode, 'kontramast')}
+                                      className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-sky-50 text-[10px] font-bold cursor-pointer"
+                                    >
+                                      + Kontramast
+                                    </button>
+                                  </div>
+                                  {activeSheet.stays.filter((s) => s.nodeId === selectedNode.id).length > 0 && (
+                                    <div className="space-y-1 pt-1">
+                                      {activeSheet.stays
+                                        .filter((s) => s.nodeId === selectedNode.id)
+                                        .map((st) => (
+                                          <div
+                                            key={st.id}
+                                            className="flex items-center justify-between gap-1 px-2 py-1 rounded bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-[10px]"
+                                          >
+                                            <span className="font-semibold truncate">
+                                              {STAY_KIND_LABELS[st.kind]} ({st.angleDeg}°)
+                                            </span>
+                                            <div className="flex items-center gap-1 shrink-0">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStay(st.id, { angleDeg: (st.angleDeg + 45) % 360 })
+                                                }
+                                                className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold cursor-pointer"
+                                              >
+                                                +45°
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => deleteStay(st.id)}
+                                                className="p-0.5 text-rose-600 cursor-pointer"
+                                                title="Hapus topang ini"
+                                              >
+                                                <Trash2 className="w-3 h-3" />
+                                              </button>
+                                            </div>
+                                          </div>
+                                        ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           </div>
                         )}
@@ -8346,7 +8784,12 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                               hasGrounding: false,
                               groundingDir: 'bottom',
                               calloutDx: defaultCallout === 'balon' ? 0 : 28,
-                              calloutDy: defaultCallout === 'balon' ? -34 : 0,
+                              calloutDy:
+                                defaultCallout === 'balon'
+                                  ? defaultBalloonSide === 'bottom'
+                                    ? 34
+                                    : -34
+                                  : 0,
                               calloutStyle: defaultCallout,
                               balloonColor: '#B91C1C',
                             };

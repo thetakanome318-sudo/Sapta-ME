@@ -1,6 +1,7 @@
 import PptxGenJS from 'pptxgenjs';
 import { exportBlobCrossPlatform } from './pdfDownload';
 import {
+  AsbuiltDrawingSheet,
   AttendanceRecord,
   BoqItem,
   BopItem,
@@ -10,15 +11,24 @@ import {
   LogisticsLaborCost,
   Mandor,
   ManpowerRecord,
+  ManualJobCalculation,
   MapPoint,
   MapTrack,
+  MaterialAllocationSheet,
   MaterialBongkarItem,
+  MaterialFileRecord,
+  MaterialPickupRecord,
   MaterialSummaryItem,
+  OperationalPmItem,
+  PlanItem,
+  SCurveProject,
   SpbjContract,
   TaskAssignment,
   VehicleCompany,
   VehicleLease,
   WageAdvance,
+  WorkPreparationItem,
+  WorkRealizationSheet,
   Worker,
 } from '../types';
 import { formatDistance } from './geoUtils';
@@ -26,25 +36,45 @@ import { formatDistance } from './geoUtils';
 export type PresentationMenuId =
   | 'cover'
   | 'spbj'
+  | 'persiapan'
   | 'boq'
+  | 'perhitungan_manual'
+  | 'alokasi_material'
+  | 'pengambilan_material'
+  | 'file_material'
+  | 'alat_kerja'
+  | 'monitoring_apd'
+  | 'material_mdu'
+  | 'material_nonmdu'
+  | 'material_bongkar'
   | 'mandor'
-  | 'bop'
-  | 'monitoring'
-  | 'material'
-  | 'alat_k3'
-  | 'emergency'
+  | 'bop_angkutan'
+  | 'bop_buruh'
+  | 'bop_panjar'
+  | 'bop_operasional'
+  | 'bop_sewa_mobil'
+  | 'operasional_pm'
+  | 'monitoring_realisasi'
+  | 'monitoring_kurva_s'
+  | 'monitoring_timeline'
+  | 'map_maker'
+  | 'tagging_lokasi'
+  | 'asbuilt_drawing'
+  | 'warehouse_ambon'
+  | 'warehouse_tual'
   | 'kendaraan'
-  | 'map_maker';
+  | 'emergency';
 
 export type PresentationSlideId = PresentationMenuId | `custom_${string}`;
 
 export type PresentationTheme = 'dark' | 'light';
 
 export type BrandingColorSchemeId =
+  | 'natural_slate'
+  | 'warm_stone'
   | 'pln_navy'
   | 'corporate_sky'
   | 'energy_emerald'
-  | 'infra_crimson'
   | 'exec_indigo'
   | 'custom';
 
@@ -66,59 +96,76 @@ export interface BrandingColorPreset {
 
 export const BRANDING_COLOR_PRESETS: BrandingColorPreset[] = [
   {
+    id: 'natural_slate',
+    name: 'Slate Korporat & Teal',
+    description: 'Biru slate natural dengan aksen teal tenang, nyaman dipandang',
+    primaryColor: '#1E3A5F',
+    accentColor: '#0F766E',
+    secondaryColor: '#2563EB',
+  },
+  {
+    id: 'warm_stone',
+    name: 'Natural Sage & Charcoal',
+    description: 'Abu-abu arang lembut dengan hijau sage yang seimbang',
+    primaryColor: '#2C3E50',
+    accentColor: '#2E7D6F',
+    secondaryColor: '#3B82F6',
+  },
+  {
     id: 'pln_navy',
     name: 'PLN Navy & Amber',
-    description: 'Biru tua khas utilitas dengan aksen emas/amber',
-    primaryColor: '#002060',
-    accentColor: '#F59E0B',
+    description: 'Biru tua khas kelistrikan dengan sorotan amber hangat',
+    primaryColor: '#0F2B5B',
+    accentColor: '#D97706',
     secondaryColor: '#0284C7',
   },
   {
     id: 'corporate_sky',
-    name: 'Korporat Biru & Cyan',
-    description: 'Biru maritim modern dengan sorotan cyan cerah',
-    primaryColor: '#0F294A',
-    accentColor: '#0EA5E9',
-    secondaryColor: '#22D3EE',
+    name: 'Korporat Biru & Baja',
+    description: 'Biru maritim modern dengan aksen biru baja bersih',
+    primaryColor: '#1E3A8A',
+    accentColor: '#0284C7',
+    secondaryColor: '#0EA5E9',
   },
   {
     id: 'energy_emerald',
-    name: 'Energi Hijau & Emas',
-    description: 'Hijau zamrud infrastruktur berkelanjutan & emas',
+    name: 'Energi Hijau & Olive',
+    description: 'Hijau zamrud infrastruktur berkelanjutan & emas lembut',
     primaryColor: '#064E3B',
-    accentColor: '#10B981',
-    secondaryColor: '#F59E0B',
-  },
-  {
-    id: 'infra_crimson',
-    name: 'Merah Tegas & Emas',
-    description: 'Merah marun proyek lapangan dengan aksen emas',
-    primaryColor: '#7F1D1D',
-    accentColor: '#F59E0B',
-    secondaryColor: '#FB7185',
+    accentColor: '#059669',
+    secondaryColor: '#D97706',
   },
   {
     id: 'exec_indigo',
-    name: 'Eksekutif Indigo & Langit',
-    description: 'Ungu indigo presentasi manajemen & biru langit',
+    name: 'Eksekutif Slate & Indigo',
+    description: 'Indigo arsitektural presentasi manajemen & biru langit',
     primaryColor: '#312E81',
-    accentColor: '#818CF8',
-    secondaryColor: '#38BDF8',
+    accentColor: '#4F46E5',
+    secondaryColor: '#0EA5E9',
   },
 ];
 
 export const DEFAULT_BRANDING_COLORS: BrandingColorConfig = {
-  schemeId: 'pln_navy',
-  primaryColor: '#002060',
-  accentColor: '#F59E0B',
-  secondaryColor: '#0284C7',
+  schemeId: 'natural_slate',
+  primaryColor: '#1E3A5F',
+  accentColor: '#0F766E',
+  secondaryColor: '#2563EB',
 };
 
 export interface PresentationMenuMeta {
   id: PresentationMenuId;
+  groupId: string;
+  groupLabel: string;
+  isSubMenu?: boolean;
   label: string;
   slideTitle: string;
   subtitle: string;
+}
+
+export interface PresentationMenuGroup {
+  id: string;
+  label: string;
+  items: PresentationMenuMeta[];
 }
 
 export interface SlideOverride {
@@ -141,71 +188,301 @@ export interface CustomSlideItem {
 export const PRESENTATION_MENUS: PresentationMenuMeta[] = [
   {
     id: 'cover',
+    groupId: 'ringkasan',
+    groupLabel: 'Ringkasan & Daftar Pekerjaan',
     label: 'Ringkasan Eksekutif',
     slideTitle: 'Laporan Eksekutif Monitoring Proyek ME',
-    subtitle: 'Ringkasan Utama & Key Performance Indicator',
+    subtitle: 'Ringkasan Utama & Key Performance Indicator Proyek',
   },
   {
     id: 'spbj',
-    label: 'Daftar SPBJ Kontrak',
+    groupId: 'ringkasan',
+    groupLabel: 'Ringkasan & Daftar Pekerjaan',
+    isSubMenu: true,
+    label: 'Daftar Pekerjaan (SPBJ)',
     slideTitle: 'Status Kontrak SPBJ & UP3 PLN',
     subtitle: 'Rekapitulasi Kontrak, Nilai & Masa Berlaku',
   },
   {
+    id: 'persiapan',
+    groupId: 'ringkasan',
+    groupLabel: 'Ringkasan & Daftar Pekerjaan',
+    isSubMenu: true,
+    label: 'Persiapan Pekerjaan',
+    slideTitle: 'Kesiapan Persiapan Pekerjaan & MDU Awal',
+    subtitle: 'Status Kesiapan Mobilisasi, Mandor & Ketersediaan Material',
+  },
+  {
     id: 'boq',
-    label: 'Bill of Quantities (BOQ)',
-    slideTitle: 'Evaluasi BOQ & Realisasi Anggaran',
+    groupId: 'boq_group',
+    groupLabel: 'Bill of Quantities (BOQ)',
+    isSubMenu: true,
+    label: 'RAB & BOQ Pekerjaan',
+    slideTitle: 'Evaluasi RAB & BOQ Pekerjaan',
     subtitle: 'Perbandingan Nilai Kontrak vs Realisasi Lapangan',
   },
   {
+    id: 'perhitungan_manual',
+    groupId: 'boq_group',
+    groupLabel: 'Bill of Quantities (BOQ)',
+    isSubMenu: true,
+    label: 'Perhitungan Manual',
+    slideTitle: 'Perhitungan Manual & Analisis Surplus / Deviasi',
+    subtitle: 'Kontrol Volume Terpasang terhadap Anggaran Kontrak',
+  },
+  {
+    id: 'alokasi_material',
+    groupId: 'material_group',
+    groupLabel: 'Alokasi Material & K3',
+    isSubMenu: true,
+    label: 'Matriks Alokasi Material',
+    slideTitle: 'Matriks Alokasi Material Per Lokasi',
+    subtitle: 'Rekapitulasi Alokasi MDU JTM, JTR & Gardu per Desa/Site',
+  },
+  {
+    id: 'pengambilan_material',
+    groupId: 'material_group',
+    groupLabel: 'Alokasi Material & K3',
+    isSubMenu: true,
+    label: 'Pengambilan Material',
+    slideTitle: 'Rekap Pengambilan Material (KODE & TUG)',
+    subtitle: 'Monitoring Bon Pengambilan Gudang & Penerima Lapangan',
+  },
+  {
+    id: 'file_material',
+    groupId: 'material_group',
+    groupLabel: 'Alokasi Material & K3',
+    isSubMenu: true,
+    label: 'FILE MATERIAL',
+    slideTitle: 'Arsip Dokumen & File Material',
+    subtitle: 'Surat Jalan, Bon Gudang, BAST & Dokumentasi PDF/JPG',
+  },
+  {
+    id: 'alat_kerja',
+    groupId: 'material_group',
+    groupLabel: 'Alokasi Material & K3',
+    isSubMenu: true,
+    label: 'Alat Kerja',
+    slideTitle: 'Kesiapan & Kalibrasi Alat Kerja',
+    subtitle: 'Inventaris Megger, Thermograf, Grounding & Alat Ukur',
+  },
+  {
+    id: 'monitoring_apd',
+    groupId: 'material_group',
+    groupLabel: 'Alokasi Material & K3',
+    isSubMenu: true,
+    label: 'Monitoring APD',
+    slideTitle: 'Kepatuhan APD & Presensi K3 Lapangan',
+    subtitle: 'Verifikasi Kelengkapan APD & Kehadiran Teknisi',
+  },
+  {
+    id: 'material_mdu',
+    groupId: 'material_group',
+    groupLabel: 'Alokasi Material & K3',
+    isSubMenu: true,
+    label: 'Material MDU',
+    slideTitle: 'Distribusi Material Utama (MDU)',
+    subtitle: 'Rekap Tiang, Konduktor, Trafo & Perlengkapan Utama Jaringan',
+  },
+  {
+    id: 'material_nonmdu',
+    groupId: 'material_group',
+    groupLabel: 'Alokasi Material & K3',
+    isSubMenu: true,
+    label: 'Material NON MDU',
+    slideTitle: 'Distribusi Material Pendukung (NON MDU)',
+    subtitle: 'Aksesoris Konstruksi TM, TR & Material Bantu Lapangan',
+  },
+  {
+    id: 'material_bongkar',
+    groupId: 'material_group',
+    groupLabel: 'Alokasi Material & K3',
+    isSubMenu: true,
+    label: 'Material Bongkar',
+    slideTitle: 'Rekapitulasi Material Bongkaran',
+    subtitle: 'Kondisi Kelayakan & Penempatan Pengembalian Gudang',
+  },
+  {
     id: 'mandor',
+    groupId: 'mandor_group',
+    groupLabel: 'Database Mandor & Man Power',
     label: 'Mandor & Man Power',
     slideTitle: 'Pengawasan Mandor & Tenaga Kerja',
-    subtitle: 'Alokasi Subkontraktor, Lokasi & Teknisi On-Site',
+    subtitle: 'Alokasi Subkontraktor, Lokasi & Personel On-Site',
   },
   {
-    id: 'bop',
-    label: 'BOP & Biaya Operasional',
-    slideTitle: 'Rekap BOP, Angkutan, Buruh & Panjar',
-    subtitle: 'Konsolidasi Pengeluaran Operasional Lapangan',
+    id: 'bop_angkutan',
+    groupId: 'bop_group',
+    groupLabel: 'BOP (Biaya Operasional)',
+    isSubMenu: true,
+    label: 'Angkutan',
+    slideTitle: 'Biaya Angkutan & Mobilisasi Material',
+    subtitle: 'Rekapitulasi Angkutan Darat, Laut & Pengiriman Site',
   },
   {
-    id: 'monitoring',
-    label: 'Monitoring Pekerjaan',
-    slideTitle: 'Realisasi Pekerjaan & Progres Fisik',
-    subtitle: 'Capaian Uraian Tugas, Status JSA & Penyelesaian',
+    id: 'bop_buruh',
+    groupId: 'bop_group',
+    groupLabel: 'BOP (Biaya Operasional)',
+    isSubMenu: true,
+    label: 'Buruh',
+    slideTitle: 'Biaya Upah Buruh Lapangan',
+    subtitle: 'Rekapitulasi Pekerja Bongkar Muat & Tenaga Harian',
   },
   {
-    id: 'material',
-    label: 'Material MDU / Non-MDU / Bongkar',
-    slideTitle: 'Distribusi Material & Material Bongkaran',
-    subtitle: 'Inventaris Material JTM/JTR & Pengembalian Gudang',
+    id: 'bop_panjar',
+    groupId: 'bop_group',
+    groupLabel: 'BOP (Biaya Operasional)',
+    isSubMenu: true,
+    label: 'Panjar Mandor',
+    slideTitle: 'Rekapitulasi Panjar Upah Mandor',
+    subtitle: 'Status Persetujuan & Penyaluran Panjar Tim Lapangan',
   },
   {
-    id: 'alat_k3',
-    label: 'Alat Kerja, APD & Presensi',
-    slideTitle: 'Kesiapan Alat Kerja & Kepatuhan K3',
-    subtitle: 'Kalibrasi Peralatan, Verifikasi APD & Kehadiran',
+    id: 'bop_operasional',
+    groupId: 'bop_group',
+    groupLabel: 'BOP (Biaya Operasional)',
+    isSubMenu: true,
+    label: 'Operasional',
+    slideTitle: 'BOP Operasional & Site Proyek',
+    subtitle: 'Konsumsi, BBM, Akomodasi & Koordinasi Lapangan',
+  },
+  {
+    id: 'bop_sewa_mobil',
+    groupId: 'bop_group',
+    groupLabel: 'BOP (Biaya Operasional)',
+    isSubMenu: true,
+    label: 'Sewa Mobil',
+    slideTitle: 'Rekap Sewa Mobil Operasional Site',
+    subtitle: 'Daftar Kontrak Sewa Kendaraan, Vendor & Tarif Bulanan',
+  },
+  {
+    id: 'operasional_pm',
+    groupId: 'opm_group',
+    groupLabel: 'Laporan Operasional PM',
+    label: 'Laporan Operasional PM',
+    slideTitle: 'Buku Kas & Grafik Operasional PM',
+    subtitle: 'Rekap Debet, Kredit & Saldo Operasional Project Manager',
+  },
+  {
+    id: 'monitoring_realisasi',
+    groupId: 'monitoring_group',
+    groupLabel: 'Monitoring Pekerjaan',
+    isSubMenu: true,
+    label: 'Realisasi Pekerjaan',
+    slideTitle: 'Realisasi Fisik Pekerjaan & Progres Tugas',
+    subtitle: 'Perbandingan Volume Rencana vs Realisasi Lapangan & JSA',
+  },
+  {
+    id: 'monitoring_kurva_s',
+    groupId: 'monitoring_group',
+    groupLabel: 'Monitoring Pekerjaan',
+    isSubMenu: true,
+    label: 'Monitoring Kurva S',
+    slideTitle: 'Monitoring Kurva S (Rencana vs Aktual)',
+    subtitle: 'Evaluasi Bobot Mingguan & Deviasi Progres Proyek',
+  },
+  {
+    id: 'monitoring_timeline',
+    groupId: 'monitoring_group',
+    groupLabel: 'Monitoring Pekerjaan',
+    isSubMenu: true,
+    label: 'Timeline Pekerjaan',
+    slideTitle: 'Timeline & Jadwal Rencana Pekerjaan',
+    subtitle: 'Agenda Milestone & Target Penyelesaian Pekerjaan',
+  },
+  {
+    id: 'map_maker',
+    groupId: 'gis_group',
+    groupLabel: 'Map Maker & Tagging',
+    isSubMenu: true,
+    label: 'Peta & Rute GPS (Map Maker)',
+    slideTitle: 'Pemetaan GPS Lapangan & Jalur Sirkuit',
+    subtitle: 'Titik Aset (Tiang/Gardu/Trafo) & Tracklog Terukur',
+  },
+  {
+    id: 'tagging_lokasi',
+    groupId: 'gis_group',
+    groupLabel: 'Map Maker & Tagging',
+    isSubMenu: true,
+    label: 'Tagging Lokasi',
+    slideTitle: 'Rekapitulasi Tagging Lokasi Infrastruktur',
+    subtitle: 'Status Verifikasi Titik Gardu, Tiang & Trafo Lapangan',
+  },
+  {
+    id: 'asbuilt_drawing',
+    groupId: 'asbuilt_group',
+    groupLabel: 'As-Built Drawing',
+    label: 'As-Built Drawing',
+    slideTitle: 'Visualisasi As-Built Drawing Jaringan',
+    subtitle: 'Single Line Diagram, Konstruksi TM/TR, Gardu & Etiket Proyek',
+  },
+  {
+    id: 'warehouse_ambon',
+    groupId: 'warehouse_group',
+    groupLabel: 'Gudang / Stock',
+    isSubMenu: true,
+    label: 'Gudang Ambon',
+    slideTitle: 'Inventaris Stok Gudang Ambon',
+    subtitle: 'Monitoring Kapasitas, SKU Material MDU & Non-MDU Ambon',
+  },
+  {
+    id: 'warehouse_tual',
+    groupId: 'warehouse_group',
+    groupLabel: 'Gudang / Stock',
+    isSubMenu: true,
+    label: 'Gudang Tual',
+    slideTitle: 'Inventaris & Transit Gudang Tual',
+    subtitle: 'Monitoring Stok Wilayah Tual & Pengiriman SPBJ',
+  },
+  {
+    id: 'kendaraan',
+    groupId: 'fleet_group',
+    groupLabel: 'Armada & Gangguan',
+    isSubMenu: true,
+    label: 'Armada Perusahaan & Sewa',
+    slideTitle: 'Monitoring Armada Perusahaan & Sewa',
+    subtitle: 'Status Kendaraan Operasional & Kontrak Sewa Aktif',
   },
   {
     id: 'emergency',
+    groupId: 'fleet_group',
+    groupLabel: 'Armada & Gangguan',
+    isSubMenu: true,
     label: 'Emergency & Gangguan',
     slideTitle: 'Penanganan Emergency, Rehap & Gangguan',
     subtitle: 'Laporan Tiket Gangguan Jaringan & Respon Tim',
   },
-  {
-    id: 'kendaraan',
-    label: 'Kendaraan & Sewa Armada',
-    slideTitle: 'Monitoring Armada Perusahaan & Sewa',
-    subtitle: 'Status Kendaraan Operasional & Kontrak Sewa',
-  },
-  {
-    id: 'map_maker',
-    label: 'Map Maker & Tagging Lokasi',
-    slideTitle: 'Pemetaan GPS Lapangan & Jalur Sirkuit',
-    subtitle: 'Titik Aset (Tiang/Gardu/Trafo) & Tracklog Terukur',
-  },
 ];
+
+export const PRESENTATION_MENU_GROUPS: PresentationMenuGroup[] = (() => {
+  const groups: PresentationMenuGroup[] = [];
+  const map = new Map<string, PresentationMenuGroup>();
+  for (const item of PRESENTATION_MENUS) {
+    let g = map.get(item.groupId);
+    if (!g) {
+      g = { id: item.groupId, label: item.groupLabel, items: [] };
+      map.set(item.groupId, g);
+      groups.push(g);
+    }
+    g.items.push(item);
+  }
+  return groups;
+})();
+
+const LEGACY_SLIDE_MAP: Record<string, PresentationMenuId> = {
+  bop: 'bop_operasional',
+  monitoring: 'monitoring_realisasi',
+  material: 'material_mdu',
+  alat_k3: 'alat_kerja',
+};
+
+export function normalizePresentationSlideId(raw: string): PresentationSlideId | null {
+  if (raw.startsWith('custom_')) return raw as `custom_${string}`;
+  const mapped = LEGACY_SLIDE_MAP[raw] || raw;
+  return PRESENTATION_MENUS.some((m) => m.id === mapped)
+    ? (mapped as PresentationMenuId)
+    : null;
+}
 
 export interface PresentationDeckData {
   scopeLabel: string;
@@ -218,15 +495,24 @@ export interface PresentationDeckData {
   slideOverrides: Record<string, SlideOverride>;
   customSlides: CustomSlideItem[];
   spbjList: SpbjContract[];
+  workPreparations: WorkPreparationItem[];
   boqItems: BoqItem[];
+  manualJobCalculations: ManualJobCalculation[];
+  materialAllocations: MaterialAllocationSheet[];
+  materialPickups: MaterialPickupRecord[];
+  materialFiles: MaterialFileRecord[];
   mandors: Mandor[];
   manpowerList: ManpowerRecord[];
   bopItems: BopItem[];
   logisticsLaborCosts: LogisticsLaborCost[];
   wageAdvances: WageAdvance[];
+  operationalPmItems: OperationalPmItem[];
   leaseVehicles: VehicleLease[];
   companyVehicles: VehicleCompany[];
   tasks: TaskAssignment[];
+  workRealizations: WorkRealizationSheet[];
+  sCurveProjects: SCurveProject[];
+  planItems: PlanItem[];
   mduMaterials: MaterialSummaryItem[];
   nonMduMaterials: MaterialSummaryItem[];
   bongkarMaterials: MaterialBongkarItem[];
@@ -237,6 +523,7 @@ export interface PresentationDeckData {
   mapPoints: MapPoint[];
   mapTracks: MapTrack[];
   locationTags: LocationTag[];
+  asbuiltDrawings: AsbuiltDrawingSheet[];
 }
 
 interface ThemePalette {
@@ -300,9 +587,9 @@ function getPalette(theme: PresentationTheme, branding?: BrandingColorConfig): T
     };
   }
   return {
-    bg: '070E1F',
-    surface: '0F172A',
-    surfaceAlt: '1E293B',
+    bg: '0F172A',
+    surface: '1E293B',
+    surfaceAlt: '263348',
     border: '334155',
     headerBg: primary,
     headerText: headerContrast,
@@ -312,11 +599,11 @@ function getPalette(theme: PresentationTheme, branding?: BrandingColorConfig): T
     accent,
     emerald: '10B981',
     blue: secondary,
-    rose: 'F43F5E',
+    rose: 'FB7185',
     indigo: '818CF8',
     tableHeadBg: primary,
-    tableHeadText: headerContrast === 'FFFFFF' ? accent : '0F172A',
-    tableRowAlt: '0B1325',
+    tableHeadText: headerContrast,
+    tableRowAlt: '162033',
   };
 }
 
@@ -360,15 +647,15 @@ function addChrome(
     x: 0,
     y: 0,
     w: 13.333,
-    h: 0.92,
+    h: 0.94,
     fill: { color: p.headerBg },
     line: { color: p.headerBg },
   });
 
-  // Amber Accent Bottom Line on Header
+  // Accent Bottom Line on Header
   slide.addShape(pptx.ShapeType.rect, {
     x: 0,
-    y: 0.92,
+    y: 0.94,
     w: 13.333,
     h: 0.04,
     fill: { color: p.accent },
@@ -376,17 +663,27 @@ function addChrome(
   });
 
   const hasLogo = isValidImageDataUrl(data.logoDataUrl);
-  const titleX = hasLogo ? 1.25 : 0.5;
-  const titleW = hasLogo ? 7.8 : 8.55;
+  const titleX = hasLogo ? 1.55 : 0.5;
+  const titleW = hasLogo ? 7.5 : 8.55;
 
   if (hasLogo) {
+    // Framed crisp white logo badge mirroring As-Built Drawing Etiket block
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: 0.42,
+      y: 0.12,
+      w: 0.98,
+      h: 0.7,
+      rectRadius: 0.05,
+      fill: { color: 'FFFFFF' },
+      line: { color: 'CBD5E1', width: 0.75 },
+    });
     slide.addImage({
       data: data.logoDataUrl,
-      x: 0.45,
-      y: 0.14,
-      w: 0.65,
-      h: 0.65,
-      sizing: { type: 'contain', w: 0.65, h: 0.65 },
+      x: 0.47,
+      y: 0.15,
+      w: 0.88,
+      h: 0.64,
+      sizing: { type: 'contain', w: 0.88, h: 0.64 },
     });
   }
 
@@ -394,32 +691,32 @@ function addChrome(
     x: titleX,
     y: 0.14,
     w: titleW,
-    h: 0.36,
+    h: 0.38,
     fontFace: 'Segoe UI',
-    fontSize: 17.5,
+    fontSize: 17,
     bold: true,
     color: p.headerText,
   });
 
   slide.addText(subtitle, {
     x: titleX,
-    y: 0.5,
+    y: 0.52,
     w: titleW,
     h: 0.28,
     fontFace: 'Segoe UI',
     fontSize: 10,
-    color: p.accent,
+    color: p.headerText === '0F172A' ? '334155' : 'E2E8F0',
   });
 
   slide.addText(`${trunc(data.brandName, 40)}\n${trunc(data.scopeLabel, 44)}`, {
     x: 9.15,
     y: 0.16,
     w: 3.7,
-    h: 0.6,
+    h: 0.62,
     align: 'right',
     fontFace: 'Segoe UI',
     fontSize: 9.5,
-    color: 'CBD5E1',
+    color: p.headerText === '0F172A' ? '334155' : 'E2E8F0',
   });
 
   // Footer Bar
@@ -755,13 +1052,22 @@ export function buildPresentationPptx(
 
       const hasLogo = isValidImageDataUrl(data.logoDataUrl);
       if (hasLogo) {
+        slide.addShape(pptx.ShapeType.roundRect, {
+          x: 0.75,
+          y: 0.38,
+          w: 1.48,
+          h: 0.92,
+          rectRadius: 0.06,
+          fill: { color: 'FFFFFF' },
+          line: { color: 'CBD5E1', width: 1 },
+        });
         slide.addImage({
           data: data.logoDataUrl,
-          x: 0.75,
-          y: 0.42,
-          w: 1.05,
-          h: 0.85,
-          sizing: { type: 'contain', w: 1.05, h: 0.85 },
+          x: 0.83,
+          y: 0.44,
+          w: 1.32,
+          h: 0.8,
+          sizing: { type: 'contain', w: 1.32, h: 0.8 },
         });
       }
 
@@ -769,9 +1075,9 @@ export function buildPresentationPptx(
       const subText = override.subtitle?.trim() || `${data.deckSubtitle} · Cakupan: ${data.scopeLabel}`;
 
       slide.addText(data.brandName || 'DIVISI ME · PT SAPTA MANUNGGAL KARYA', {
-        x: hasLogo ? 1.95 : 0.75,
-        y: 0.55,
-        w: hasLogo ? 10.6 : 11.8,
+        x: hasLogo ? 2.4 : 0.75,
+        y: 0.56,
+        w: hasLogo ? 10.15 : 11.8,
         h: 0.3,
         fontFace: 'Segoe UI',
         fontSize: 11,
@@ -1244,16 +1550,197 @@ export function buildPresentationPptx(
       return;
     }
 
-    if (slideId === 'bop') {
+    if (slideId === 'bop_operasional' || slideId === 'bop_angkutan' || slideId === 'bop_buruh' || slideId === 'bop_panjar' || slideId === 'bop_sewa_mobil') {
       const bopSum = data.bopItems.reduce((a, b) => a + b.amount, 0);
-      const angkutanSum = data.logisticsLaborCosts
-        .filter((c) => c.type === 'Angkutan')
-        .reduce((a, c) => a + c.amount, 0);
-      const buruhSum = data.logisticsLaborCosts
-        .filter((c) => c.type === 'Buruh')
-        .reduce((a, c) => a + c.amount, 0);
+      const angkutanList = data.logisticsLaborCosts.filter((c) => c.type === 'Angkutan');
+      const buruhList = data.logisticsLaborCosts.filter((c) => c.type === 'Buruh');
+      const angkutanSum = angkutanList.reduce((a, c) => a + c.amount, 0);
+      const buruhSum = buruhList.reduce((a, c) => a + c.amount, 0);
       const panjarSum = data.wageAdvances.reduce((a, w) => a + w.amount, 0);
       const sewaSum = data.leaseVehicles.reduce((a, l) => a + l.monthlyRate, 0);
+
+      if (slideId === 'bop_angkutan' || slideId === 'bop_buruh') {
+        const list = slideId === 'bop_angkutan' ? angkutanList : buruhList;
+        const totalAmt = list.reduce((a, c) => a + c.amount, 0);
+        const approvedCount = list.filter((c) => c.status === 'Approved' || c.status === 'Paid').length;
+        addKpiCard(pptx, slide, p, {
+          x: 0.5,
+          y: 1.15,
+          w: 3.9,
+          h: 1.25,
+          label: slideId === 'bop_angkutan' ? 'TOTAL BIAYA ANGKUTAN' : 'TOTAL UPAH BURUH',
+          value: fmtRp(totalAmt),
+          sub: `${list.length} transaksi tercatat`,
+          accentColor: p.blue,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 4.71,
+          y: 1.15,
+          w: 3.9,
+          h: 1.25,
+          label: 'DISETUJUI / DIBAYARKAN',
+          value: `${approvedCount} Transaksi`,
+          sub: `${list.length - approvedCount} Menunggu Review`,
+          accentColor: p.emerald,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 8.92,
+          y: 1.15,
+          w: 3.9,
+          h: 1.25,
+          label: 'RATA-RATA PER TRANSAKSI',
+          value: fmtRp(list.length > 0 ? Math.round(totalAmt / list.length) : 0),
+          sub: 'Rata-rata biaya lapangan',
+          accentColor: p.accent,
+        });
+        const rows: PptxGenJS.TableRow[] = [
+          [
+            styleTableHeader(p, 'Tanggal'),
+            styleTableHeader(p, 'Kategori'),
+            styleTableHeader(p, 'Uraian & Proyek'),
+            styleTableHeader(p, 'Nominal', 'right'),
+            styleTableHeader(p, 'Status', 'center'),
+          ],
+          ...list.slice(0, hasNotes ? 6 : 8).map((c, i) => [
+            styleTableCell(p, trunc(c.date, 12), i),
+            styleTableCell(p, trunc(c.category, 20), i, 'left', p.blue, true),
+            styleTableCell(p, trunc(`${c.description} (${c.projectName})`, 40), i, 'left', p.title),
+            styleTableCell(p, fmtRp(c.amount), i, 'right', p.accent, true),
+            styleTableCell(p, c.status, i, 'center', c.status === 'Pending' ? p.accent : p.emerald, true),
+          ]),
+        ];
+        slide.addTable(rows, {
+          x: 0.5,
+          y: 2.58,
+          w: 12.33,
+          colW: [1.3, 2.2, 4.93, 2.2, 1.7],
+          border: { color: p.border, pt: 0.5 },
+          autoPage: false,
+        });
+        if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+        return;
+      }
+
+      if (slideId === 'bop_panjar') {
+        const paidSum = data.wageAdvances.filter((w) => w.status === 'Paid' || w.status === 'Approved').reduce((a, w) => a + w.amount, 0);
+        addKpiCard(pptx, slide, p, {
+          x: 0.5,
+          y: 1.15,
+          w: 3.9,
+          h: 1.25,
+          label: 'TOTAL PANJAR MANDOR',
+          value: fmtRp(panjarSum),
+          sub: `${data.wageAdvances.length} pengajuan panjar`,
+          accentColor: p.indigo,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 4.71,
+          y: 1.15,
+          w: 3.9,
+          h: 1.25,
+          label: 'DISETUJUI / DIBAYAR',
+          value: fmtRp(paidSum),
+          sub: 'Sudah diverifikasi keuangan',
+          accentColor: p.emerald,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 8.92,
+          y: 1.15,
+          w: 3.9,
+          h: 1.25,
+          label: 'MENUNGGU PROSES',
+          value: `${data.wageAdvances.filter((w) => w.status === 'Pending').length} Pengajuan`,
+          sub: 'Antrean persetujuan PM',
+          accentColor: p.accent,
+        });
+        const rows: PptxGenJS.TableRow[] = [
+          [
+            styleTableHeader(p, 'Tanggal'),
+            styleTableHeader(p, 'Mandor'),
+            styleTableHeader(p, 'Uraian & Pekerjaan'),
+            styleTableHeader(p, 'Nominal', 'right'),
+            styleTableHeader(p, 'Status', 'center'),
+          ],
+          ...data.wageAdvances.slice(0, hasNotes ? 6 : 8).map((w, i) => [
+            styleTableCell(p, trunc(w.date, 12), i),
+            styleTableCell(p, trunc(w.mandorName, 22), i, 'left', p.title, true),
+            styleTableCell(p, trunc(`${w.description} — ${w.projectName}`, 42), i),
+            styleTableCell(p, fmtRp(w.amount), i, 'right', p.accent, true),
+            styleTableCell(p, w.status, i, 'center', w.status === 'Paid' || w.status === 'Approved' ? p.emerald : p.accent, true),
+          ]),
+        ];
+        slide.addTable(rows, {
+          x: 0.5,
+          y: 2.58,
+          w: 12.33,
+          colW: [1.3, 2.3, 4.93, 2.2, 1.6],
+          border: { color: p.border, pt: 0.5 },
+          autoPage: false,
+        });
+        if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+        return;
+      }
+
+      if (slideId === 'bop_sewa_mobil') {
+        const aktifSewa = data.leaseVehicles.filter((l) => l.status === 'Aktif').length;
+        addKpiCard(pptx, slide, p, {
+          x: 0.5,
+          y: 1.15,
+          w: 3.9,
+          h: 1.25,
+          label: 'TOTAL UNIT SEWA MOBIL',
+          value: `${data.leaseVehicles.length} Unit`,
+          sub: `${aktifSewa} Kontrak Aktif`,
+          accentColor: p.blue,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 4.71,
+          y: 1.15,
+          w: 3.9,
+          h: 1.25,
+          label: 'BIAYA SEWA PER BULAN',
+          value: fmtRp(sewaSum),
+          sub: 'Akumulasi kontrak kendaraan',
+          accentColor: p.emerald,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 8.92,
+          y: 1.15,
+          w: 3.9,
+          h: 1.25,
+          label: 'MENDEKATI EXPIRED',
+          value: `${data.leaseVehicles.filter((l) => l.status === 'Mendekati Expired').length} Unit`,
+          sub: 'Perlu perpanjangan sewa',
+          accentColor: p.accent,
+        });
+        const rows: PptxGenJS.TableRow[] = [
+          [
+            styleTableHeader(p, 'No. Kontrak'),
+            styleTableHeader(p, 'Kendaraan & Plat'),
+            styleTableHeader(p, 'Vendor & Lokasi'),
+            styleTableHeader(p, 'Tarif / Bln', 'right'),
+            styleTableHeader(p, 'Status', 'center'),
+          ],
+          ...data.leaseVehicles.slice(0, hasNotes ? 6 : 8).map((l, i) => [
+            styleTableCell(p, trunc(l.contractNumber, 16), i, 'left', p.blue, true),
+            styleTableCell(p, trunc(`${l.vehicleType} (${l.plateNumber})`, 28), i, 'left', p.title),
+            styleTableCell(p, trunc(`${l.vendorName} · ${l.assignedSite}`, 32), i),
+            styleTableCell(p, fmtRp(l.monthlyRate), i, 'right', p.accent, true),
+            styleTableCell(p, l.status, i, 'center', l.status === 'Aktif' ? p.emerald : p.accent, true),
+          ]),
+        ];
+        slide.addTable(rows, {
+          x: 0.5,
+          y: 2.58,
+          w: 12.33,
+          colW: [1.8, 3.1, 3.63, 2.1, 1.7],
+          border: { color: p.border, pt: 0.5 },
+          autoPage: false,
+        });
+        if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+        return;
+      }
+
       const grandTotal = bopSum + angkutanSum + buruhSum + panjarSum + sewaSum;
 
       addKpiCard(pptx, slide, p, {
@@ -1326,16 +1813,8 @@ export function buildPresentationPptx(
         ],
         ...[
           { name: 'BOP Operasional & Site', count: data.bopItems.length, amt: bopSum },
-          {
-            name: 'Biaya Angkutan Material',
-            count: data.logisticsLaborCosts.filter((c) => c.type === 'Angkutan').length,
-            amt: angkutanSum,
-          },
-          {
-            name: 'Upah Buruh Lapangan',
-            count: data.logisticsLaborCosts.filter((c) => c.type === 'Buruh').length,
-            amt: buruhSum,
-          },
+          { name: 'Biaya Angkutan Material', count: angkutanList.length, amt: angkutanSum },
+          { name: 'Upah Buruh Lapangan', count: buruhList.length, amt: buruhSum },
           { name: 'Panjar Mandor', count: data.wageAdvances.length, amt: panjarSum },
           { name: 'Sewa Kendaraan / Bulan', count: data.leaseVehicles.length, amt: sewaSum },
         ].map((r, i) => [
@@ -1365,10 +1844,452 @@ export function buildPresentationPptx(
       return;
     }
 
-    if (slideId === 'monitoring') {
+    if (slideId === 'operasional_pm') {
+      const totalDebet = data.operationalPmItems.filter((i) => i.type === 'Debet').reduce((a, i) => a + i.amount, 0);
+      const totalKredit = data.operationalPmItems.filter((i) => i.type === 'Kredit').reduce((a, i) => a + i.amount, 0);
+      const saldo = totalDebet - totalKredit;
+
+      addKpiCard(pptx, slide, p, {
+        x: 0.5,
+        y: 1.15,
+        w: 3.9,
+        h: 1.25,
+        label: 'TOTAL DEBET (MASUK)',
+        value: fmtRp(totalDebet),
+        sub: `${data.operationalPmItems.filter((i) => i.type === 'Debet').length} transaksi masuk`,
+        accentColor: p.blue,
+      });
+      addKpiCard(pptx, slide, p, {
+        x: 4.71,
+        y: 1.15,
+        w: 3.9,
+        h: 1.25,
+        label: 'TOTAL KREDIT (KELUAR)',
+        value: fmtRp(totalKredit),
+        sub: `${data.operationalPmItems.filter((i) => i.type === 'Kredit').length} transaksi keluar`,
+        accentColor: p.rose,
+      });
+      addKpiCard(pptx, slide, p, {
+        x: 8.92,
+        y: 1.15,
+        w: 3.9,
+        h: 1.25,
+        label: 'SALDO BERSIH KAS PM',
+        value: fmtRp(saldo),
+        sub: `${data.operationalPmItems.length} total catatan operasional`,
+        accentColor: p.emerald,
+      });
+
+      const rows: PptxGenJS.TableRow[] = [
+        [
+          styleTableHeader(p, 'Tanggal'),
+          styleTableHeader(p, 'Uraian'),
+          styleTableHeader(p, 'Pekerjaan'),
+          styleTableHeader(p, 'Jenis', 'center'),
+          styleTableHeader(p, 'Nominal', 'right'),
+        ],
+        ...data.operationalPmItems.slice(0, hasNotes ? 6 : 8).map((op, i) => [
+          styleTableCell(p, trunc(op.date, 12), i),
+          styleTableCell(p, trunc(op.description, 40), i, 'left', p.title),
+          styleTableCell(p, trunc(op.pekerjaan, 24), i),
+          styleTableCell(p, op.type, i, 'center', op.type === 'Debet' ? p.blue : p.rose, true),
+          styleTableCell(p, fmtRp(op.amount), i, 'right', op.type === 'Debet' ? p.emerald : p.rose, true),
+        ]),
+      ];
+      slide.addTable(rows, {
+        x: 0.5,
+        y: 2.58,
+        w: 12.33,
+        colW: [1.35, 4.78, 2.7, 1.2, 2.3],
+        border: { color: p.border, pt: 0.5 },
+        autoPage: false,
+      });
+      if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+      return;
+    }
+
+    if (slideId === 'persiapan') {
+      const readyCount = data.workPreparations.filter((w) => w.readinessStatus === 'Siap Mobilisasi' || w.readinessStatus === 'Sudah Berjalan').length;
+      const totalVal = data.workPreparations.reduce((a, w) => a + (w.contractValue || 0), 0);
+
+      addKpiCard(pptx, slide, p, {
+        x: 0.5,
+        y: 1.15,
+        w: 3.9,
+        h: 1.25,
+        label: 'DOKUMEN PERSIAPAN',
+        value: `${data.workPreparations.length} Pekerjaan`,
+        sub: `${readyCount} Siap / Sudah Berjalan`,
+        accentColor: p.blue,
+      });
+      addKpiCard(pptx, slide, p, {
+        x: 4.71,
+        y: 1.15,
+        w: 3.9,
+        h: 1.25,
+        label: 'NILAI KONTRAK TERDATA',
+        value: fmtShortRp(totalVal),
+        sub: 'Akumulasi pekerjaan persiapan',
+        accentColor: p.emerald,
+      });
+      addKpiCard(pptx, slide, p, {
+        x: 8.92,
+        y: 1.15,
+        w: 3.9,
+        h: 1.25,
+        label: 'MDU LENGKAP / SIAP',
+        value: `${data.workPreparations.filter((w) => w.mduAvailability === 'Lengkap / Siap').length} Pekerjaan`,
+        sub: `${data.workPreparations.filter((w) => w.readinessStatus === 'Terkendala MDU').length} Terkendala MDU`,
+        accentColor: p.accent,
+      });
+
+      const rows: PptxGenJS.TableRow[] = [
+        [
+          styleTableHeader(p, 'No. SPBJ'),
+          styleTableHeader(p, 'Nama Pekerjaan & Lokasi'),
+          styleTableHeader(p, 'Mandor'),
+          styleTableHeader(p, 'Ketersediaan MDU'),
+          styleTableHeader(p, 'Status Kesiapan', 'center'),
+        ],
+        ...data.workPreparations.slice(0, hasNotes ? 6 : 8).map((wp, i) => [
+          styleTableCell(p, trunc(wp.spbjNumber, 18), i, 'left', p.blue, true),
+          styleTableCell(p, trunc(`${wp.jobName} (${wp.workLocation})`, 38), i, 'left', p.title),
+          styleTableCell(p, trunc(wp.mandorName, 20), i),
+          styleTableCell(p, trunc(wp.mduAvailability, 20), i),
+          styleTableCell(p, wp.readinessStatus, i, 'center', wp.readinessStatus === 'Terkendala MDU' ? p.rose : p.emerald, true),
+        ]),
+      ];
+      slide.addTable(rows, {
+        x: 0.5,
+        y: 2.58,
+        w: 12.33,
+        colW: [2.0, 4.33, 2.0, 2.0, 2.0],
+        border: { color: p.border, pt: 0.5 },
+        autoPage: false,
+      });
+      if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+      return;
+    }
+
+    if (slideId === 'perhitungan_manual') {
+      const calcTotals = data.manualJobCalculations.map((c) => {
+        const itemsContract = c.items.reduce((s, it) => s + it.unitPrice * it.contractQty, 0);
+        const contractVal = c.contractMode === 'manual_override' && c.manualContractValue > 0 ? c.manualContractValue : itemsContract;
+        const installedVal = c.items.reduce((s, it) => s + it.unitPrice * it.installedQty, 0);
+        return { calc: c, contractVal, installedVal, diff: contractVal - installedVal };
+      });
+      const totalC = calcTotals.reduce((a, x) => a + x.contractVal, 0);
+      const totalI = calcTotals.reduce((a, x) => a + x.installedVal, 0);
+
+      addKpiCard(pptx, slide, p, {
+        x: 0.5,
+        y: 1.15,
+        w: 3.9,
+        h: 1.25,
+        label: 'TOTAL NILAI KONTRAK MANUAL',
+        value: fmtShortRp(totalC),
+        sub: `${data.manualJobCalculations.length} Lembar Pekerjaan`,
+        accentColor: p.blue,
+      });
+      addKpiCard(pptx, slide, p, {
+        x: 4.71,
+        y: 1.15,
+        w: 3.9,
+        h: 1.25,
+        label: 'NILAI TERPASANG LAPANGAN',
+        value: fmtShortRp(totalI),
+        sub: totalC > 0 ? `${((totalI / totalC) * 100).toFixed(1)}% dari nilai kontrak` : '0%',
+        accentColor: p.emerald,
+      });
+      addKpiCard(pptx, slide, p, {
+        x: 8.92,
+        y: 1.15,
+        w: 3.9,
+        h: 1.25,
+        label: 'SELISIH / SURPLUS RAB',
+        value: fmtShortRp(totalC - totalI),
+        sub: totalC - totalI >= 0 ? 'Sisa / efisiensi anggaran' : 'Over-volume terpasang',
+        accentColor: totalC - totalI >= 0 ? p.accent : p.rose,
+      });
+
+      const rows: PptxGenJS.TableRow[] = [
+        [
+          styleTableHeader(p, 'Nama Pekerjaan'),
+          styleTableHeader(p, 'Lokasi / SPBJ'),
+          styleTableHeader(p, 'Nilai Kontrak', 'right'),
+          styleTableHeader(p, 'Nilai Terpasang', 'right'),
+          styleTableHeader(p, 'Selisih', 'right'),
+        ],
+        ...calcTotals.slice(0, hasNotes ? 6 : 8).map((row, i) => [
+          styleTableCell(p, trunc(row.calc.jobName, 32), i, 'left', p.title, true),
+          styleTableCell(p, trunc(`${row.calc.location || '-'} · ${row.calc.spbjNumber || ''}`, 28), i),
+          styleTableCell(p, fmtShortRp(row.contractVal), i, 'right', p.blue),
+          styleTableCell(p, fmtShortRp(row.installedVal), i, 'right', p.emerald, true),
+          styleTableCell(p, fmtShortRp(row.diff), i, 'right', row.diff >= 0 ? p.emerald : p.rose, true),
+        ]),
+      ];
+      slide.addTable(rows, {
+        x: 0.5,
+        y: 2.58,
+        w: 12.33,
+        colW: [3.6, 3.13, 1.85, 1.85, 1.9],
+        border: { color: p.border, pt: 0.5 },
+        autoPage: false,
+      });
+      if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+      return;
+    }
+
+    if (slideId === 'alokasi_material' || slideId === 'pengambilan_material' || slideId === 'file_material') {
+      if (slideId === 'alokasi_material') {
+        const sheet = data.materialAllocations[0];
+        const totalRows = data.materialAllocations.reduce((a, s) => a + s.rows.length, 0);
+        const totalSites = data.materialAllocations.reduce((a, s) => a + s.sites.length, 0);
+        addKpiCard(pptx, slide, p, {
+          x: 0.5, y: 1.15, w: 3.9, h: 1.25,
+          label: 'LEMBAR ALOKASI MATERIAL',
+          value: `${data.materialAllocations.length} Dokumen`,
+          sub: sheet ? trunc(sheet.title, 36) : 'Belum ada lembar',
+          accentColor: p.blue,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 4.71, y: 1.15, w: 3.9, h: 1.25,
+          label: 'ITEM MATERIAL TERDATA',
+          value: `${totalRows} Item`,
+          sub: 'MDU JTM, JTR & Gardu',
+          accentColor: p.emerald,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 8.92, y: 1.15, w: 3.9, h: 1.25,
+          label: 'LOKASI / DESA TERALOKASI',
+          value: `${totalSites} Lokasi`,
+          sub: 'Cakupan distribusi per titik',
+          accentColor: p.accent,
+        });
+        const rows: PptxGenJS.TableRow[] = [
+          [
+            styleTableHeader(p, 'Kategori'),
+            styleTableHeader(p, 'Material'),
+            styleTableHeader(p, 'Sat', 'center'),
+            styleTableHeader(p, 'Total RAB', 'right'),
+            styleTableHeader(p, 'Lokasi / Dokumen'),
+          ],
+          ...(sheet ? sheet.rows : []).slice(0, hasNotes ? 6 : 8).map((r, i) => {
+            const sumRab = Object.values(r.rabValues || {}).reduce((a, v) => a + Number(v || 0), 0);
+            return [
+              styleTableCell(p, trunc(r.category, 16), i, 'left', p.blue, true),
+              styleTableCell(p, trunc(r.materialName, 36), i, 'left', p.title),
+              styleTableCell(p, r.unit, i, 'center'),
+              styleTableCell(p, `${r.manualGrandTotal ?? sumRab}`, i, 'right', p.emerald, true),
+              styleTableCell(p, trunc(sheet?.title || '-', 24), i),
+            ];
+          }),
+        ];
+        slide.addTable(rows, {
+          x: 0.5, y: 2.58, w: 12.33, colW: [1.8, 4.4, 0.9, 1.7, 3.53],
+          border: { color: p.border, pt: 0.5 }, autoPage: false,
+        });
+        if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+        return;
+      }
+
+      if (slideId === 'pengambilan_material') {
+        const totalItems = data.materialPickups.reduce((a, pk) => a + pk.items.length, 0);
+        addKpiCard(pptx, slide, p, {
+          x: 0.5, y: 1.15, w: 3.9, h: 1.25,
+          label: 'DOKUMEN PENGAMBILAN',
+          value: `${data.materialPickups.length} Bon`,
+          sub: 'KODE 1-7 & TUG 1-10',
+          accentColor: p.blue,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 4.71, y: 1.15, w: 3.9, h: 1.25,
+          label: 'TOTAL ITEM MATERIAL',
+          value: `${totalItems} Item`,
+          sub: 'Volume rencana & terambil',
+          accentColor: p.emerald,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 8.92, y: 1.15, w: 3.9, h: 1.25,
+          label: 'DOKUMEN TUG 1-10',
+          value: `${data.materialPickups.filter((pk) => pk.docCategory === 'TUG 1-10').length} Bon`,
+          sub: `${data.materialPickups.filter((pk) => pk.docCategory === 'KODE 1-7').length} Bon KODE 1-7`,
+          accentColor: p.accent,
+        });
+        const rows: PptxGenJS.TableRow[] = [
+          [
+            styleTableHeader(p, 'Tanggal'),
+            styleTableHeader(p, 'No. Dokumen'),
+            styleTableHeader(p, 'Gudang & Lokasi'),
+            styleTableHeader(p, 'Penerima'),
+            styleTableHeader(p, 'Item', 'right'),
+          ],
+          ...data.materialPickups.slice(0, hasNotes ? 6 : 8).map((pk, i) => [
+            styleTableCell(p, trunc(pk.pickupDate, 12), i),
+            styleTableCell(p, trunc(`${pk.docCode} · ${pk.documentNumber}`, 26), i, 'left', p.blue, true),
+            styleTableCell(p, trunc(`${pk.warehouseName} -> ${pk.locationName}`, 34), i, 'left', p.title),
+            styleTableCell(p, trunc(pk.receiverName, 20), i),
+            styleTableCell(p, `${pk.items.length} item`, i, 'right', p.emerald, true),
+          ]),
+        ];
+        slide.addTable(rows, {
+          x: 0.5, y: 2.58, w: 12.33, colW: [1.3, 2.8, 4.23, 2.4, 1.6],
+          border: { color: p.border, pt: 0.5 }, autoPage: false,
+        });
+        if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+        return;
+      }
+
+      // file_material
+      addKpiCard(pptx, slide, p, {
+        x: 0.5, y: 1.15, w: 3.9, h: 1.25,
+        label: 'TOTAL ARSIP FILE MATERIAL',
+        value: `${data.materialFiles.length} Berkas`,
+        sub: 'Surat Jalan, Bon & BAST Material',
+        accentColor: p.blue,
+      });
+      addKpiCard(pptx, slide, p, {
+        x: 4.71, y: 1.15, w: 3.9, h: 1.25,
+        label: 'DOKUMEN PDF',
+        value: `${data.materialFiles.filter((f) => f.fileType === 'pdf').length} File`,
+        sub: 'Dokumen resmi PDF',
+        accentColor: p.emerald,
+      });
+      addKpiCard(pptx, slide, p, {
+        x: 8.92, y: 1.15, w: 3.9, h: 1.25,
+        label: 'DOKUMENTASI JPG',
+        value: `${data.materialFiles.filter((f) => f.fileType === 'jpg').length} Foto`,
+        sub: 'Dokumentasi visual material',
+        accentColor: p.accent,
+      });
+      const rows: PptxGenJS.TableRow[] = [
+        [
+          styleTableHeader(p, 'Tanggal'),
+          styleTableHeader(p, 'Judul Berkas'),
+          styleTableHeader(p, 'Kategori'),
+          styleTableHeader(p, 'Tipe', 'center'),
+          styleTableHeader(p, 'No. SPBJ'),
+        ],
+        ...data.materialFiles.slice(0, hasNotes ? 6 : 8).map((f, i) => [
+          styleTableCell(p, trunc(f.uploadedDate, 12), i),
+          styleTableCell(p, trunc(f.title, 38), i, 'left', p.title, true),
+          styleTableCell(p, trunc(f.category, 24), i),
+          styleTableCell(p, f.fileType.toUpperCase(), i, 'center', p.blue, true),
+          styleTableCell(p, trunc(f.spbjNumber || f.projectName || '-', 22), i),
+        ]),
+      ];
+      slide.addTable(rows, {
+        x: 0.5, y: 2.58, w: 12.33, colW: [1.3, 4.43, 3.0, 1.1, 2.5],
+        border: { color: p.border, pt: 0.5 }, autoPage: false,
+      });
+      if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+      return;
+    }
+
+    if (slideId === 'monitoring_realisasi' || slideId === 'monitoring_kurva_s' || slideId === 'monitoring_timeline') {
+      if (slideId === 'monitoring_kurva_s') {
+        const proj = data.sCurveProjects[0];
+        const totalProj = data.sCurveProjects.length;
+        addKpiCard(pptx, slide, p, {
+          x: 0.5, y: 1.15, w: 3.9, h: 1.25,
+          label: 'PROYEK KURVA S',
+          value: `${totalProj} Proyek`,
+          sub: proj ? trunc(proj.title, 34) : 'Belum ada Kurva S',
+          accentColor: p.blue,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 4.71, y: 1.15, w: 3.9, h: 1.25,
+          label: 'MINGGU BERJALAN',
+          value: proj ? `Minggu ke-${proj.currentWeek} / ${proj.totalWeeks}` : '-',
+          sub: proj?.locationName || 'Lokasi proyek',
+          accentColor: p.emerald,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 8.92, y: 1.15, w: 3.9, h: 1.25,
+          label: 'NILAI KONTRAK KURVA S',
+          value: fmtShortRp(data.sCurveProjects.reduce((a, s) => a + (s.contractValue || 0), 0)),
+          sub: `${data.sCurveProjects.reduce((a, s) => a + s.items.length, 0)} item bobot pekerjaan`,
+          accentColor: p.accent,
+        });
+
+        const rows: PptxGenJS.TableRow[] = [
+          [
+            styleTableHeader(p, 'Item Pekerjaan'),
+            styleTableHeader(p, 'Sat', 'center'),
+            styleTableHeader(p, 'Vol Kontrak', 'right'),
+            styleTableHeader(p, 'Bobot (%)', 'right'),
+            styleTableHeader(p, 'Rencana / Aktual Akhir', 'right'),
+          ],
+          ...(proj ? proj.items : []).slice(0, hasNotes ? 6 : 8).map((it, i) => {
+            const pSum = it.plannedWeekly.reduce((a, b) => a + b, 0);
+            const aSum = it.actualWeekly.reduce((a, b) => a + b, 0);
+            return [
+              styleTableCell(p, trunc(it.itemName, 40), i, 'left', p.title, true),
+              styleTableCell(p, it.unit, i, 'center'),
+              styleTableCell(p, `${it.contractVolume}`, i, 'right'),
+              styleTableCell(p, `${it.weightPercent.toFixed(1)}%`, i, 'right', p.blue, true),
+              styleTableCell(p, `${pSum.toFixed(1)}% / ${aSum.toFixed(1)}%`, i, 'right', aSum >= pSum ? p.emerald : p.accent, true),
+            ];
+          }),
+        ];
+        slide.addTable(rows, {
+          x: 0.5, y: 2.58, w: 12.33, colW: [5.03, 1.0, 1.8, 1.7, 2.8],
+          border: { color: p.border, pt: 0.5 }, autoPage: false,
+        });
+        if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+        return;
+      }
+
+      if (slideId === 'monitoring_timeline') {
+        const donePlan = data.planItems.filter((pl) => pl.status === 'Selesai').length;
+        addKpiCard(pptx, slide, p, {
+          x: 0.5, y: 1.15, w: 3.9, h: 1.25,
+          label: 'TOTAL AGENDA RENCANA',
+          value: `${data.planItems.length} Agenda`,
+          sub: 'Jadwal milestone pekerjaan',
+          accentColor: p.blue,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 4.71, y: 1.15, w: 3.9, h: 1.25,
+          label: 'SELESAI TERLAKSANA',
+          value: `${donePlan} Agenda`,
+          sub: 'Target tercapai',
+          accentColor: p.emerald,
+        });
+        addKpiCard(pptx, slide, p, {
+          x: 8.92, y: 1.15, w: 3.9, h: 1.25,
+          label: 'DALAM RENCANA',
+          value: `${data.planItems.length - donePlan} Agenda`,
+          sub: 'Jadwal berjalan & mendatang',
+          accentColor: p.accent,
+        });
+        const rows: PptxGenJS.TableRow[] = [
+          [
+            styleTableHeader(p, 'Tanggal'),
+            styleTableHeader(p, 'Proyek / SPBJ'),
+            styleTableHeader(p, 'Uraian Rencana Pekerjaan'),
+            styleTableHeader(p, 'Status', 'center'),
+          ],
+          ...data.planItems.slice(0, hasNotes ? 6 : 8).map((pl, i) => [
+            styleTableCell(p, trunc(pl.date, 14), i, 'left', p.blue, true),
+            styleTableCell(p, trunc(pl.projectName, 28), i),
+            styleTableCell(p, trunc(pl.description, 44), i, 'left', p.title),
+            styleTableCell(p, pl.status, i, 'center', pl.status === 'Selesai' ? p.emerald : p.accent, true),
+          ]),
+        ];
+        slide.addTable(rows, {
+          x: 0.5, y: 2.58, w: 12.33, colW: [1.6, 3.2, 5.63, 1.9],
+          border: { color: p.border, pt: 0.5 }, autoPage: false,
+        });
+        if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+        return;
+      }
+
+      // monitoring_realisasi (Tasks + WorkRealizationSheets)
       const inProgress = data.tasks.filter((t) => t.status === 'Dalam Proses').length;
       const waitingK3 = data.tasks.filter((t) => t.status === 'Menunggu Inspeksi K3').length;
       const notStarted = data.tasks.filter((t) => t.status === 'Belum Mulai').length;
+      const realSheet = data.workRealizations[0];
 
       addKpiCard(pptx, slide, p, {
         x: 0.5,
@@ -1385,9 +2306,9 @@ export function buildPresentationPptx(
         y: 1.15,
         w: 3.9,
         h: 1.25,
-        label: 'SEDANG DIKERJAKAN',
-        value: `${inProgress} Tugas`,
-        sub: `${notStarted} Tugas Belum Mulai`,
+        label: 'LEMBAR REALISASI PEKERJAAN',
+        value: `${data.workRealizations.length} Lembar`,
+        sub: realSheet ? `${realSheet.rows.length} baris item realisasi` : `${inProgress} tugas berjalan`,
         accentColor: p.blue,
       });
       addKpiCard(pptx, slide, p, {
@@ -1430,33 +2351,48 @@ export function buildPresentationPptx(
         );
       }
 
-      const rows: PptxGenJS.TableRow[] = [
-        [
-          styleTableHeader(p, 'Uraian Pekerjaan'),
-          styleTableHeader(p, 'Tegangan'),
-          styleTableHeader(p, 'JSA K3'),
-          styleTableHeader(p, 'Status', 'center'),
-        ],
-        ...data.tasks.slice(0, hasNotes ? 6 : 8).map((t, i) => [
-          styleTableCell(p, trunc(t.taskTitle, 38), i, 'left', p.title, true),
-          styleTableCell(p, trunc(t.voltageLevel, 14), i),
-          styleTableCell(p, trunc(t.jsaStatus, 16), i),
-          styleTableCell(
-            p,
-            trunc(t.status, 18),
-            i,
-            'center',
-            t.status === 'Selesai' ? p.emerald : t.status === 'Dalam Proses' ? p.blue : p.accent,
-            true
-          ),
-        ]),
-      ];
+      const rows: PptxGenJS.TableRow[] = realSheet && realSheet.rows.length > 0
+        ? [
+            [
+              styleTableHeader(p, 'Uraian Realisasi'),
+              styleTableHeader(p, 'Sat', 'center'),
+              styleTableHeader(p, 'Rencana', 'right'),
+              styleTableHeader(p, 'Realisasi', 'right'),
+            ],
+            ...realSheet.rows.slice(0, hasNotes ? 6 : 8).map((r, i) => [
+              styleTableCell(p, trunc(r.description, 38), i, 'left', p.title, true),
+              styleTableCell(p, r.unit, i, 'center'),
+              styleTableCell(p, `${r.plannedVolume}`, i, 'right'),
+              styleTableCell(p, `${r.realizedVolume}`, i, 'right', p.emerald, true),
+            ]),
+          ]
+        : [
+            [
+              styleTableHeader(p, 'Uraian Pekerjaan'),
+              styleTableHeader(p, 'Tegangan'),
+              styleTableHeader(p, 'JSA K3'),
+              styleTableHeader(p, 'Status', 'center'),
+            ],
+            ...data.tasks.slice(0, hasNotes ? 6 : 8).map((t, i) => [
+              styleTableCell(p, trunc(t.taskTitle, 38), i, 'left', p.title, true),
+              styleTableCell(p, trunc(t.voltageLevel, 14), i),
+              styleTableCell(p, trunc(t.jsaStatus, 16), i),
+              styleTableCell(
+                p,
+                trunc(t.status, 18),
+                i,
+                'center',
+                t.status === 'Selesai' ? p.emerald : t.status === 'Dalam Proses' ? p.blue : p.accent,
+                true
+              ),
+            ]),
+          ];
 
       slide.addTable(rows, {
         x: 5.8,
         y: 2.58,
         w: 7.03,
-        colW: [2.9, 1.25, 1.38, 1.5],
+        colW: [3.2, 1.0, 1.38, 1.45],
         border: { color: p.border, pt: 0.5 },
         autoPage: false,
       });
@@ -1465,7 +2401,7 @@ export function buildPresentationPptx(
       return;
     }
 
-    if (slideId === 'material') {
+    if (slideId === 'material_mdu' || slideId === 'material_nonmdu' || slideId === 'material_bongkar') {
       const layak = data.bongkarMaterials.filter((b) => b.condition === 'Baik / Layak Pakai').length;
       addKpiCard(pptx, slide, p, {
         x: 0.5,
@@ -1525,26 +2461,12 @@ export function buildPresentationPptx(
         }
       );
 
-      const combinedRows = [
-        ...data.mduMaterials.slice(0, 4).map((m) => ({
-          group: 'MDU',
-          name: m.material,
-          qty: `${m.quantity} ${m.unit}`,
-          info: m.category,
-        })),
-        ...data.nonMduMaterials.slice(0, 2).map((m) => ({
-          group: 'NON-MDU',
-          name: m.material,
-          qty: `${m.quantity} ${m.unit}`,
-          info: m.category,
-        })),
-        ...data.bongkarMaterials.slice(0, 2).map((b) => ({
-          group: 'BONGKAR',
-          name: b.materialName,
-          qty: `${b.volumeBongkar} ${b.unit}`,
-          info: b.warehouseLocation,
-        })),
-      ].slice(0, hasNotes ? 6 : 8);
+      const focusedRows =
+        slideId === 'material_mdu'
+          ? data.mduMaterials.map((m) => ({ group: 'MDU', name: m.material, qty: `${m.quantity} ${m.unit}`, info: m.category }))
+          : slideId === 'material_nonmdu'
+            ? data.nonMduMaterials.map((m) => ({ group: 'NON-MDU', name: m.material, qty: `${m.quantity} ${m.unit}`, info: m.category }))
+            : data.bongkarMaterials.map((b) => ({ group: 'BONGKAR', name: b.materialName, qty: `${b.volumeBongkar} ${b.unit}`, info: `${b.condition} · ${b.warehouseLocation}` }));
 
       const rows: PptxGenJS.TableRow[] = [
         [
@@ -1553,7 +2475,7 @@ export function buildPresentationPptx(
           styleTableHeader(p, 'Volume', 'right'),
           styleTableHeader(p, 'Kategori / Lokasi'),
         ],
-        ...combinedRows.map((r, i) => [
+        ...focusedRows.slice(0, hasNotes ? 6 : 8).map((r, i) => [
           styleTableCell(
             p,
             r.group,
@@ -1581,7 +2503,7 @@ export function buildPresentationPptx(
       return;
     }
 
-    if (slideId === 'alat_k3') {
+    if (slideId === 'alat_kerja' || slideId === 'monitoring_apd') {
       const readyEq = data.equipment.filter((e) => e.status === 'Siap Pakai' || e.status === 'Sedang Digunakan').length;
       const ppeOk = data.workers.filter((w) => w.ppeVerified).length;
       const hadirCount = data.attendanceLog.length;
@@ -1617,33 +2539,49 @@ export function buildPresentationPptx(
         accentColor: p.accent,
       });
 
-      const eqRows: PptxGenJS.TableRow[] = [
-        [
-          styleTableHeader(p, 'Kode'),
-          styleTableHeader(p, 'Nama Alat Kerja & Ukur'),
-          styleTableHeader(p, 'Kalibrasi Berikutnya'),
-          styleTableHeader(p, 'Status', 'center'),
-        ],
-        ...data.equipment.slice(0, hasNotes ? 6 : 8).map((eq, i) => [
-          styleTableCell(p, trunc(eq.code, 12), i, 'left', p.accent, true),
-          styleTableCell(p, trunc(eq.name, 42), i, 'left', p.title),
-          styleTableCell(p, trunc(eq.nextCalibration, 16), i),
-          styleTableCell(
-            p,
-            trunc(eq.status, 18),
-            i,
-            'center',
-            eq.status === 'Siap Pakai' || eq.status === 'Sedang Digunakan' ? p.emerald : p.accent,
-            true
-          ),
-        ]),
-      ];
+      const tableRows: PptxGenJS.TableRow[] =
+        slideId === 'monitoring_apd'
+          ? [
+              [
+                styleTableHeader(p, 'NIP'),
+                styleTableHeader(p, 'Nama Teknisi'),
+                styleTableHeader(p, 'Peran / Sertifikasi'),
+                styleTableHeader(p, 'APD K3', 'center'),
+              ],
+              ...data.workers.slice(0, hasNotes ? 6 : 8).map((w, i) => [
+                styleTableCell(p, trunc(w.nip, 14), i, 'left', p.blue, true),
+                styleTableCell(p, trunc(w.name, 28), i, 'left', p.title),
+                styleTableCell(p, trunc(`${w.role} · ${w.certification}`, 36), i),
+                styleTableCell(p, w.ppeVerified ? 'Terverifikasi' : 'Belum', i, 'center', w.ppeVerified ? p.emerald : p.rose, true),
+              ]),
+            ]
+          : [
+              [
+                styleTableHeader(p, 'Kode'),
+                styleTableHeader(p, 'Nama Alat Kerja & Ukur'),
+                styleTableHeader(p, 'Kalibrasi Berikutnya'),
+                styleTableHeader(p, 'Status', 'center'),
+              ],
+              ...data.equipment.slice(0, hasNotes ? 6 : 8).map((eq, i) => [
+                styleTableCell(p, trunc(eq.code, 12), i, 'left', p.accent, true),
+                styleTableCell(p, trunc(eq.name, 42), i, 'left', p.title),
+                styleTableCell(p, trunc(eq.nextCalibration, 16), i),
+                styleTableCell(
+                  p,
+                  trunc(eq.status, 18),
+                  i,
+                  'center',
+                  eq.status === 'Siap Pakai' || eq.status === 'Sedang Digunakan' ? p.emerald : p.accent,
+                  true
+                ),
+              ]),
+            ];
 
-      slide.addTable(eqRows, {
+      slide.addTable(tableRows, {
         x: 0.5,
         y: 2.58,
         w: 12.33,
-        colW: [1.5, 6.2, 2.2, 2.43],
+        colW: [1.5, 5.2, 3.2, 2.43],
         border: { color: p.border, pt: 0.5 },
         autoPage: false,
       });
@@ -1847,7 +2785,122 @@ export function buildPresentationPptx(
       return;
     }
 
-    if (slideId === 'map_maker') {
+    if (slideId === 'asbuilt_drawing') {
+      const totalNodes = data.asbuiltDrawings.reduce((a, d) => a + d.nodes.length, 0);
+      const totalLines = data.asbuiltDrawings.reduce((a, d) => a + d.lines.length, 0);
+      const firstSheet = data.asbuiltDrawings[0];
+
+      addKpiCard(pptx, slide, p, {
+        x: 0.5, y: 1.15, w: 3.9, h: 1.25,
+        label: 'LEMBAR AS-BUILT DRAWING',
+        value: `${data.asbuiltDrawings.length} Lembar`,
+        sub: firstSheet ? trunc(firstSheet.drawingTitle, 32) : 'Belum ada gambar',
+        accentColor: p.blue,
+      });
+      addKpiCard(pptx, slide, p, {
+        x: 4.71, y: 1.15, w: 3.9, h: 1.25,
+        label: 'TOTAL TITIK TIANG & GARDU',
+        value: `${totalNodes} Titik`,
+        sub: 'TM, TR, Gardu, Cubicle & Proteksi',
+        accentColor: p.emerald,
+      });
+      addKpiCard(pptx, slide, p, {
+        x: 8.92, y: 1.15, w: 3.9, h: 1.25,
+        label: 'SEGMEN KABEL SUTM / SUTR',
+        value: `${totalLines} Segmen`,
+        sub: firstSheet ? `Lokasi: ${trunc(firstSheet.locationName, 24)}` : 'Siap cetak etiket',
+        accentColor: p.accent,
+      });
+
+      const rows: PptxGenJS.TableRow[] = [
+        [
+          styleTableHeader(p, 'Judul Gambar'),
+          styleTableHeader(p, 'Lokasi'),
+          styleTableHeader(p, 'Drafter'),
+          styleTableHeader(p, 'Titik / Kabel', 'right'),
+          styleTableHeader(p, 'Tanggal', 'center'),
+        ],
+        ...data.asbuiltDrawings.slice(0, hasNotes ? 6 : 8).map((d, i) => [
+          styleTableCell(p, trunc(d.drawingTitle || d.sheetTitle, 34), i, 'left', p.title, true),
+          styleTableCell(p, trunc(d.locationName, 24), i),
+          styleTableCell(p, trunc(d.drawnBy, 20), i),
+          styleTableCell(p, `${d.nodes.length} ttk · ${d.lines.length} kbl`, i, 'right', p.blue, true),
+          styleTableCell(p, trunc(d.drawingDate, 12), i, 'center'),
+        ]),
+      ];
+      slide.addTable(rows, {
+        x: 0.5, y: 2.58, w: 12.33, colW: [3.8, 2.7, 2.33, 1.9, 1.6],
+        border: { color: p.border, pt: 0.5 }, autoPage: false,
+      });
+      if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+      return;
+    }
+
+    if (slideId === 'warehouse_ambon' || slideId === 'warehouse_tual') {
+      const isAmbon = slideId === 'warehouse_ambon';
+      const rowsData = isAmbon
+        ? [
+            ['WH-AMB-001', 'Kabel NYY 4x240mm²', 'MDU', '1.200 Meter', 'Rack A1-Ambon', 'In Stock'],
+            ['WH-AMB-002', 'Isolator Tumpu 20kV', 'MDU', '50 Pcs', 'Rack B2-Ambon', 'In Stock'],
+            ['WH-AMB-003', 'Skun Kabel 150mm²', 'NON MDU', '200 Pcs', 'Section C1', 'In Stock'],
+            ['WH-AMB-004', 'VDE Gloves Class 3', 'Equipment', '12 Pairs', 'Safety Cabinet', 'In Stock'],
+          ]
+        : [
+            ['WH-TUAL-001', 'Tiang Besi 12m', 'MDU', '24 Batang', 'Open Yard Tual', 'In Stock'],
+            ['WH-TUAL-002', 'Trafo 50kVA', 'MDU', '2 Unit', 'Section B-Tual', 'Low Stock'],
+            ['WH-TUAL-003', 'Baut Galvanis M16', 'NON MDU', '500 Pcs', 'Rack A1', 'In Stock'],
+            ['WH-TUAL-004', 'Safety Harness Full Body', 'Equipment', '8 Sets', 'Safety Rack', 'In Stock'],
+          ];
+
+      addKpiCard(pptx, slide, p, {
+        x: 0.5, y: 1.15, w: 3.9, h: 1.25,
+        label: isAmbon ? 'KAPASITAS GUDANG AMBON' : 'STOK GUDANG TUAL',
+        value: isAmbon ? '42% Terpakai' : '4 Kategori Utama',
+        sub: isAmbon ? '86 Total SKU Sinkron' : 'Open Yard & Section B-Tual',
+        accentColor: p.blue,
+      });
+      addKpiCard(pptx, slide, p, {
+        x: 4.71, y: 1.15, w: 3.9, h: 1.25,
+        label: 'MATERIAL BONGKARAN GUDANG',
+        value: `${data.bongkarMaterials.filter((b) => b.warehouseLocation.toLowerCase().includes(isAmbon ? 'ambon' : 'tual')).length} Item`,
+        sub: 'Tercatat dari site lapangan',
+        accentColor: p.emerald,
+      });
+      addKpiCard(pptx, slide, p, {
+        x: 8.92, y: 1.15, w: 3.9, h: 1.25,
+        label: 'PERINGATAN STOK RENDAH',
+        value: isAmbon ? '4 Item' : '1 Item (Trafo)',
+        sub: 'Siap re-order / pengisian',
+        accentColor: p.accent,
+      });
+
+      const rows: PptxGenJS.TableRow[] = [
+        [
+          styleTableHeader(p, 'Kode SKU'),
+          styleTableHeader(p, 'Nama Barang / Material'),
+          styleTableHeader(p, 'Kategori'),
+          styleTableHeader(p, 'Stok', 'right'),
+          styleTableHeader(p, 'Rak / Lokasi'),
+          styleTableHeader(p, 'Status', 'center'),
+        ],
+        ...rowsData.map((r, i) => [
+          styleTableCell(p, r[0], i, 'left', p.blue, true),
+          styleTableCell(p, r[1], i, 'left', p.title, true),
+          styleTableCell(p, r[2], i),
+          styleTableCell(p, r[3], i, 'right', p.emerald, true),
+          styleTableCell(p, r[4], i),
+          styleTableCell(p, r[5], i, 'center', r[5] === 'Low Stock' ? p.accent : p.emerald, true),
+        ]),
+      ];
+      slide.addTable(rows, {
+        x: 0.5, y: 2.58, w: 12.33, colW: [1.5, 3.63, 1.4, 1.8, 2.4, 1.6],
+        border: { color: p.border, pt: 0.5 }, autoPage: false,
+      });
+      if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+      return;
+    }
+
+    if (slideId === 'map_maker' || slideId === 'tagging_lokasi') {
       const totalTrackDist = data.mapTracks.reduce((a, t) => a + (t.distanceMeters || 0), 0);
       const cats = {
         Tiang: data.mapPoints.filter((pt) => pt.category === 'Tiang').length,
@@ -1884,9 +2937,34 @@ export function buildPresentationPptx(
         h: 1.25,
         label: 'TAGGING LOKASI & KENDALA',
         value: `${data.locationTags.length} Tag · ${cats.Kendala} Kendala`,
-        sub: 'Sinkronisasi Peta Online & Offline',
+        sub: `${data.locationTags.filter((t) => t.status === 'Verified').length} Tag Terverifikasi`,
         accentColor: p.emerald,
       });
+
+      if (slideId === 'tagging_lokasi') {
+        const tagRows: PptxGenJS.TableRow[] = [
+          [
+            styleTableHeader(p, 'Tipe'),
+            styleTableHeader(p, 'Nama Lokasi Tagging'),
+            styleTableHeader(p, 'Koordinat GPS', 'right'),
+            styleTableHeader(p, 'Terakhir Dicek', 'center'),
+            styleTableHeader(p, 'Status', 'center'),
+          ],
+          ...data.locationTags.slice(0, hasNotes ? 6 : 8).map((tg, i) => [
+            styleTableCell(p, tg.type, i, 'left', p.blue, true),
+            styleTableCell(p, trunc(tg.name, 38), i, 'left', p.title),
+            styleTableCell(p, `${tg.lat.toFixed(6)}, ${tg.lng.toFixed(6)}`, i, 'right'),
+            styleTableCell(p, trunc(tg.lastChecked, 14), i, 'center'),
+            styleTableCell(p, tg.status, i, 'center', tg.status === 'Verified' ? p.emerald : p.accent, true),
+          ]),
+        ];
+        slide.addTable(tagRows, {
+          x: 0.5, y: 2.58, w: 12.33, colW: [1.6, 4.43, 2.8, 1.9, 1.6],
+          border: { color: p.border, pt: 0.5 }, autoPage: false,
+        });
+        if (hasNotes) addNotesStrip(pptx, slide, p, customNotes, override.imageDataUrl);
+        return;
+      }
 
       if (data.mapPoints.length > 0) {
         slide.addChart(
