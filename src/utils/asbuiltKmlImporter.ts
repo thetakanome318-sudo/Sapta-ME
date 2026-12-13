@@ -98,6 +98,15 @@ function parseKmlCoordString(raw: string): Array<{ lat: number; lng: number }> {
 
 function detectNodeKindFromText(text: string): AsbuiltNodeKind | undefined {
   const t = text.toLowerCase();
+  if (/\b(power\s*house|gardu\s*hubung|\bph\b)\b/i.test(t)) return 'power-house';
+  if (/\b(bangunan|gedung|kantor|rumah|pos)\b/i.test(t)) return 'bangunan';
+  if (/\b(cubicle\s*incoming|incoming)\b/i.test(t)) return 'cubicle-incoming';
+  if (/\b(cubicle\s*outgoing|outgoing)\b/i.test(t)) return 'cubicle-outgoing';
+  if (/\b(pmcb)\b/i.test(t)) return 'pmcb';
+  if (/\b(lbs|load\s*break)\b/i.test(t)) return 'lbs';
+  if (/\b(fco|fuse\s*cut\s*out|cut\s*out)\b/i.test(t)) return 'fco';
+  if (/\b(recloser)\b/i.test(t)) return 'recloser';
+  if (/\b(ds|disconnecting\s*switch)\b/i.test(t)) return 'ds';
   if (/\b(gardu\s*portal|portal)\b/i.test(t)) return 'gardu-portal';
   if (/\b(gardu|trafo|trf|cantol)\b/i.test(t)) return 'gardu-cantol';
   if (/\b(jtr|sutr|tr\b|tr-?\d|lvtc)\b/i.test(t)) return 'tiang-tr';
@@ -124,12 +133,22 @@ function parsePoleLabelParts(
   kind: AsbuiltNodeKind
 ): { code: string; poleIndex: string; poleTotal: string; bottomText: string } {
   const trimmed = (name || '').trim();
-  const defaultCode =
-    kind === 'gardu-cantol' || kind === 'gardu-portal'
-      ? 'GD'
-      : kind === 'tiang-tm'
-        ? 'TM1'
-        : 'TR1';
+  const defaultCodeMap: Record<AsbuiltNodeKind, string> = {
+    'tiang-tm': 'TM1',
+    'tiang-tr': 'TR1',
+    'gardu-cantol': 'GD',
+    'gardu-portal': 'GD',
+    bangunan: 'BGN',
+    'power-house': 'PH',
+    'cubicle-incoming': 'INC',
+    'cubicle-outgoing': 'OUT',
+    pmcb: 'PMCB',
+    lbs: 'LBS',
+    fco: 'FCO',
+    recloser: 'REC',
+    ds: 'DS',
+  };
+  const defaultCode = defaultCodeMap[kind] || 'TR1';
 
   // Match patterns like "40/12", "40 | 12", "40-12", "T40 / 12"
   const pairMatch = /(?:^[a-zA-Z]*\s*)?(\d{1,4})\s*[\/|\-]\s*(\d{1,3})\b/.exec(trimmed);

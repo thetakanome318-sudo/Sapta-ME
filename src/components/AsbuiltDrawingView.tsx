@@ -108,10 +108,20 @@ type ToolMode =
   | 'add-tiang-tr'
   | 'add-gardu-cantol'
   | 'add-gardu-portal'
+  | 'add-bangunan'
+  | 'add-power-house'
+  | 'add-cubicle-incoming'
+  | 'add-cubicle-outgoing'
+  | 'add-pmcb'
+  | 'add-lbs'
+  | 'add-fco'
+  | 'add-recloser'
+  | 'add-ds'
   | 'add-sutm'
   | 'add-sutr'
   | 'add-topang-tarik'
   | 'add-topang-tekan'
+  | 'add-kontramast'
   | 'add-road'
   | 'add-annotation'
   | 'delete-item';
@@ -145,6 +155,21 @@ const NODE_KIND_LABELS: Record<AsbuiltNodeKind, string> = {
   'tiang-tr': 'Tiang TR',
   'gardu-cantol': 'Gardu Distribusi Cantol',
   'gardu-portal': 'Gardu Distribusi Portal',
+  bangunan: 'Bangunan',
+  'power-house': 'Power House',
+  'cubicle-incoming': 'Cubicle Incoming',
+  'cubicle-outgoing': 'Cubicle Outgoing',
+  pmcb: 'PMCB',
+  lbs: 'LBS',
+  fco: 'FCO',
+  recloser: 'Recloser',
+  ds: 'DS (Disconnecting Switch)',
+};
+
+const STAY_KIND_LABELS: Record<AsbuiltStayKind, string> = {
+  'topang-tarik': 'Topang Tarik',
+  'topang-tekan': 'Topang Tekan',
+  kontramast: 'Kontramast',
 };
 
 const LEGEND_SYMBOL_LABELS: Record<AsbuiltLegendSymbol, string> = {
@@ -155,10 +180,64 @@ const LEGEND_SYMBOL_LABELS: Record<AsbuiltLegendSymbol, string> = {
   'kabel-sutr': 'Kabel SUTR (Garis Penuh)',
   'gardu-cantol': 'Gardu Distribusi Cantol',
   'gardu-portal': 'Gardu Distribusi Portal',
+  bangunan: 'Bangunan',
+  'power-house': 'Power House',
+  'cubicle-incoming': 'Cubicle Incoming',
+  'cubicle-outgoing': 'Cubicle Outgoing',
+  pmcb: 'PMCB',
+  lbs: 'LBS',
+  fco: 'FCO',
+  recloser: 'Recloser',
+  ds: 'DS (Disconnecting Switch)',
   'topang-tarik': 'Topang Tarik',
   'topang-tekan': 'Topang Tekan',
+  kontramast: 'Kontramast',
   grounding: 'Grounding / Arde',
 };
+
+const NODE_DEFAULT_CODES: Record<AsbuiltNodeKind, string> = {
+  'tiang-tm': 'TM1',
+  'tiang-tr': 'TR1',
+  'gardu-cantol': 'TM1',
+  'gardu-portal': 'TM1',
+  bangunan: 'BGN',
+  'power-house': 'PH',
+  'cubicle-incoming': 'INC',
+  'cubicle-outgoing': 'OUT',
+  pmcb: 'PMCB',
+  lbs: 'LBS',
+  fco: 'FCO',
+  recloser: 'REC',
+  ds: 'DS',
+};
+
+function mergeMissingLegendSymbol(
+  items: AsbuiltLegendItem[],
+  symbolType: AsbuiltLegendSymbol
+): AsbuiltLegendItem[] {
+  if (items.some((item) => item.symbolType === symbolType)) return items;
+  const maxOrder = items.reduce((m, item) => Math.max(m, item.order || 0), 0);
+  const label =
+    symbolType === 'ds'
+      ? 'Disconnecting Switch (DS)'
+      : symbolType === 'pmcb'
+        ? 'PMCB (Pole Mounted CB)'
+        : symbolType === 'lbs'
+          ? 'LBS (Load Break Switch)'
+          : symbolType === 'fco'
+            ? 'FCO (Fuse Cut Out)'
+            : LEGEND_SYMBOL_LABELS[symbolType] || symbolType;
+  return [
+    ...items,
+    {
+      id: `LEG-${Date.now().toString().slice(-5)}-${maxOrder + 1}`,
+      symbolType,
+      label,
+      color: '#000000',
+      order: maxOrder + 1,
+    },
+  ];
+}
 
 const DEFAULT_LEGEND_ITEMS: AsbuiltLegendItem[] = [
   { id: 'LEG-01', symbolType: 'color-box', label: 'Kode Pekerjaan Baru', color: '#0284C7', order: 1 },
@@ -1236,14 +1315,24 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     );
 
     const currentView = displaySheet || activeSheet;
+    const snapEligibleNodeTools: ToolMode[] = [
+      'add-tiang-tm',
+      'add-tiang-tr',
+      'add-gardu-cantol',
+      'add-gardu-portal',
+      'add-cubicle-incoming',
+      'add-cubicle-outgoing',
+      'add-pmcb',
+      'add-lbs',
+      'add-fco',
+      'add-recloser',
+      'add-ds',
+    ];
     let snappedToRoad = false;
     if (
       autoSnapToRoad &&
       (currentView.roads || []).length > 0 &&
-      (toolMode === 'add-tiang-tm' ||
-        toolMode === 'add-tiang-tr' ||
-        toolMode === 'add-gardu-cantol' ||
-        toolMode === 'add-gardu-portal')
+      snapEligibleNodeTools.includes(toolMode)
     ) {
       const snapRes = snapSvgPointToRoads({ x, y }, currentView.roads || [], 34, snapOffsetPx);
       if (snapRes) {
@@ -1266,24 +1355,28 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           )
         : null;
 
-    if (
-      toolMode === 'add-tiang-tm' ||
-      toolMode === 'add-tiang-tr' ||
-      toolMode === 'add-gardu-cantol' ||
-      toolMode === 'add-gardu-portal'
-    ) {
-      const kindMap: Record<string, AsbuiltNodeKind> = {
-        'add-tiang-tm': 'tiang-tm',
-        'add-tiang-tr': 'tiang-tr',
-        'add-gardu-cantol': 'gardu-cantol',
-        'add-gardu-portal': 'gardu-portal',
-      };
-      const kind = kindMap[toolMode];
+    const addNodeKindMap: Partial<Record<ToolMode, AsbuiltNodeKind>> = {
+      'add-tiang-tm': 'tiang-tm',
+      'add-tiang-tr': 'tiang-tr',
+      'add-gardu-cantol': 'gardu-cantol',
+      'add-gardu-portal': 'gardu-portal',
+      'add-bangunan': 'bangunan',
+      'add-power-house': 'power-house',
+      'add-cubicle-incoming': 'cubicle-incoming',
+      'add-cubicle-outgoing': 'cubicle-outgoing',
+      'add-pmcb': 'pmcb',
+      'add-lbs': 'lbs',
+      'add-fco': 'fco',
+      'add-recloser': 'recloser',
+      'add-ds': 'ds',
+    };
+    const matchedNodeKind = addNodeKindMap[toolMode];
+
+    if (matchedNodeKind) {
+      const kind = matchedNodeKind;
+      const isStructure = kind === 'bangunan' || kind === 'power-house';
       const nextIndex = String(activeSheet.nodes.length + 1);
-      const defaultCode =
-        kind === 'tiang-tm' || kind === 'gardu-cantol' || kind === 'gardu-portal'
-          ? 'TM1'
-          : 'TR1';
+      const defaultCode = NODE_DEFAULT_CODES[kind] || 'TM1';
       const defaultCallout = activeSheet.defaultCalloutStyle || 'kotak';
       const newNode: AsbuiltNode = {
         id: `N-${Date.now().toString().slice(-5)}`,
@@ -1291,9 +1384,16 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         workStatus: activeWorkStatus,
         x,
         y,
+        ...(isStructure
+          ? {
+              width: kind === 'power-house' ? 62 : 56,
+              height: kind === 'power-house' ? 40 : 36,
+              rotationDeg: 0,
+            }
+          : { rotationDeg: 0 }),
         code: defaultCode,
-        poleIndex: nextIndex,
-        poleTotal: defaultCallout === 'balon' ? '12' : nextIndex,
+        poleIndex: isStructure ? '' : nextIndex,
+        poleTotal: isStructure ? '' : defaultCallout === 'balon' ? '12' : nextIndex,
         hasGrounding: false,
         groundingDir: 'bottom',
         calloutDx: defaultCallout === 'balon' ? 0 : 28,
@@ -1310,6 +1410,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       commitSheet({
         ...activeSheet,
         nodes: [...activeSheet.nodes, newNode],
+        legendItems: mergeMissingLegendSymbol(activeSheet.legendItems, kind),
       });
       setSelectedEntity({ type: 'node', id: newNode.id });
       setInspectorTab('selected');
@@ -1390,10 +1491,18 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       return;
     }
 
-    if (toolMode === 'add-topang-tarik' || toolMode === 'add-topang-tekan') {
+    if (
+      toolMode === 'add-topang-tarik' ||
+      toolMode === 'add-topang-tekan' ||
+      toolMode === 'add-kontramast'
+    ) {
       const snappedNode = findClosestNode(x, y, 26);
       const stayKind: AsbuiltStayKind =
-        toolMode === 'add-topang-tarik' ? 'topang-tarik' : 'topang-tekan';
+        toolMode === 'add-topang-tarik'
+          ? 'topang-tarik'
+          : toolMode === 'add-topang-tekan'
+            ? 'topang-tekan'
+            : 'kontramast';
       const newStay: AsbuiltStay = {
         id: `S-${Date.now().toString().slice(-5)}`,
         kind: stayKind,
@@ -1402,15 +1511,16 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         x: snappedNode ? snappedNode.x : x,
         y: snappedNode ? snappedNode.y : y,
         angleDeg: -90,
-        length: 34,
+        length: stayKind === 'kontramast' ? 40 : 34,
       };
       commitSheet({
         ...activeSheet,
         stays: [...activeSheet.stays, newStay],
+        legendItems: mergeMissingLegendSymbol(activeSheet.legendItems, stayKind),
       });
       setSelectedEntity({ type: 'stay', id: newStay.id });
       setInspectorTab('selected');
-      flashNotice(`${stayKind === 'topang-tarik' ? 'Topang Tarik' : 'Topang Tekan'} ditambahkan`);
+      flashNotice(`${STAY_KIND_LABELS[stayKind]} ditambahkan`);
       return;
     }
 
@@ -1907,6 +2017,30 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       ...activeSheet,
       legendItems: [...activeSheet.legendItems, newLeg],
     });
+  };
+
+  const syncLegendFromDrawing = () => {
+    if (!activeSheet) return;
+    let updated = [...activeSheet.legendItems];
+    activeSheet.nodes.forEach((n) => {
+      updated = mergeMissingLegendSymbol(updated, n.kind);
+      if (n.hasGrounding) {
+        updated = mergeMissingLegendSymbol(updated, 'grounding');
+      }
+    });
+    activeSheet.lines.forEach((l) => {
+      updated = mergeMissingLegendSymbol(updated, l.kind === 'sutm' ? 'kabel-sutm' : 'kabel-sutr');
+    });
+    activeSheet.stays.forEach((s) => {
+      updated = mergeMissingLegendSymbol(updated, s.kind);
+    });
+    const addedCount = updated.length - activeSheet.legendItems.length;
+    if (addedCount > 0) {
+      commitSheet({ ...activeSheet, legendItems: updated });
+      flashNotice(`${addedCount} simbol gambar ditambahkan ke Keterangan Gambar`);
+    } else {
+      flashNotice('Semua simbol di kanvas sudah tercantum di Keterangan Gambar');
+    }
   };
 
   const deleteLegendItem = (id: string) => {
@@ -2543,7 +2677,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         }
       }
 
-      // 3. Stays (Topang Tarik & Topang Tekan)
+      // 3. Stays (Topang Tarik, Topang Tekan & Kontramast)
       for (const stay of targetSheet.stays) {
         const rgb = hexToRgb(WORK_STATUS_COLORS[stay.workStatus]);
         const sx = mapX(stay.x);
@@ -2557,7 +2691,27 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         doc.setFillColor(rgb[0], rgb[1], rgb[2]);
         doc.setLineWidth(0.28);
 
-        if (stay.kind === 'topang-tekan') {
+        if (stay.kind === 'kontramast') {
+          const px = -Math.sin(rad);
+          const py = Math.cos(rad);
+          const endLen = Math.max(0.5, len - 1.4);
+          const lineEx = sx + Math.cos(rad) * endLen;
+          const lineEy = sy + Math.sin(rad) * endLen;
+          doc.line(sx, sy, lineEx, lineEy);
+          // Cross tick at midpoint
+          const mx = (sx + lineEx) / 2;
+          const my = (sy + lineEy) / 2;
+          doc.line(mx - px * 0.9, my - py * 0.9, mx + px * 0.9, my + py * 0.9);
+          // Auxiliary stub mast circle + perpendicular anchor bar
+          doc.setFillColor(255, 255, 255);
+          doc.circle(ex, ey, 1.15, 'FD');
+          doc.setFillColor(rgb[0], rgb[1], rgb[2]);
+          doc.circle(ex, ey, 0.35, 'F');
+          const barX = ex + Math.cos(rad) * 1.45;
+          const barY = ey + Math.sin(rad) * 1.45;
+          doc.setLineWidth(0.32);
+          doc.line(barX - px * 1.8, barY - py * 1.8, barX + px * 1.8, barY + py * 1.8);
+        } else if (stay.kind === 'topang-tekan') {
           const tipOffset = stay.nodeId ? 2.1 : 0;
           const tx = sx + Math.cos(rad) * tipOffset;
           const ty = sy + Math.sin(rad) * tipOffset;
@@ -2595,12 +2749,50 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         }
       }
 
-      // 4. Nodes (Poles, Gardu, Grounding, Callouts / Balloons)
+      // 4. Nodes (Poles, Gardu, Bangunan, Cubicle, Proteksi, Grounding, Callouts)
       for (const node of targetSheet.nodes) {
         const rgb = hexToRgb(WORK_STATUS_COLORS[node.workStatus]);
         const cx = mapX(node.x);
         const cy = mapY(node.y);
         const r = 1.9;
+        const rotRad = ((node.rotationDeg || 0) * Math.PI) / 180;
+        const cosR = Math.cos(rotRad);
+        const sinR = Math.sin(rotRad);
+        const rotPt = (dx: number, dy: number): [number, number] => [
+          cx + dx * cosR - dy * sinR,
+          cy + dx * sinR + dy * cosR,
+        ];
+        const drawRotLine = (x1: number, y1: number, x2: number, y2: number) => {
+          const [ax, ay] = rotPt(x1, y1);
+          const [bx, by] = rotPt(x2, y2);
+          doc.line(ax, ay, bx, by);
+        };
+        const drawRotPolygon = (pts: Array<[number, number]>, style: 'S' | 'F' | 'FD') => {
+          if (pts.length < 3) return;
+          const tPts = pts.map(([px0, py0]) => rotPt(px0, py0));
+          for (let i = 0; i < tPts.length; i++) {
+            const pA = tPts[i];
+            const pB = tPts[(i + 1) % tPts.length];
+            if (style === 'S') {
+              doc.line(pA[0], pA[1], pB[0], pB[1]);
+            }
+          }
+          if (style === 'F' || style === 'FD') {
+            if (tPts.length === 4) {
+              doc.triangle(tPts[0][0], tPts[0][1], tPts[1][0], tPts[1][1], tPts[2][0], tPts[2][1], 'F');
+              doc.triangle(tPts[0][0], tPts[0][1], tPts[2][0], tPts[2][1], tPts[3][0], tPts[3][1], 'F');
+              if (style === 'FD') {
+                for (let i = 0; i < 4; i++) {
+                  const pA = tPts[i];
+                  const pB = tPts[(i + 1) % 4];
+                  doc.line(pA[0], pA[1], pB[0], pB[1]);
+                }
+              }
+            } else if (tPts.length === 3) {
+              doc.triangle(tPts[0][0], tPts[0][1], tPts[1][0], tPts[1][1], tPts[2][0], tPts[2][1], style);
+            }
+          }
+        };
 
         // Grounding symbol if enabled
         if (node.hasGrounding) {
@@ -2636,7 +2828,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           });
         }
 
-        // Pole/Gardu Symbol
+        // Pole/Gardu/Equipment Symbol
         if (node.kind === 'tiang-tm') {
           doc.setFillColor(rgb[0], rgb[1], rgb[2]);
           doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
@@ -2660,10 +2852,196 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           doc.rect(cx - 1.4, cy - 1.4, 2.8, 2.8, 'FD');
           doc.circle(cx + 2.45, cy, 0.75, 'FD');
           doc.line(cx + 3.4, cy - 1.8, cx + 3.4, cy + 1.8);
+        } else if (node.kind === 'bangunan') {
+          const bw = mapLen(node.width || 56);
+          const bh = mapLen(node.height || 36);
+          const hw = bw / 2;
+          const hh = bh / 2;
+          doc.setFillColor(248, 250, 252);
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.32);
+          drawRotPolygon(
+            [
+              [-hw, -hh],
+              [hw, -hh],
+              [hw, hh],
+              [-hw, hh],
+            ],
+            'FD'
+          );
+          doc.setLineWidth(0.14);
+          doc.setDrawColor(148, 163, 184);
+          drawRotLine(-hw, -hh + bh * 0.35, -hw + bw * 0.25, -hh);
+          drawRotLine(hw - bw * 0.25, hh, hw, hh - bh * 0.35);
+          if (node.code) {
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(5.4);
+            doc.setTextColor(rgb[0], rgb[1], rgb[2]);
+            doc.text(node.code.slice(0, 14), cx, cy + 0.7, { align: 'center' });
+          }
+        } else if (node.kind === 'power-house') {
+          const bw = mapLen(node.width || 62);
+          const bh = mapLen(node.height || 40);
+          const hw = bw / 2;
+          const hh = bh / 2;
+          doc.setFillColor(241, 245, 249);
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.36);
+          drawRotPolygon(
+            [
+              [-hw, -hh],
+              [hw, -hh],
+              [hw, hh],
+              [-hw, hh],
+            ],
+            'FD'
+          );
+          doc.setLineWidth(0.18);
+          drawRotPolygon(
+            [
+              [-hw + 0.75, -hh + 0.75],
+              [hw - 0.75, -hh + 0.75],
+              [hw - 0.75, hh - 0.75],
+              [-hw + 0.75, hh - 0.75],
+            ],
+            'S'
+          );
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(5.8);
+          doc.setTextColor(rgb[0], rgb[1], rgb[2]);
+          doc.text((node.code || 'PH').slice(0, 12), cx, cy + 0.8, { align: 'center' });
+        } else if (node.kind === 'cubicle-incoming' || node.kind === 'cubicle-outgoing') {
+          const isIncoming = node.kind === 'cubicle-incoming';
+          doc.setFillColor(255, 255, 255);
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.28);
+          drawRotPolygon(
+            [
+              [-2.2, -2.2],
+              [2.2, -2.2],
+              [2.2, 2.2],
+              [-2.2, 2.2],
+            ],
+            'FD'
+          );
+          drawRotLine(-3.4, 0, -1.1, 0);
+          drawRotLine(1.1, 0, 3.4, 0);
+          drawRotLine(-1.1, 0, 1.0, -1.1);
+          doc.setFillColor(rgb[0], rgb[1], rgb[2]);
+          if (isIncoming) {
+            drawRotPolygon(
+              [
+                [-1.3, 0],
+                [-2.5, -0.7],
+                [-2.5, 0.7],
+              ],
+              'F'
+            );
+          } else {
+            drawRotPolygon(
+              [
+                [3.4, 0],
+                [2.2, -0.7],
+                [2.2, 0.7],
+              ],
+              'F'
+            );
+          }
+        } else if (node.kind === 'pmcb') {
+          doc.setFillColor(255, 255, 255);
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.28);
+          drawRotPolygon(
+            [
+              [-2.3, -2.3],
+              [2.3, -2.3],
+              [2.3, 2.3],
+              [-2.3, 2.3],
+            ],
+            'FD'
+          );
+          doc.setFillColor(rgb[0], rgb[1], rgb[2]);
+          drawRotPolygon(
+            [
+              [-1.1, -1.1],
+              [1.1, -1.1],
+              [1.1, 1.1],
+              [-1.1, 1.1],
+            ],
+            'F'
+          );
+          drawRotLine(-3.5, 0, -2.3, 0);
+          drawRotLine(2.3, 0, 3.5, 0);
+        } else if (node.kind === 'lbs') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.28);
+          drawRotLine(-3.5, 0, -1.5, 0);
+          drawRotLine(1.5, 0, 3.5, 0);
+          drawRotLine(-1.3, 0, 1.3, -1.4);
+          const [c1x, c1y] = rotPt(-1.4, 0);
+          const [c2x, c2y] = rotPt(1.4, 0);
+          doc.setFillColor(rgb[0], rgb[1], rgb[2]);
+          doc.circle(c2x, c2y, 0.6, 'F');
+          doc.setFillColor(255, 255, 255);
+          doc.circle(c1x, c1y, 0.5, 'FD');
+        } else if (node.kind === 'fco') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.28);
+          drawRotLine(-3.5, 0, -1.4, 0);
+          drawRotLine(1.4, 0, 3.5, 0);
+          drawRotLine(-1.4, 0.5, 1.4, -1.2);
+          doc.setFillColor(255, 255, 255);
+          drawRotPolygon(
+            [
+              [-0.8, -0.75],
+              [0.8, -0.75],
+              [0.8, 0.15],
+              [-0.8, 0.15],
+            ],
+            'FD'
+          );
+          const [t1x, t1y] = rotPt(-1.4, 0);
+          const [t2x, t2y] = rotPt(1.4, 0);
+          doc.circle(t1x, t1y, 0.42, 'FD');
+          doc.circle(t2x, t2y, 0.42, 'FD');
+        } else if (node.kind === 'recloser') {
+          doc.setFillColor(255, 255, 255);
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.28);
+          drawRotPolygon(
+            [
+              [-2.3, -2.3],
+              [2.3, -2.3],
+              [2.3, 2.3],
+              [-2.3, 2.3],
+            ],
+            'FD'
+          );
+          doc.circle(cx, cy, 1.5, 'FD');
+          drawRotLine(-3.5, 0, -2.3, 0);
+          drawRotLine(2.3, 0, 3.5, 0);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(4.5);
+          doc.setTextColor(rgb[0], rgb[1], rgb[2]);
+          doc.text('R', cx, cy + 0.65, { align: 'center' });
+        } else if (node.kind === 'ds') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.28);
+          drawRotLine(-3.5, 0, -1.4, 0);
+          drawRotLine(1.4, 0, 3.5, 0);
+          drawRotLine(1.4, -0.9, 1.4, 0.9);
+          drawRotLine(-1.4, 0, 1.3, -1.6);
+          const [d1x, d1y] = rotPt(-1.4, 0);
+          doc.setFillColor(255, 255, 255);
+          doc.circle(d1x, d1y, 0.45, 'FD');
         }
 
         // Callout (Circular Balon OR Rectangular Pill)
-        if (node.code || node.poleIndex || node.poleTotal || node.balloonBottomText) {
+        const isStructNode = node.kind === 'bangunan' || node.kind === 'power-house';
+        const hasCalloutContent = isStructNode
+          ? Boolean(node.poleIndex || node.poleTotal || node.balloonBottomText)
+          : Boolean(node.code || node.poleIndex || node.poleTotal || node.balloonBottomText);
+        if (hasCalloutContent) {
           const effectiveStyle = node.calloutStyle || targetSheet.defaultCalloutStyle || 'kotak';
           const boxCx = mapX(node.x + (node.calloutDx ?? (effectiveStyle === 'balon' ? 0 : 28)));
           const boxCy = mapY(node.y + (node.calloutDy ?? (effectiveStyle === 'balon' ? -35 : 0)));
@@ -2820,6 +3198,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       const legTop = ey + 7.5;
       const legAvailH = Math.max(20, remH - 9);
       const rowStep = Math.min(5.2, legAvailH / Math.max(1, sortedLegend.length));
+      const legFontSize = rowStep < 4.1 ? 4.8 : rowStep < 4.7 ? 5.3 : 5.8;
 
       sortedLegend.forEach((leg, idx) => {
         const ry = legTop + idx * rowStep + 2.2;
@@ -2861,6 +3240,82 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           doc.rect(iconCx - 1.2, ry - 1.4, 2.4, 2.2, 'S');
           doc.circle(iconCx + 2.1, ry - 0.3, 0.62, 'S');
           doc.line(iconCx + 2.9, ry - 1.5, iconCx + 2.9, ry + 0.9);
+        } else if (leg.symbolType === 'bangunan') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setFillColor(248, 250, 252);
+          doc.setLineWidth(0.24);
+          doc.rect(iconCx - 2.6, ry - 1.6, 5.2, 2.6, 'FD');
+          doc.setLineWidth(0.14);
+          doc.line(iconCx - 2.6, ry - 0.5, iconCx - 1.2, ry - 1.6);
+          doc.line(iconCx + 1.2, ry + 1.0, iconCx + 2.6, ry - 0.1);
+        } else if (leg.symbolType === 'power-house') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setFillColor(241, 245, 249);
+          doc.setLineWidth(0.26);
+          doc.rect(iconCx - 2.6, ry - 1.6, 5.2, 2.6, 'FD');
+          doc.setLineWidth(0.14);
+          doc.rect(iconCx - 2.0, ry - 1.1, 4.0, 1.6, 'S');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(3.6);
+          doc.setTextColor(rgb[0], rgb[1], rgb[2]);
+          doc.text('PH', iconCx, ry + 0.1, { align: 'center' });
+        } else if (leg.symbolType === 'cubicle-incoming') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setFillColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.22);
+          doc.rect(iconCx - 1.6, ry - 1.7, 3.2, 2.8, 'S');
+          doc.line(iconCx - 2.9, ry - 0.3, iconCx - 1.6, ry - 0.3);
+          doc.line(iconCx + 1.6, ry - 0.3, iconCx + 2.9, ry - 0.3);
+          doc.triangle(iconCx - 0.7, ry - 0.3, iconCx - 1.9, ry - 0.9, iconCx - 1.9, ry + 0.3, 'F');
+        } else if (leg.symbolType === 'cubicle-outgoing') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setFillColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.22);
+          doc.rect(iconCx - 1.6, ry - 1.7, 3.2, 2.8, 'S');
+          doc.line(iconCx - 2.9, ry - 0.3, iconCx - 1.6, ry - 0.3);
+          doc.line(iconCx + 1.6, ry - 0.3, iconCx + 2.9, ry - 0.3);
+          doc.triangle(iconCx + 3.0, ry - 0.3, iconCx + 1.8, ry - 0.9, iconCx + 1.8, ry + 0.3, 'F');
+        } else if (leg.symbolType === 'pmcb') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setFillColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.22);
+          doc.rect(iconCx - 1.6, ry - 1.7, 3.2, 2.8, 'S');
+          doc.rect(iconCx - 0.8, ry - 1.0, 1.6, 1.4, 'F');
+          doc.line(iconCx - 2.9, ry - 0.3, iconCx - 1.6, ry - 0.3);
+          doc.line(iconCx + 1.6, ry - 0.3, iconCx + 2.9, ry - 0.3);
+        } else if (leg.symbolType === 'lbs') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setFillColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.24);
+          doc.line(iconCx - 2.9, ry - 0.2, iconCx - 1.2, ry - 0.2);
+          doc.line(iconCx + 1.2, ry - 0.2, iconCx + 2.9, ry - 0.2);
+          doc.line(iconCx - 1.1, ry - 0.2, iconCx + 1.1, ry - 1.3);
+          doc.circle(iconCx + 1.1, ry - 0.2, 0.55, 'F');
+        } else if (leg.symbolType === 'fco') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setFillColor(255, 255, 255);
+          doc.setLineWidth(0.24);
+          doc.line(iconCx - 2.9, ry - 0.2, iconCx - 1.2, ry - 0.2);
+          doc.line(iconCx + 1.2, ry - 0.2, iconCx + 2.9, ry - 0.2);
+          doc.line(iconCx - 1.2, ry + 0.3, iconCx + 1.2, ry - 1.2);
+          doc.rect(iconCx - 0.7, ry - 0.85, 1.4, 0.8, 'FD');
+        } else if (leg.symbolType === 'recloser') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setFillColor(255, 255, 255);
+          doc.setLineWidth(0.22);
+          doc.rect(iconCx - 1.6, ry - 1.7, 3.2, 2.8, 'FD');
+          doc.circle(iconCx, ry - 0.3, 1.05, 'FD');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(3.8);
+          doc.setTextColor(rgb[0], rgb[1], rgb[2]);
+          doc.text('R', iconCx, ry + 0.15, { align: 'center' });
+        } else if (leg.symbolType === 'ds') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setLineWidth(0.24);
+          doc.line(iconCx - 2.9, ry - 0.2, iconCx - 1.2, ry - 0.2);
+          doc.line(iconCx + 1.2, ry - 0.2, iconCx + 2.9, ry - 0.2);
+          doc.line(iconCx + 1.2, ry - 1.0, iconCx + 1.2, ry + 0.6);
+          doc.line(iconCx - 1.2, ry - 0.2, iconCx + 1.0, ry - 1.5);
         } else if (leg.symbolType === 'topang-tarik') {
           doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
           doc.setFillColor(rgb[0], rgb[1], rgb[2]);
@@ -2875,6 +3330,14 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           doc.line(iconCx - 3.0, ry - 0.3, iconCx - 0.1, ry - 0.3);
           doc.triangle(iconCx + 1.2, ry - 0.3, iconCx - 0.2, ry - 1.0, iconCx - 0.2, ry + 0.4, 'F');
           doc.circle(iconCx + 2.1, ry - 0.3, 0.9, 'S');
+        } else if (leg.symbolType === 'kontramast') {
+          doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+          doc.setFillColor(255, 255, 255);
+          doc.setLineWidth(0.24);
+          doc.line(iconCx - 2.9, ry - 0.3, iconCx + 1.0, ry - 0.3);
+          doc.line(iconCx - 1.0, ry - 0.95, iconCx - 1.0, ry + 0.35);
+          doc.circle(iconCx + 1.7, ry - 0.3, 0.85, 'FD');
+          doc.line(iconCx + 2.9, ry - 1.4, iconCx + 2.9, ry + 0.8);
         } else {
           doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
           doc.setLineWidth(0.25);
@@ -2884,7 +3347,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         }
 
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(5.8);
+        doc.setFontSize(legFontSize);
         doc.setTextColor(0, 0, 0);
         doc.text(leg.label, etiketX + 10.5, ry + 0.4, { maxWidth: etiketW - 12 });
       });
@@ -3066,10 +3529,11 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
               onChange={(e) => setKmlNodeKind(e.target.value as AsbuiltNodeKind)}
               className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
             >
-              <option value="tiang-tm">Tiang TM</option>
-              <option value="tiang-tr">Tiang TR</option>
-              <option value="gardu-cantol">Gardu Cantol</option>
-              <option value="gardu-portal">Gardu Portal</option>
+              {Object.entries(NODE_KIND_LABELS).map(([k, lbl]) => (
+                <option key={k} value={k}>
+                  {lbl}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -3271,6 +3735,94 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             <line x1="23.8" y1="3.5" x2="23.8" y2="12.5" stroke={color} strokeWidth="1.1" />
           </svg>
         );
+      case 'bangunan':
+        return (
+          <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
+            <rect x="3" y="2.5" width="20" height="11" fill="#F8FAFC" stroke={color} strokeWidth="1.2" />
+            <line x1="3" y1="7" x2="7.5" y2="2.5" stroke="#94A3B8" strokeWidth="0.9" />
+            <line x1="18.5" y1="13.5" x2="23" y2="9" stroke="#94A3B8" strokeWidth="0.9" />
+          </svg>
+        );
+      case 'power-house':
+        return (
+          <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
+            <rect x="2.5" y="2" width="21" height="12" fill="#F1F5F9" stroke={color} strokeWidth="1.3" />
+            <rect x="4.5" y="4" width="17" height="8" fill="none" stroke={color} strokeWidth="0.7" />
+            <text x="13" y="10.2" textAnchor="middle" fontSize="6.5" fontWeight="700" fill={color}>
+              PH
+            </text>
+          </svg>
+        );
+      case 'cubicle-incoming':
+        return (
+          <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
+            <rect x="7" y="2.5" width="12" height="11" fill="none" stroke={color} strokeWidth="1.1" />
+            <line x1="1" y1="8" x2="7" y2="8" stroke={color} strokeWidth="1.1" />
+            <polygon points="11,8 6,5.5 6,10.5" fill={color} />
+            <line x1="19" y1="8" x2="25" y2="8" stroke={color} strokeWidth="1.1" />
+          </svg>
+        );
+      case 'cubicle-outgoing':
+        return (
+          <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
+            <rect x="7" y="2.5" width="12" height="11" fill="none" stroke={color} strokeWidth="1.1" />
+            <line x1="1" y1="8" x2="7" y2="8" stroke={color} strokeWidth="1.1" />
+            <line x1="19" y1="8" x2="24" y2="8" stroke={color} strokeWidth="1.1" />
+            <polygon points="25.5,8 20.5,5.5 20.5,10.5" fill={color} />
+          </svg>
+        );
+      case 'pmcb':
+        return (
+          <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
+            <line x1="1.5" y1="8" x2="7" y2="8" stroke={color} strokeWidth="1.1" />
+            <rect x="7" y="2.5" width="12" height="11" fill="none" stroke={color} strokeWidth="1.1" />
+            <rect x="10" y="5" width="6" height="6" fill={color} />
+            <line x1="19" y1="8" x2="24.5" y2="8" stroke={color} strokeWidth="1.1" />
+          </svg>
+        );
+      case 'lbs':
+        return (
+          <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
+            <line x1="2" y1="9" x2="8.5" y2="9" stroke={color} strokeWidth="1.2" />
+            <circle cx="8.5" cy="9" r="1.6" fill="#FFFFFF" stroke={color} strokeWidth="1" />
+            <line x1="9.5" y1="8.2" x2="17" y2="3.5" stroke={color} strokeWidth="1.2" />
+            <circle cx="17.5" cy="9" r="2.2" fill={color} />
+            <line x1="19.7" y1="9" x2="24" y2="9" stroke={color} strokeWidth="1.2" />
+          </svg>
+        );
+      case 'fco':
+        return (
+          <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
+            <line x1="2" y1="9" x2="8" y2="9" stroke={color} strokeWidth="1.2" />
+            <line x1="18" y1="9" x2="24" y2="9" stroke={color} strokeWidth="1.2" />
+            <line x1="8" y1="10.5" x2="18" y2="4.5" stroke={color} strokeWidth="1.2" />
+            <rect x="10.2" y="5.6" width="5.6" height="3.2" fill="#FFFFFF" stroke={color} strokeWidth="1" />
+            <circle cx="8" cy="9" r="1.4" fill="#FFFFFF" stroke={color} strokeWidth="1" />
+            <circle cx="18" cy="9" r="1.4" fill="#FFFFFF" stroke={color} strokeWidth="1" />
+          </svg>
+        );
+      case 'recloser':
+        return (
+          <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
+            <line x1="1.5" y1="8" x2="7" y2="8" stroke={color} strokeWidth="1.1" />
+            <rect x="7" y="2.2" width="12" height="11.6" fill="#FFFFFF" stroke={color} strokeWidth="1.1" />
+            <circle cx="13" cy="8" r="4.1" fill="none" stroke={color} strokeWidth="1" />
+            <text x="13" y="10.3" textAnchor="middle" fontSize="6.5" fontWeight="700" fill={color}>
+              R
+            </text>
+            <line x1="19" y1="8" x2="24.5" y2="8" stroke={color} strokeWidth="1.1" />
+          </svg>
+        );
+      case 'ds':
+        return (
+          <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
+            <line x1="2" y1="9.5" x2="8.5" y2="9.5" stroke={color} strokeWidth="1.2" />
+            <line x1="8.5" y1="9.5" x2="16.5" y2="3.5" stroke={color} strokeWidth="1.2" />
+            <circle cx="8.5" cy="9.5" r="1.4" fill="#FFFFFF" stroke={color} strokeWidth="1" />
+            <line x1="17.5" y1="6" x2="17.5" y2="13" stroke={color} strokeWidth="1.2" />
+            <line x1="17.5" y1="9.5" x2="24" y2="9.5" stroke={color} strokeWidth="1.2" />
+          </svg>
+        );
       case 'topang-tarik':
         return (
           <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
@@ -3285,6 +3837,15 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             <line x1="2" y1="8" x2="12.5" y2="8" stroke={color} strokeWidth="1.2" />
             <polygon points="18.2,8 11.7,4.6 11.7,11.4" fill={color} />
             <circle cx="21" cy="8" r="2.8" fill="none" stroke={color} strokeWidth="1.1" />
+          </svg>
+        );
+      case 'kontramast':
+        return (
+          <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
+            <line x1="2" y1="8" x2="16" y2="8" stroke={color} strokeWidth="1.2" />
+            <line x1="9" y1="5" x2="9" y2="11" stroke={color} strokeWidth="1.1" />
+            <circle cx="18.5" cy="8" r="2.6" fill="#FFFFFF" stroke={color} strokeWidth="1.1" />
+            <line x1="23" y1="3.5" x2="23" y2="12.5" stroke={color} strokeWidth="1.4" />
           </svg>
         );
       default:
@@ -3429,6 +3990,94 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             <line x1="25.8" y1="4.5" x2="25.8" y2="15.5" stroke={stColor} strokeWidth="1.3" />
           </svg>
         );
+      case 'add-bangunan':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <rect x="3" y="3.5" width="22" height="13" fill="#F8FAFC" stroke={stColor} strokeWidth="1.4" />
+            <line x1="3" y1="8.5" x2="8" y2="3.5" stroke="#94A3B8" strokeWidth="1" />
+            <line x1="20" y1="16.5" x2="25" y2="11.5" stroke="#94A3B8" strokeWidth="1" />
+          </svg>
+        );
+      case 'add-power-house':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <rect x="2.5" y="3" width="23" height="14" fill="#F1F5F9" stroke={stColor} strokeWidth="1.5" />
+            <rect x="4.8" y="5.2" width="18.4" height="9.6" fill="none" stroke={stColor} strokeWidth="0.8" />
+            <text x="14" y="12.5" textAnchor="middle" fontSize="7" fontWeight="800" fill={stColor}>
+              PH
+            </text>
+          </svg>
+        );
+      case 'add-cubicle-incoming':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <rect x="8" y="3.5" width="12" height="13" fill="#FFFFFF" stroke={stColor} strokeWidth="1.3" />
+            <line x1="1.5" y1="10" x2="8" y2="10" stroke={stColor} strokeWidth="1.4" />
+            <polygon points="12.5,10 7,6.8 7,13.2" fill={stColor} />
+            <line x1="20" y1="10" x2="26.5" y2="10" stroke={stColor} strokeWidth="1.4" />
+          </svg>
+        );
+      case 'add-cubicle-outgoing':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <rect x="8" y="3.5" width="12" height="13" fill="#FFFFFF" stroke={stColor} strokeWidth="1.3" />
+            <line x1="1.5" y1="10" x2="8" y2="10" stroke={stColor} strokeWidth="1.4" />
+            <line x1="20" y1="10" x2="25" y2="10" stroke={stColor} strokeWidth="1.4" />
+            <polygon points="27,10 21.5,6.8 21.5,13.2" fill={stColor} />
+          </svg>
+        );
+      case 'add-pmcb':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <line x1="1.5" y1="10" x2="7.5" y2="10" stroke={stColor} strokeWidth="1.4" />
+            <rect x="7.5" y="3.5" width="13" height="13" fill="#FFFFFF" stroke={stColor} strokeWidth="1.3" />
+            <rect x="11" y="7" width="6" height="6" fill={stColor} />
+            <line x1="20.5" y1="10" x2="26.5" y2="10" stroke={stColor} strokeWidth="1.4" />
+          </svg>
+        );
+      case 'add-lbs':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <line x1="2" y1="11.5" x2="9" y2="11.5" stroke={stColor} strokeWidth="1.4" />
+            <circle cx="9" cy="11.5" r="1.8" fill="#FFFFFF" stroke={stColor} strokeWidth="1.2" />
+            <line x1="10.2" y1="10.5" x2="18.2" y2="4.5" stroke={stColor} strokeWidth="1.4" />
+            <circle cx="19" cy="11.5" r="2.5" fill={stColor} />
+            <line x1="21.5" y1="11.5" x2="26" y2="11.5" stroke={stColor} strokeWidth="1.4" />
+          </svg>
+        );
+      case 'add-fco':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <line x1="2" y1="11.5" x2="8.5" y2="11.5" stroke={stColor} strokeWidth="1.4" />
+            <line x1="19.5" y1="11.5" x2="26" y2="11.5" stroke={stColor} strokeWidth="1.4" />
+            <line x1="8.5" y1="13" x2="19.5" y2="5.5" stroke={stColor} strokeWidth="1.4" />
+            <rect x="11" y="7" width="6" height="3.8" fill="#FFFFFF" stroke={stColor} strokeWidth="1.2" />
+            <circle cx="8.5" cy="11.5" r="1.6" fill="#FFFFFF" stroke={stColor} strokeWidth="1.1" />
+            <circle cx="19.5" cy="11.5" r="1.6" fill="#FFFFFF" stroke={stColor} strokeWidth="1.1" />
+          </svg>
+        );
+      case 'add-recloser':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <line x1="1.5" y1="10" x2="7.5" y2="10" stroke={stColor} strokeWidth="1.4" />
+            <rect x="7.5" y="3" width="13" height="14" fill="#FFFFFF" stroke={stColor} strokeWidth="1.3" />
+            <circle cx="14" cy="10" r="4.6" fill="none" stroke={stColor} strokeWidth="1.2" />
+            <text x="14" y="12.5" textAnchor="middle" fontSize="7" fontWeight="800" fill={stColor}>
+              R
+            </text>
+            <line x1="20.5" y1="10" x2="26.5" y2="10" stroke={stColor} strokeWidth="1.4" />
+          </svg>
+        );
+      case 'add-ds':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <line x1="2" y1="12" x2="9" y2="12" stroke={stColor} strokeWidth="1.4" />
+            <line x1="9" y1="12" x2="17.5" y2="4.5" stroke={stColor} strokeWidth="1.4" />
+            <circle cx="9" cy="12" r="1.6" fill="#FFFFFF" stroke={stColor} strokeWidth="1.1" />
+            <line x1="19" y1="7.5" x2="19" y2="16" stroke={stColor} strokeWidth="1.4" />
+            <line x1="19" y1="12" x2="26" y2="12" stroke={stColor} strokeWidth="1.4" />
+          </svg>
+        );
       case 'add-sutm':
         return (
           <svg width="28" height="20" viewBox="0 0 28 20">
@@ -3463,6 +4112,15 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             <line x1="2" y1="10" x2="13.5" y2="10" stroke={stColor} strokeWidth="1.5" />
             <polygon points="20,10 13,6.2 13,13.8" fill={stColor} />
             <circle cx="23" cy="10" r="3" fill="none" stroke={stColor} strokeWidth="1.4" />
+          </svg>
+        );
+      case 'add-kontramast':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <line x1="2" y1="10" x2="16.5" y2="10" stroke={stColor} strokeWidth="1.5" />
+            <line x1="9.5" y1="6.5" x2="9.5" y2="13.5" stroke={stColor} strokeWidth="1.2" />
+            <circle cx="19.5" cy="10" r="3" fill="#FFFFFF" stroke={stColor} strokeWidth="1.4" />
+            <line x1="24.5" y1="4.5" x2="24.5" y2="15.5" stroke={stColor} strokeWidth="1.8" />
           </svg>
         );
       case 'add-road':
@@ -3584,12 +4242,26 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       ],
     },
     {
-      title: 'Tiang & Gardu',
+      title: 'Tiang, Gardu & Bangunan',
       items: [
         { id: 'add-tiang-tm', label: 'Tiang TM', hint: 'Klik di kanvas untuk menempatkan Tiang TM.' },
         { id: 'add-tiang-tr', label: 'Tiang TR', hint: 'Klik di kanvas untuk menempatkan Tiang TR.' },
         { id: 'add-gardu-cantol', label: 'Gardu Cantol', hint: 'Klik di kanvas untuk menempatkan Gardu Cantol.' },
         { id: 'add-gardu-portal', label: 'Gardu Portal', hint: 'Klik di kanvas untuk menempatkan Gardu Portal.' },
+        { id: 'add-power-house', label: 'Power House', hint: 'Klik di kanvas untuk menempatkan bangunan Power House.' },
+        { id: 'add-bangunan', label: 'Bangunan', hint: 'Klik di kanvas untuk menempatkan denah Bangunan.' },
+      ],
+    },
+    {
+      title: 'Cubicle & Proteksi',
+      items: [
+        { id: 'add-cubicle-incoming', label: 'Cubicle Incoming', hint: 'Klik di kanvas untuk menempatkan Cubicle Incoming.' },
+        { id: 'add-cubicle-outgoing', label: 'Cubicle Outgoing', hint: 'Klik di kanvas untuk menempatkan Cubicle Outgoing.' },
+        { id: 'add-pmcb', label: 'PMCB', hint: 'Klik di kanvas untuk menempatkan Pole Mounted Circuit Breaker (PMCB).' },
+        { id: 'add-lbs', label: 'LBS', hint: 'Klik di kanvas untuk menempatkan Load Break Switch (LBS).' },
+        { id: 'add-fco', label: 'FCO', hint: 'Klik di kanvas untuk menempatkan Fuse Cut Out (FCO).' },
+        { id: 'add-recloser', label: 'Recloser', hint: 'Klik di kanvas untuk menempatkan Automatic Circuit Recloser.' },
+        { id: 'add-ds', label: 'DS', hint: 'Klik di kanvas untuk menempatkan Disconnecting Switch (DS).' },
       ],
     },
     {
@@ -3599,6 +4271,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         { id: 'add-sutr', label: 'Kabel SUTR', hint: 'Klik tiang awal lalu klik tiang tujuan.' },
         { id: 'add-topang-tarik', label: 'Topang Tarik', hint: 'Klik pada tiang atau kanvas untuk pasang Topang Tarik.' },
         { id: 'add-topang-tekan', label: 'Topang Tekan', hint: 'Klik pada tiang atau kanvas untuk pasang Topang Tekan.' },
+        { id: 'add-kontramast', label: 'Kontramast', hint: 'Klik pada tiang atau kanvas untuk pasang tiang penahan Kontramast.' },
       ],
     },
     {
@@ -4425,7 +5098,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                             {selectedNode && `${NODE_KIND_LABELS[selectedNode.kind]} (${selectedNode.code || selectedNode.id})`}
                             {selectedLine && `Kabel ${selectedLine.kind.toUpperCase()}`}
                             {selectedRoad && `Garis Jalan: ${selectedRoad.name || selectedRoad.id}`}
-                            {selectedStay && (selectedStay.kind === 'topang-tarik' ? 'Topang Tarik' : 'Topang Tekan')}
+                            {selectedStay && STAY_KIND_LABELS[selectedStay.kind]}
                             {selectedAnn && `Teks Label`}
                           </span>
 
@@ -4522,17 +5195,22 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  updateStay(selectedStay.id, {
-                                    kind:
-                                      selectedStay.kind === 'topang-tarik'
-                                        ? 'topang-tekan'
-                                        : 'topang-tarik',
-                                  })
-                                }
+                                onClick={() => {
+                                  const nextKind: AsbuiltStayKind =
+                                    selectedStay.kind === 'topang-tarik'
+                                      ? 'topang-tekan'
+                                      : selectedStay.kind === 'topang-tekan'
+                                        ? 'kontramast'
+                                        : 'topang-tarik';
+                                  updateStay(selectedStay.id, { kind: nextKind });
+                                }}
                                 className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold cursor-pointer"
                               >
-                                {selectedStay.kind === 'topang-tarik' ? 'Ubah Tekan' : 'Ubah Tarik'}
+                                {selectedStay.kind === 'topang-tarik'
+                                  ? 'Ubah Tekan'
+                                  : selectedStay.kind === 'topang-tekan'
+                                    ? 'Ubah Kontramast'
+                                    : 'Ubah Tarik'}
                               </button>
                             </div>
                           )}
@@ -5118,7 +5796,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   );
                 })}
 
-                {/* 2. Stays (Topang Tarik & Topang Tekan) */}
+                {/* 2. Stays (Topang Tarik, Topang Tekan & Kontramast) */}
                 {sheetView.stays.map((stay) => {
                   const color = WORK_STATUS_COLORS[stay.workStatus];
                   const isSel =
@@ -5127,7 +5805,10 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   const len = stay.length || 32;
                   const ex = stay.x + Math.cos(rad) * len;
                   const ey = stay.y + Math.sin(rad) * len;
+                  const isKontramast = stay.kind === 'kontramast';
                   const isTekan = stay.kind === 'topang-tekan';
+                  const px = -Math.sin(rad);
+                  const py = Math.cos(rad);
                   const headLen = 8;
                   const tipOffset = isTekan && stay.nodeId ? 8 : 0;
                   const tipX = isTekan ? stay.x + Math.cos(rad) * tipOffset : ex;
@@ -5145,6 +5826,12 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   const p1y = tipY + Math.sin(a1) * headLen;
                   const p2x = tipX + Math.cos(a2) * headLen;
                   const p2y = tipY + Math.sin(a2) * headLen;
+                  const kmLineEx = stay.x + Math.cos(rad) * Math.max(4, len - 5);
+                  const kmLineEy = stay.y + Math.sin(rad) * Math.max(4, len - 5);
+                  const kmMidX = (stay.x + kmLineEx) / 2;
+                  const kmMidY = (stay.y + kmLineEy) / 2;
+                  const kmBarX = ex + Math.cos(rad) * 6;
+                  const kmBarY = ey + Math.sin(rad) * 6;
                   return (
                     <g
                       key={stay.id}
@@ -5190,7 +5877,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         x2={ex}
                         y2={ey}
                         stroke="transparent"
-                        strokeWidth="12"
+                        strokeWidth="14"
                       />
                       {isSel && (
                         <line
@@ -5203,25 +5890,69 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           strokeOpacity="0.4"
                         />
                       )}
-                      <line
-                        x1={shaftStartX}
-                        y1={shaftStartY}
-                        x2={ex}
-                        y2={ey}
-                        stroke={color}
-                        strokeWidth="1.6"
-                      />
-                      <polygon points={`${tipX},${tipY} ${p1x},${p1y} ${p2x},${p2y}`} fill={color} />
+                      {isKontramast ? (
+                        <g>
+                          <line
+                            x1={stay.x}
+                            y1={stay.y}
+                            x2={kmLineEx}
+                            y2={kmLineEy}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <line
+                            x1={kmMidX - px * 3.5}
+                            y1={kmMidY - py * 3.5}
+                            x2={kmMidX + px * 3.5}
+                            y2={kmMidY + py * 3.5}
+                            stroke={color}
+                            strokeWidth="1.3"
+                          />
+                          <circle
+                            cx={ex}
+                            cy={ey}
+                            r="4.5"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <circle cx={ex} cy={ey} r="1.4" fill={color} />
+                          <line
+                            x1={kmBarX - px * 6.5}
+                            y1={kmBarY - py * 6.5}
+                            x2={kmBarX + px * 6.5}
+                            y2={kmBarY + py * 6.5}
+                            stroke={color}
+                            strokeWidth="1.8"
+                          />
+                        </g>
+                      ) : (
+                        <>
+                          <line
+                            x1={shaftStartX}
+                            y1={shaftStartY}
+                            x2={ex}
+                            y2={ey}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <polygon points={`${tipX},${tipY} ${p1x},${p1y} ${p2x},${p2y}`} fill={color} />
+                        </>
+                      )}
                     </g>
                   );
                 })}
 
-                {/* 3. Nodes (Tiang TM, Tiang TR, Gardu Cantol, Gardu Portal, Grounding, Callout) */}
+                {/* 3. Nodes (Tiang, Gardu, Bangunan, Power House, Cubicle, Proteksi, Grounding, Callout) */}
                 {sheetView.nodes.map((node) => {
                   const color = WORK_STATUS_COLORS[node.workStatus];
                   const isSel =
                     selectedEntity?.type === 'node' && selectedEntity.id === node.id;
                   const r = 7;
+                  const isBuilding = node.kind === 'bangunan' || node.kind === 'power-house';
+                  const bWidth = node.width || (node.kind === 'power-house' ? 62 : 56);
+                  const bHeight = node.height || (node.kind === 'power-house' ? 40 : 36);
+                  const rotDeg = node.rotationDeg || 0;
 
                   // Grounding geometry
                   const dir = node.groundingDir || 'bottom';
@@ -5256,6 +5987,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                     node.y + (node.calloutDy ?? (effectiveStyle === 'balon' ? -34 : 0));
                   const balloonStroke = isSel ? '#F97316' : node.balloonColor || '#B91C1C';
                   const calloutDist = Math.hypot(boxCx - node.x, boxCy - node.y);
+                  const showExternalCallout = isBuilding
+                    ? Boolean(node.poleIndex || node.poleTotal || node.balloonBottomText)
+                    : Boolean(node.code || node.poleIndex || node.poleTotal);
 
                   return (
                     <g
@@ -5306,9 +6040,17 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           }
                           return;
                         }
-                        if (toolMode === 'add-topang-tarik' || toolMode === 'add-topang-tekan') {
+                        if (
+                          toolMode === 'add-topang-tarik' ||
+                          toolMode === 'add-topang-tekan' ||
+                          toolMode === 'add-kontramast'
+                        ) {
                           const stayKind: AsbuiltStayKind =
-                            toolMode === 'add-topang-tarik' ? 'topang-tarik' : 'topang-tekan';
+                            toolMode === 'add-topang-tarik'
+                              ? 'topang-tarik'
+                              : toolMode === 'add-topang-tekan'
+                                ? 'topang-tekan'
+                                : 'kontramast';
                           const newStay: AsbuiltStay = {
                             id: `S-${Date.now().toString().slice(-5)}`,
                             kind: stayKind,
@@ -5317,15 +6059,16 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                             x: node.x,
                             y: node.y,
                             angleDeg: -90,
-                            length: 34,
+                            length: stayKind === 'kontramast' ? 40 : 34,
                           };
                           commitSheet({
                             ...activeSheet,
                             stays: [...activeSheet.stays, newStay],
+                            legendItems: mergeMissingLegendSymbol(activeSheet.legendItems, stayKind),
                           });
                           setSelectedEntity({ type: 'stay', id: newStay.id });
                           setInspectorTab('selected');
-                          flashNotice('Topang terpasang pada tiang');
+                          flashNotice(`${STAY_KIND_LABELS[stayKind]} terpasang pada tiang`);
                           return;
                         }
                         setSelectedEntity({ type: 'node', id: node.id });
@@ -5361,15 +6104,30 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                     >
                       {/* Selection halo */}
                       {isSel && (
-                        <circle
-                          cx={node.x}
-                          cy={node.y}
-                          r={r + 6}
-                          fill="none"
-                          stroke="#F97316"
-                          strokeWidth="2.5"
-                          strokeDasharray="3,2"
-                        />
+                        isBuilding ? (
+                          <rect
+                            x={node.x - bWidth / 2 - 5}
+                            y={node.y - bHeight / 2 - 5}
+                            width={bWidth + 10}
+                            height={bHeight + 10}
+                            rx="3"
+                            transform={rotDeg ? `rotate(${rotDeg} ${node.x} ${node.y})` : undefined}
+                            fill="none"
+                            stroke="#F97316"
+                            strokeWidth="2.4"
+                            strokeDasharray="4,2"
+                          />
+                        ) : (
+                          <circle
+                            cx={node.x}
+                            cy={node.y}
+                            r={node.kind === 'tiang-tm' || node.kind === 'tiang-tr' ? r + 6 : 16}
+                            fill="none"
+                            stroke="#F97316"
+                            strokeWidth="2.5"
+                            strokeDasharray="3,2"
+                          />
+                        )
                       )}
 
                       {/* Grounding Symbol */}
@@ -5514,8 +6272,356 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         </g>
                       )}
 
+                      {node.kind === 'bangunan' && (
+                        <g transform={rotDeg ? `rotate(${rotDeg} ${node.x} ${node.y})` : undefined}>
+                          <rect
+                            x={node.x - bWidth / 2}
+                            y={node.y - bHeight / 2}
+                            width={bWidth}
+                            height={bHeight}
+                            fill="#F8FAFC"
+                            fillOpacity="0.92"
+                            stroke={color}
+                            strokeWidth="1.7"
+                          />
+                          <line
+                            x1={node.x - bWidth / 2}
+                            y1={node.y - bHeight / 2 + bHeight * 0.35}
+                            x2={node.x - bWidth / 2 + bWidth * 0.25}
+                            y2={node.y - bHeight / 2}
+                            stroke="#94A3B8"
+                            strokeWidth="1"
+                          />
+                          <line
+                            x1={node.x + bWidth / 2 - bWidth * 0.25}
+                            y1={node.y + bHeight / 2}
+                            x2={node.x + bWidth / 2}
+                            y2={node.y + bHeight / 2 - bHeight * 0.35}
+                            stroke="#94A3B8"
+                            strokeWidth="1"
+                          />
+                          {node.code && (
+                            <text
+                              x={node.x}
+                              y={node.y + 3.5}
+                              textAnchor="middle"
+                              fontSize="9.5"
+                              fontWeight="700"
+                              fill={color}
+                            >
+                              {node.code}
+                            </text>
+                          )}
+                        </g>
+                      )}
+
+                      {node.kind === 'power-house' && (
+                        <g transform={rotDeg ? `rotate(${rotDeg} ${node.x} ${node.y})` : undefined}>
+                          <rect
+                            x={node.x - bWidth / 2}
+                            y={node.y - bHeight / 2}
+                            width={bWidth}
+                            height={bHeight}
+                            fill="#F1F5F9"
+                            fillOpacity="0.95"
+                            stroke={color}
+                            strokeWidth="1.9"
+                          />
+                          <rect
+                            x={node.x - bWidth / 2 + 3.5}
+                            y={node.y - bHeight / 2 + 3.5}
+                            width={Math.max(8, bWidth - 7)}
+                            height={Math.max(8, bHeight - 7)}
+                            fill="none"
+                            stroke={color}
+                            strokeWidth="0.9"
+                          />
+                          <text
+                            x={node.x}
+                            y={node.y + 4}
+                            textAnchor="middle"
+                            fontSize="10.5"
+                            fontWeight="800"
+                            fill={color}
+                          >
+                            {node.code || 'PH'}
+                          </text>
+                        </g>
+                      )}
+
+                      {(node.kind === 'cubicle-incoming' || node.kind === 'cubicle-outgoing') && (
+                        <g transform={rotDeg ? `rotate(${rotDeg} ${node.x} ${node.y})` : undefined}>
+                          <rect
+                            x={node.x - 9}
+                            y={node.y - 9}
+                            width="18"
+                            height="18"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <line
+                            x1={node.x - 14}
+                            y1={node.y}
+                            x2={node.x - 4.5}
+                            y2={node.y}
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <line
+                            x1={node.x + 4.5}
+                            y1={node.y}
+                            x2={node.x + 14}
+                            y2={node.y}
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <line
+                            x1={node.x - 4.5}
+                            y1={node.y}
+                            x2={node.x + 4.2}
+                            y2={node.y - 4.5}
+                            stroke={color}
+                            strokeWidth="1.4"
+                          />
+                          {node.kind === 'cubicle-incoming' ? (
+                            <polygon
+                              points={`${node.x - 5.2},${node.y} ${node.x - 10.5},${node.y - 3.2} ${node.x - 10.5},${node.y + 3.2}`}
+                              fill={color}
+                            />
+                          ) : (
+                            <polygon
+                              points={`${node.x + 14.5},${node.y} ${node.x + 9.2},${node.y - 3.2} ${node.x + 9.2},${node.y + 3.2}`}
+                              fill={color}
+                            />
+                          )}
+                        </g>
+                      )}
+
+                      {node.kind === 'pmcb' && (
+                        <g transform={rotDeg ? `rotate(${rotDeg} ${node.x} ${node.y})` : undefined}>
+                          <line
+                            x1={node.x - 14}
+                            y1={node.y}
+                            x2={node.x - 9}
+                            y2={node.y}
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <rect
+                            x={node.x - 9}
+                            y={node.y - 9}
+                            width="18"
+                            height="18"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <rect
+                            x={node.x - 4.5}
+                            y={node.y - 4.5}
+                            width="9"
+                            height="9"
+                            fill={color}
+                          />
+                          <line
+                            x1={node.x + 9}
+                            y1={node.y}
+                            x2={node.x + 14}
+                            y2={node.y}
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                        </g>
+                      )}
+
+                      {node.kind === 'lbs' && (
+                        <g transform={rotDeg ? `rotate(${rotDeg} ${node.x} ${node.y})` : undefined}>
+                          <line
+                            x1={node.x - 14}
+                            y1={node.y}
+                            x2={node.x - 5.5}
+                            y2={node.y}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <line
+                            x1={node.x + 5.5}
+                            y1={node.y}
+                            x2={node.x + 14}
+                            y2={node.y}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <line
+                            x1={node.x - 5}
+                            y1={node.y}
+                            x2={node.x + 5.2}
+                            y2={node.y - 6}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <circle
+                            cx={node.x - 5.5}
+                            cy={node.y}
+                            r="2"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.3"
+                          />
+                          <circle cx={node.x + 5.5} cy={node.y} r="2.7" fill={color} />
+                        </g>
+                      )}
+
+                      {node.kind === 'fco' && (
+                        <g transform={rotDeg ? `rotate(${rotDeg} ${node.x} ${node.y})` : undefined}>
+                          <line
+                            x1={node.x - 14}
+                            y1={node.y}
+                            x2={node.x - 5.5}
+                            y2={node.y}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <line
+                            x1={node.x + 5.5}
+                            y1={node.y}
+                            x2={node.x + 14}
+                            y2={node.y}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <line
+                            x1={node.x - 5.5}
+                            y1={node.y + 1.5}
+                            x2={node.x + 5.5}
+                            y2={node.y - 5.5}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <rect
+                            x={node.x - 3.5}
+                            y={node.y - 4.2}
+                            width="7"
+                            height="4"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.3"
+                          />
+                          <circle
+                            cx={node.x - 5.5}
+                            cy={node.y}
+                            r="1.8"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.2"
+                          />
+                          <circle
+                            cx={node.x + 5.5}
+                            cy={node.y}
+                            r="1.8"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.2"
+                          />
+                        </g>
+                      )}
+
+                      {node.kind === 'recloser' && (
+                        <g transform={rotDeg ? `rotate(${rotDeg} ${node.x} ${node.y})` : undefined}>
+                          <line
+                            x1={node.x - 14}
+                            y1={node.y}
+                            x2={node.x - 9}
+                            y2={node.y}
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <rect
+                            x={node.x - 9}
+                            y={node.y - 9}
+                            width="18"
+                            height="18"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <circle
+                            cx={node.x}
+                            cy={node.y}
+                            r="6.2"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.2"
+                          />
+                          <text
+                            x={node.x}
+                            y={node.y + 3.2}
+                            textAnchor="middle"
+                            fontSize="9"
+                            fontWeight="800"
+                            fill={color}
+                          >
+                            R
+                          </text>
+                          <line
+                            x1={node.x + 9}
+                            y1={node.y}
+                            x2={node.x + 14}
+                            y2={node.y}
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                        </g>
+                      )}
+
+                      {node.kind === 'ds' && (
+                        <g transform={rotDeg ? `rotate(${rotDeg} ${node.x} ${node.y})` : undefined}>
+                          <line
+                            x1={node.x - 14}
+                            y1={node.y}
+                            x2={node.x - 5.5}
+                            y2={node.y}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <line
+                            x1={node.x + 5.5}
+                            y1={node.y}
+                            x2={node.x + 14}
+                            y2={node.y}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <line
+                            x1={node.x + 5.5}
+                            y1={node.y - 4}
+                            x2={node.x + 5.5}
+                            y2={node.y + 4}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <line
+                            x1={node.x - 5.5}
+                            y1={node.y}
+                            x2={node.x + 4.8}
+                            y2={node.y - 6.8}
+                            stroke={color}
+                            strokeWidth="1.6"
+                          />
+                          <circle
+                            cx={node.x - 5.5}
+                            cy={node.y}
+                            r="1.9"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.2"
+                          />
+                        </g>
+                      )}
+
                       {/* PLN Callout Box / Circular Balon Tiang (Draggable) */}
-                      {(node.code || node.poleIndex || node.poleTotal) && (
+                      {showExternalCallout && (
                         <>
                           {calloutDist > 18 && (
                             <line
@@ -6116,10 +7222,11 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                                   }
                                   className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
                                 >
-                                  <option value="tiang-tm">Tiang TM</option>
-                                  <option value="tiang-tr">Tiang TR</option>
-                                  <option value="gardu-cantol">Gardu Cantol</option>
-                                  <option value="gardu-portal">Gardu Portal</option>
+                                  {Object.entries(NODE_KIND_LABELS).map(([k, lbl]) => (
+                                    <option key={k} value={k}>
+                                      {lbl}
+                                    </option>
+                                  ))}
                                 </select>
                               </div>
                               <div>
@@ -6143,7 +7250,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                               </div>
                               <div className="col-span-2">
                                 <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                                  Kode Tiang (TR3 / TM1)
+                                  {selectedNode.kind === 'bangunan' || selectedNode.kind === 'power-house'
+                                    ? 'Nama / Label Bangunan'
+                                    : 'Kode Tiang / Peralatan (TM1 / LBS / PMCB)'}
                                 </label>
                                 <input
                                   type="text"
@@ -6152,6 +7261,80 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
                                 />
                               </div>
+                              {(selectedNode.kind === 'bangunan' || selectedNode.kind === 'power-house') && (
+                                <>
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                      Lebar (px)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={20}
+                                      max={300}
+                                      value={selectedNode.width || (selectedNode.kind === 'power-house' ? 62 : 56)}
+                                      onChange={(e) =>
+                                        updateNode(selectedNode.id, {
+                                          width: Math.max(20, Math.min(300, Number(e.target.value) || 56)),
+                                        })
+                                      }
+                                      className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                      Tinggi (px)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={20}
+                                      max={300}
+                                      value={selectedNode.height || (selectedNode.kind === 'power-house' ? 40 : 36)}
+                                      onChange={(e) =>
+                                        updateNode(selectedNode.id, {
+                                          height: Math.max(20, Math.min(300, Number(e.target.value) || 36)),
+                                        })
+                                      }
+                                      className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                    />
+                                  </div>
+                                </>
+                              )}
+                              {selectedNode.kind !== 'tiang-tm' &&
+                                selectedNode.kind !== 'tiang-tr' &&
+                                selectedNode.kind !== 'gardu-cantol' &&
+                                selectedNode.kind !== 'gardu-portal' && (
+                                  <div className="col-span-2">
+                                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                      Rotasi Simbol ({selectedNode.rotationDeg || 0}°)
+                                    </label>
+                                    <div className="flex items-center gap-1.5">
+                                      <input
+                                        type="range"
+                                        min={0}
+                                        max={360}
+                                        step={15}
+                                        value={selectedNode.rotationDeg || 0}
+                                        onChange={(e) =>
+                                          updateNode(selectedNode.id, {
+                                            rotationDeg: Number(e.target.value) || 0,
+                                          })
+                                        }
+                                        className="flex-1 cursor-pointer"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateNode(selectedNode.id, {
+                                            rotationDeg: ((selectedNode.rotationDeg || 0) + 45) % 360,
+                                          })
+                                        }
+                                        className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold cursor-pointer"
+                                      >
+                                        +45°
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
                               <div>
                                 <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                                   No. Urut Tiang
@@ -6602,7 +7785,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           <div className="space-y-3">
                             <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
                               <h4 className="text-xs font-bold text-slate-900 dark:text-white">
-                                {selectedStay.kind === 'topang-tarik' ? 'Topang Tarik' : 'Topang Tekan'}
+                                {STAY_KIND_LABELS[selectedStay.kind]}
                               </h4>
                               <button
                                 type="button"
@@ -6627,6 +7810,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                                 >
                                   <option value="topang-tarik">Topang Tarik</option>
                                   <option value="topang-tekan">Topang Tekan</option>
+                                  <option value="kontramast">Kontramast</option>
                                 </select>
                               </div>
                               <div>
@@ -6972,14 +8156,24 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
                             Keterangan Gambar ({sortedLegend.length})
                           </span>
-                          <button
-                            type="button"
-                            onClick={addLegendItem}
-                            className="app-accent-btn px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
-                          >
-                            <Plus className="w-3 h-3" />
-                            Tambah
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={syncLegendFromDrawing}
+                              className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer shrink-0"
+                              title="Lengkapi Keterangan Gambar otomatis dari elemen yang ada di kanvas"
+                            >
+                              Sinkron
+                            </button>
+                            <button
+                              type="button"
+                              onClick={addLegendItem}
+                              className="app-accent-btn px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                            >
+                              <Plus className="w-3 h-3" />
+                              Tambah
+                            </button>
+                          </div>
                         </div>
                         <div className="space-y-2">
                           {sortedLegend.map((leg) => (
@@ -7216,10 +8410,11 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                                   }
                                   className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
                                 >
-                                  <option value="tiang-tm">Tiang TM</option>
-                                  <option value="tiang-tr">Tiang TR</option>
-                                  <option value="gardu-cantol">Gardu Cantol</option>
-                                  <option value="gardu-portal">Gardu Portal</option>
+                                  {Object.entries(NODE_KIND_LABELS).map(([k, lbl]) => (
+                                    <option key={k} value={k}>
+                                      {lbl}
+                                    </option>
+                                  ))}
                                 </select>
                               </td>
                               <td className="px-2 py-1.5">
@@ -7760,6 +8955,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                             >
                               <option value="topang-tarik">Topang Tarik</option>
                               <option value="topang-tekan">Topang Tekan</option>
+                              <option value="kontramast">Kontramast</option>
                             </select>
                             <select
                               value={stay.nodeId || ''}

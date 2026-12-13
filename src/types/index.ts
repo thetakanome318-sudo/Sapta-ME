@@ -518,11 +518,20 @@ export type AsbuiltNodeKind =
   | 'tiang-tm'
   | 'tiang-tr'
   | 'gardu-cantol'
-  | 'gardu-portal';
+  | 'gardu-portal'
+  | 'bangunan'
+  | 'power-house'
+  | 'cubicle-incoming'
+  | 'cubicle-outgoing'
+  | 'pmcb'
+  | 'lbs'
+  | 'fco'
+  | 'recloser'
+  | 'ds';
 
 export type AsbuiltLineKind = 'sutm' | 'sutr';
 
-export type AsbuiltStayKind = 'topang-tarik' | 'topang-tekan';
+export type AsbuiltStayKind = 'topang-tarik' | 'topang-tekan' | 'kontramast';
 
 export type AsbuiltLegendSymbol =
   | 'color-box'
@@ -532,8 +541,18 @@ export type AsbuiltLegendSymbol =
   | 'kabel-sutr'
   | 'gardu-cantol'
   | 'gardu-portal'
+  | 'bangunan'
+  | 'power-house'
+  | 'cubicle-incoming'
+  | 'cubicle-outgoing'
+  | 'pmcb'
+  | 'lbs'
+  | 'fco'
+  | 'recloser'
+  | 'ds'
   | 'topang-tarik'
   | 'topang-tekan'
+  | 'kontramast'
   | 'grounding';
 
 export type AsbuiltCalloutStyle = 'kotak' | 'balon';
@@ -573,6 +592,9 @@ export interface AsbuiltNode {
   workStatus: AsbuiltWorkStatus;
   x: number;
   y: number;
+  width?: number;
+  height?: number;
+  rotationDeg?: number;
   code: string;
   poleIndex?: string;
   poleTotal?: string;
