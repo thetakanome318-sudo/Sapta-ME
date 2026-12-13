@@ -62,6 +62,8 @@ import {
   upsertManpowerRecord,
   deleteManpowerRecord,
   subscribeLocationTags,
+  upsertLocationTag,
+  deleteLocationTag,
   subscribeOperationalPmItems,
   upsertOperationalPmItem,
   deleteOperationalPmItem,
@@ -1034,6 +1036,23 @@ export default function App() {
     });
     deleteAsbuiltDrawing(id).catch((err) =>
       console.error('Delete AsbuiltDrawing error:', err)
+    );
+  };
+
+  const handleUpsertLocationTag = (tag: LocationTag) => {
+    setLocationTags((prev) => {
+      const exists = prev.some((t) => t.id === tag.id);
+      return exists ? prev.map((t) => (t.id === tag.id ? tag : t)) : [tag, ...prev];
+    });
+    upsertLocationTag(tag).catch((err) =>
+      console.error('Upsert LocationTag error:', err)
+    );
+  };
+
+  const handleDeleteLocationTag = (id: string) => {
+    setLocationTags((prev) => prev.filter((t) => t.id !== id));
+    deleteLocationTag(id).catch((err) =>
+      console.error('Delete LocationTag error:', err)
     );
   };
 
@@ -2069,6 +2088,8 @@ export default function App() {
               currentUser={currentUser}
               onUpsertDrawing={handleUpsertAsbuiltDrawing}
               onDeleteDrawing={handleDeleteAsbuiltDrawing}
+              onUpsertLocationTag={handleUpsertLocationTag}
+              onDeleteLocationTag={handleDeleteLocationTag}
             />
           )}
 

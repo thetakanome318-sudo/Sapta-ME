@@ -35,6 +35,13 @@ import {
   SlidersHorizontal,
   Magnet,
   Ruler,
+  PanelLeft,
+  PanelRight,
+  ChevronDown,
+  FolderKanban,
+  PenTool,
+  Table2,
+  MapPin,
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import {
@@ -79,6 +86,8 @@ import {
   MapBridgeHandle,
   MapSearchResult,
 } from './AsbuiltMapCanvasBridge';
+import { AsbuiltJobsDirectory } from './AsbuiltJobsDirectory';
+import { upsertLocationTag, deleteLocationTag } from '../services/firestoreSync';
 import companyLogoPng from '../assets/images/logo_pt_sapta_manunggal_karya.png';
 
 interface AsbuiltDrawingViewProps {
@@ -88,6 +97,8 @@ interface AsbuiltDrawingViewProps {
   currentUser?: UserAccount | null;
   onUpsertDrawing: (sheet: AsbuiltDrawingSheet) => void;
   onDeleteDrawing: (id: string) => void;
+  onUpsertLocationTag?: (tag: LocationTag) => void;
+  onDeleteLocationTag?: (tagId: string) => void;
 }
 
 type ToolMode =
@@ -102,7 +113,8 @@ type ToolMode =
   | 'add-topang-tarik'
   | 'add-topang-tekan'
   | 'add-road'
-  | 'add-annotation';
+  | 'add-annotation'
+  | 'delete-item';
 
 type InspectorTab = 'selected' | 'nodes' | 'lines' | 'roads' | 'stays-text' | 'etiket' | 'legend';
 
@@ -347,7 +359,10 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   currentUser,
   onUpsertDrawing,
   onDeleteDrawing,
+  onUpsertLocationTag,
+  onDeleteLocationTag,
 }) => {
+  const [workspaceMode, setWorkspaceMode] = useState<'canvas' | 'directory'>('canvas');
   const [selectedSheetId, setSelectedSheetId] = useState<string>(() => drawings[0]?.id || '');
   const activeSheet = useMemo(() => {
     return drawings.find((d) => d.id === selectedSheetId) || drawings[0] || null;
@@ -356,7 +371,21 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   const [toolMode, setToolMode] = useState<ToolMode>('select');
   const [activeWorkStatus, setActiveWorkStatus] = useState<AsbuiltWorkStatus>('baru');
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity>(null);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('selected');
+  const [rightPaneTab, setRightPaneTab] = useState<'selected' | 'etiket' | 'legend'>('selected');
+  const [dataDrawerTab, setDataDrawerTab] = useState<'nodes' | 'lines' | 'roads' | 'stays-text'>('nodes');
+  const [showStencilPane, setShowStencilPane] = useState<boolean>(true);
+  const [showInspectorPane, setShowInspectorPane] = useState<boolean>(true);
+  const [showDataTableDrawer, setShowDataTableDrawer] = useState<boolean>(false);
+
+  const setInspectorTab = (tab: InspectorTab) => {
+    if (tab === 'selected' || tab === 'etiket' || tab === 'legend') {
+      setRightPaneTab(tab);
+      setShowInspectorPane(true);
+    } else {
+      setDataDrawerTab(tab);
+      setShowDataTableDrawer(true);
+    }
+  };
   const [zoomPercent, setZoomPercent] = useState<number>(100);
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [pendingLineStart, setPendingLineStart] = useState<{
@@ -386,7 +415,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     zoom: number;
   } | null>(null);
   const saveCameraTimerRef = useRef<number | null>(null);
-  const [showMapDrawer, setShowMapDrawer] = useState<boolean>(true);
+  const [showMapDrawer, setShowMapDrawer] = useState<boolean>(false);
   const [roadOnlyStyle, setRoadOnlyStyle] = useState<boolean>(false);
   const [mapSearchQuery, setMapSearchQuery] = useState<string>('');
   const [mapSearchResults, setMapSearchResults] = useState<MapSearchResult[]>([]);
@@ -410,6 +439,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
   // KML / KMZ Import Modal State
   const kmlInputRef = useRef<HTMLInputElement | null>(null);
+  const [kmlTargetSpbjId, setKmlTargetSpbjId] = useState<string>('');
   const [isParsingKml, setIsParsingKml] = useState<boolean>(false);
   const [kmlImportError, setKmlImportError] = useState<string | null>(null);
   const [kmlPreview, setKmlPreview] = useState<ParsedKmlPreview | null>(null);
@@ -432,13 +462,27 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   // Dragging state on SVG canvas
   const svgRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef<{
-    type: 'node' | 'annotation' | 'stay' | 'callout' | 'road-vertex';
+    type: 'node' | 'annotation' | 'stay' | 'callout' | 'road-vertex' | 'road-body';
     id: string;
     vertexIndex?: number;
     offsetX: number;
     offsetY: number;
+    startX?: number;
+    startY?: number;
+    basePoints?: AsbuiltRoadPoint[];
+    moved?: boolean;
     hasSnapshot: boolean;
   } | null>(null);
+
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    entity: Exclude<SelectedEntity, null>;
+    roadVertexIndex?: number;
+  } | null>(null);
+  const [confirmClearCategory, setConfirmClearCategory] = useState<
+    'nodes' | 'lines' | 'roads' | 'stays-text' | null
+  >(null);
 
   const flashNotice = (msg: string) => {
     setStatusMessage(msg);
@@ -885,9 +929,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             name: `Jalan Peta ${existingRoads.length + 1}`,
             points: compactPts.slice(0, 140),
             width: 24,
-            showCenterline: true,
+            showCenterline: false,
             color: '#CBD5E1',
-            borderColor: '#64748B',
+            borderColor: '#94A3B8',
             smoothCurve: true,
             opacity: 0.9,
           };
@@ -1405,9 +1449,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       name: `Jalan ${existingRoads.length + 1}`,
       points: pendingRoadPoints,
       width: 24,
-      showCenterline: true,
+      showCenterline: false,
       color: '#CBD5E1',
-      borderColor: '#64748B',
+      borderColor: '#94A3B8',
       smoothCurve: true,
       opacity: 0.9,
     };
@@ -1467,6 +1511,38 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         draggingRoadDraftRef.current = draft;
         setDraggingRoadDraft(draft);
       }
+      return;
+    }
+
+    if (drag.type === 'road-body' && drag.basePoints) {
+      const dx = Math.round(x - (drag.startX ?? x));
+      const dy = Math.round(y - (drag.startY ?? y));
+      if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+      drag.moved = true;
+      const cw = activeSheet.canvasWidth || 1000;
+      const ch = activeSheet.canvasHeight || 760;
+      const nextPts = drag.basePoints.map((pt) => {
+        const nx = Math.round(Math.max(12, Math.min(cw - 12, pt.x + dx)));
+        const ny = Math.round(Math.max(12, Math.min(ch - 12, pt.y + dy)));
+        const updatedGeo =
+          effectiveAnchor && effectiveAnchor.enabled
+            ? svgToLatLng(nx, ny, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch)
+            : null;
+        return {
+          ...pt,
+          x: nx,
+          y: ny,
+          ...(updatedGeo
+            ? {
+                lat: Number(updatedGeo.lat.toFixed(6)),
+                lng: Number(updatedGeo.lng.toFixed(6)),
+              }
+            : {}),
+        };
+      });
+      const draft = { roadId: drag.id, points: nextPts };
+      draggingRoadDraftRef.current = draft;
+      setDraggingRoadDraft(draft);
       return;
     }
 
@@ -1646,6 +1722,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     setSelectedSheetId(id);
     setSelectedEntity(null);
     setShowNewSheetModal(false);
+    setWorkspaceMode('canvas');
     setNewSheetTitle('');
     setNewSheetLocation('');
     setNewSheetSpbjId('');
@@ -1877,9 +1954,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         ...(n.lat !== undefined && n.lng !== undefined ? { lat: n.lat, lng: n.lng } : {}),
       })),
       width: 24,
-      showCenterline: true,
+      showCenterline: false,
       color: '#CBD5E1',
-      borderColor: '#64748B',
+      borderColor: '#94A3B8',
       smoothCurve: true,
       opacity: 0.9,
     };
@@ -1890,6 +1967,42 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     setSelectedEntity({ type: 'road', id: newRoad.id });
     setInspectorTab('selected');
     flashNotice('Garis abu-abu fleksibel dibuat mengikuti urutan jalur tiang');
+  };
+
+  const appendRoadEndPoint = (roadId: string) => {
+    if (!activeSheet) return;
+    const road = (activeSheet.roads || []).find((r) => r.id === roadId);
+    if (!road || road.points.length < 2) return;
+    const last = road.points[road.points.length - 1];
+    const prev = road.points[road.points.length - 2];
+    const dx = last.x - prev.x;
+    const dy = last.y - prev.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const step = 48;
+    const cw = activeSheet.canvasWidth || 1000;
+    const ch = activeSheet.canvasHeight || 760;
+    const nx = Math.round(Math.max(20, Math.min(cw - 20, last.x + (dx / len) * step)));
+    const ny = Math.round(Math.max(20, Math.min(ch - 20, last.y + (dy / len) * step)));
+    const geo =
+      effectiveAnchor && effectiveAnchor.enabled
+        ? svgToLatLng(nx, ny, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch)
+        : null;
+    updateRoad(roadId, {
+      points: [
+        ...road.points,
+        {
+          x: nx,
+          y: ny,
+          ...(geo
+            ? {
+                lat: Number(geo.lat.toFixed(6)),
+                lng: Number(geo.lng.toFixed(6)),
+              }
+            : {}),
+        },
+      ],
+    });
+    flashNotice('Titik ujung jalan baru ditambahkan — seret titik oranye di kanvas untuk mengarahkan');
   };
 
   const insertRoadPointAfter = (roadId: string, afterIdx: number) => {
@@ -1933,6 +2046,122 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     });
     flashNotice(`Titik jalan #${pointIdx + 1} dihapus`);
   };
+
+  const handleDeleteEntity = (entity: Exclude<SelectedEntity, null>) => {
+    setContextMenu(null);
+    if (entity.type === 'node') deleteNode(entity.id);
+    else if (entity.type === 'line') deleteLine(entity.id);
+    else if (entity.type === 'road') deleteRoad(entity.id);
+    else if (entity.type === 'stay') deleteStay(entity.id);
+    else if (entity.type === 'annotation') deleteAnnotation(entity.id);
+  };
+
+  const handleDuplicateEntity = (entity: Exclude<SelectedEntity, null>) => {
+    if (!activeSheet) return;
+    setContextMenu(null);
+    const cw = activeSheet.canvasWidth || 1000;
+    const ch = activeSheet.canvasHeight || 760;
+    const stamp = Date.now().toString().slice(-5);
+    if (entity.type === 'node') {
+      const src = activeSheet.nodes.find((n) => n.id === entity.id);
+      if (!src) return;
+      const nx = Math.min(cw - 24, src.x + 26);
+      const ny = Math.min(ch - 24, src.y + 26);
+      const geo =
+        effectiveAnchor && effectiveAnchor.enabled
+          ? svgToLatLng(nx, ny, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch)
+          : null;
+      const copy: AsbuiltNode = {
+        ...src,
+        id: `N-${stamp}`,
+        x: nx,
+        y: ny,
+        poleIndex: String(activeSheet.nodes.length + 1),
+        ...(geo ? { lat: Number(geo.lat.toFixed(6)), lng: Number(geo.lng.toFixed(6)) } : {}),
+      };
+      commitSheet({ ...activeSheet, nodes: [...activeSheet.nodes, copy] });
+      setSelectedEntity({ type: 'node', id: copy.id });
+      flashNotice(`${NODE_KIND_LABELS[src.kind]} diduplikat`);
+    } else if (entity.type === 'road') {
+      const src = (activeSheet.roads || []).find((r) => r.id === entity.id);
+      if (!src) return;
+      const copy: AsbuiltRoadPath = {
+        ...src,
+        id: `RD-${stamp}`,
+        name: src.name ? `${src.name} (Salinan)` : 'Jalan (Salinan)',
+        points: src.points.map((p) => {
+          const nx = Math.min(cw - 20, p.x + 24);
+          const ny = Math.min(ch - 20, p.y + 24);
+          const geo =
+            effectiveAnchor && effectiveAnchor.enabled
+              ? svgToLatLng(nx, ny, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch)
+              : null;
+          return {
+            ...p,
+            x: nx,
+            y: ny,
+            ...(geo ? { lat: Number(geo.lat.toFixed(6)), lng: Number(geo.lng.toFixed(6)) } : {}),
+          };
+        }),
+      };
+      commitSheet({ ...activeSheet, roads: [...(activeSheet.roads || []), copy] });
+      setSelectedEntity({ type: 'road', id: copy.id });
+      flashNotice('Garis jalan diduplikat');
+    } else if (entity.type === 'stay') {
+      const src = activeSheet.stays.find((s) => s.id === entity.id);
+      if (!src) return;
+      const copy: AsbuiltStay = {
+        ...src,
+        id: `S-${stamp}`,
+        nodeId: undefined,
+        x: Math.min(cw - 24, src.x + 24),
+        y: Math.min(ch - 24, src.y + 24),
+      };
+      commitSheet({ ...activeSheet, stays: [...activeSheet.stays, copy] });
+      setSelectedEntity({ type: 'stay', id: copy.id });
+      flashNotice('Topang diduplikat');
+    } else if (entity.type === 'annotation') {
+      const src = activeSheet.annotations.find((a) => a.id === entity.id);
+      if (!src) return;
+      const copy: AsbuiltAnnotation = {
+        ...src,
+        id: `A-${stamp}`,
+        x: Math.min(cw - 40, src.x + 24),
+        y: Math.min(ch - 24, src.y + 24),
+      };
+      commitSheet({ ...activeSheet, annotations: [...activeSheet.annotations, copy] });
+      setSelectedEntity({ type: 'annotation', id: copy.id });
+      flashNotice('Teks keterangan diduplikat');
+    }
+  };
+
+  useEffect(() => {
+    if (workspaceMode !== 'canvas') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === 'Escape') {
+        setContextMenu(null);
+        setPendingLineStart(null);
+        setPendingRoadPoints([]);
+        if (toolMode !== 'select') {
+          setToolMode('select');
+        } else {
+          setSelectedEntity(null);
+        }
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedEntity) {
+        e.preventDefault();
+        handleDeleteEntity(selectedEntity);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const applyCalloutStyleToAllNodes = (style: AsbuiltCalloutStyle) => {
     if (!activeSheet) return;
@@ -2013,17 +2242,18 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     if (kmlImportTargetMode === 'new-sheet' || !activeSheet) {
       const id = `ABD-${Date.now()}`;
       const title = kmlNewSheetTitle.trim() || 'As-Built Drawing KML';
+      const targetSpbj = kmlTargetSpbjId ? spbjList.find((s) => s.id === kmlTargetSpbjId) : undefined;
       const newSheet: AsbuiltDrawingSheet = {
         id,
         sheetTitle: title,
-        spbjId: activeSheet?.spbjId || spbjList[0]?.id,
-        spbjNumber: activeSheet?.spbjNumber || spbjList[0]?.spbjNumber,
+        spbjId: targetSpbj?.id || activeSheet?.spbjId || spbjList[0]?.id,
+        spbjNumber: targetSpbj?.spbjNumber || activeSheet?.spbjNumber || spbjList[0]?.spbjNumber,
         companyName: activeSheet?.companyName || 'PT. SAPTA MANUNGGAL KARYA',
         companyAddress: activeSheet?.companyAddress || 'Jl.Passo Indah Blok C1/15',
         companyCity: activeSheet?.companyCity || 'AMBON',
         showLogo: true,
         drawingTitle: title.toUpperCase(),
-        locationName: (activeSheet?.locationName || title).toUpperCase(),
+        locationName: (targetSpbj?.up3Name || activeSheet?.locationName || title).toUpperCase(),
         drawnBy: (currentUser?.name || 'TEKNISI LAPANGAN').toUpperCase(),
         checkedBy: '',
         approvedBy: '',
@@ -2048,8 +2278,10 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       setSelectedSheetId(id);
       setSelectedEntity(null);
       setKmlPreview(null);
+      setKmlTargetSpbjId('');
+      setWorkspaceMode('canvas');
       if (converted.mapAnchor?.showMap) {
-        setShowMapDrawer(true);
+        setShowMapDrawer(false);
       }
       flashNotice(
         `Berhasil impor ${converted.nodes.length} tiang, ${converted.lines.length} bentangan (${converted.totalMeters} m), dan ${converted.roads.length} garis jalan`
@@ -2079,8 +2311,10 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     }
     setSelectedEntity(null);
     setKmlPreview(null);
+    setKmlTargetSpbjId('');
+    setWorkspaceMode('canvas');
     if (converted.mapAnchor?.showMap) {
-      setShowMapDrawer(true);
+      setShowMapDrawer(false);
     }
     flashNotice(
       `Berhasil impor ${converted.nodes.length} tiang, ${converted.lines.length} bentangan, dan ${converted.roads.length} garis jalan`
@@ -2088,8 +2322,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   };
 
   // Export High-Fidelity CAD Landscape PDF
-  const handleDownloadPdf = async () => {
-    if (!activeSheet) return;
+  const handleDownloadPdf = async (sheetOverride?: AsbuiltDrawingSheet) => {
+    const targetSheet = sheetOverride || activeSheet;
+    if (!targetSheet) return;
     setIsExportingPdf(true);
     try {
       const doc = new jsPDF({
@@ -2124,11 +2359,11 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       const drawY0 = m + pad;
       const drawW = canvasBoxW - pad * 2;
       const drawH = frameH - pad * 2;
-      const scaleX = drawW / activeSheet.canvasWidth;
-      const scaleY = drawH / activeSheet.canvasHeight;
+      const scaleX = drawW / targetSheet.canvasWidth;
+      const scaleY = drawH / targetSheet.canvasHeight;
       const uniformScale = Math.min(scaleX, scaleY);
-      const offsetX = drawX0 + (drawW - activeSheet.canvasWidth * uniformScale) / 2;
-      const offsetY = drawY0 + (drawH - activeSheet.canvasHeight * uniformScale) / 2;
+      const offsetX = drawX0 + (drawW - targetSheet.canvasWidth * uniformScale) / 2;
+      const offsetY = drawY0 + (drawH - targetSheet.canvasHeight * uniformScale) / 2;
 
       const mapX = (sx: number) => offsetX + sx * uniformScale;
       const mapY = (sy: number) => offsetY + sy * uniformScale;
@@ -2172,11 +2407,11 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       // 1. North Compass in top-right of drawing canvas
       const compX = etiketX - 11;
       const compY = m + 13;
-      const northRad = ((activeSheet.northAngle || 0) * Math.PI) / 180;
+      const northRad = ((targetSheet.northAngle || 0) * Math.PI) / 180;
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8);
       doc.setTextColor(0, 0, 0);
-      doc.text(activeSheet.northLabel || 'U', compX, compY - 5.5, { align: 'center' });
+      doc.text(targetSheet.northLabel || 'U', compX, compY - 5.5, { align: 'center' });
       const rotPt = (dx: number, dy: number): [number, number] => [
         compX + dx * Math.cos(northRad) - dy * Math.sin(northRad),
         compY + dx * Math.sin(northRad) + dy * Math.cos(northRad),
@@ -2211,32 +2446,36 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         true
       );
 
-      // 1b. Flexible Gray Road Corridors (Bentangan Garis Jalan)
-      for (const road of activeSheet.roads || []) {
+      // 1b. Clean Solid Gray Road Corridors (Bentangan Garis Jalan)
+      for (const road of targetSheet.roads || []) {
         if (!road.points || road.points.length < 2) continue;
         const ptsToDraw =
           road.smoothCurve !== false && road.points.length >= 3
             ? sampleSmoothPolyline(road.points, 8)
             : road.points;
         const rWidthMm = Math.max(2.2, mapLen(road.width || 24));
-        const edgeRgb = hexToRgb(road.borderColor || '#64748B');
+        const hasBorder = road.borderColor !== 'none';
+        const edgeRgb = hexToRgb(road.borderColor || '#94A3B8');
         const fillRgb = hexToRgb(road.color || '#CBD5E1');
 
-        // Outer road edge stroke
-        doc.setDrawColor(edgeRgb[0], edgeRgb[1], edgeRgb[2]);
-        doc.setLineWidth(rWidthMm + 0.55);
         doc.setLineCap('round');
         doc.setLineJoin('round');
-        for (let i = 1; i < ptsToDraw.length; i++) {
-          doc.line(
-            mapX(ptsToDraw[i - 1].x),
-            mapY(ptsToDraw[i - 1].y),
-            mapX(ptsToDraw[i].x),
-            mapY(ptsToDraw[i].y)
-          );
+
+        // Subtle outer road edge stroke
+        if (hasBorder) {
+          doc.setDrawColor(edgeRgb[0], edgeRgb[1], edgeRgb[2]);
+          doc.setLineWidth(rWidthMm + 0.35);
+          for (let i = 1; i < ptsToDraw.length; i++) {
+            doc.line(
+              mapX(ptsToDraw[i - 1].x),
+              mapY(ptsToDraw[i - 1].y),
+              mapX(ptsToDraw[i].x),
+              mapY(ptsToDraw[i].y)
+            );
+          }
         }
 
-        // Inner gray road fill stroke
+        // Clean inner gray road fill stroke (no dashed centerline)
         doc.setDrawColor(fillRgb[0], fillRgb[1], fillRgb[2]);
         doc.setLineWidth(rWidthMm);
         for (let i = 1; i < ptsToDraw.length; i++) {
@@ -2247,36 +2486,11 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             mapY(ptsToDraw[i].y)
           );
         }
-
-        // Optional road centerline dash
-        if (road.showCenterline !== false) {
-          doc.setDrawColor(248, 250, 252);
-          doc.setLineWidth(0.28);
-          for (let i = 1; i < ptsToDraw.length; i++) {
-            const x1 = mapX(ptsToDraw[i - 1].x);
-            const y1 = mapY(ptsToDraw[i - 1].y);
-            const x2 = mapX(ptsToDraw[i].x);
-            const y2 = mapY(ptsToDraw[i].y);
-            const dx = x2 - x1;
-            const dy = y2 - y1;
-            const dist = Math.hypot(dx, dy);
-            if (dist > 0.2) {
-              const ux = dx / dist;
-              const uy = dy / dist;
-              let pos = 0;
-              while (pos < dist) {
-                const seg = Math.min(2.2, dist - pos);
-                doc.line(x1 + ux * pos, y1 + uy * pos, x1 + ux * (pos + seg), y1 + uy * (pos + seg));
-                pos += 3.8;
-              }
-            }
-          }
-        }
         doc.setLineCap('butt');
       }
 
       // 2. Lines (Cables SUTM & SUTR)
-      for (const line of activeSheet.lines) {
+      for (const line of targetSheet.lines) {
         const rgb = hexToRgb(WORK_STATUS_COLORS[line.workStatus]);
         const x1 = mapX(line.x1);
         const y1 = mapY(line.y1);
@@ -2330,7 +2544,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       }
 
       // 3. Stays (Topang Tarik & Topang Tekan)
-      for (const stay of activeSheet.stays) {
+      for (const stay of targetSheet.stays) {
         const rgb = hexToRgb(WORK_STATUS_COLORS[stay.workStatus]);
         const sx = mapX(stay.x);
         const sy = mapY(stay.y);
@@ -2341,26 +2555,48 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
         doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
         doc.setFillColor(rgb[0], rgb[1], rgb[2]);
-        doc.setLineWidth(stay.kind === 'topang-tekan' ? 0.55 : 0.28);
-        doc.line(sx, sy, ex, ey);
+        doc.setLineWidth(0.28);
 
-        // Arrowhead at end
-        const headLen = 2.0;
-        const a1 = rad + Math.PI * 0.82;
-        const a2 = rad - Math.PI * 0.82;
-        doc.triangle(
-          ex,
-          ey,
-          ex + Math.cos(a1) * headLen,
-          ey + Math.sin(a1) * headLen,
-          ex + Math.cos(a2) * headLen,
-          ey + Math.sin(a2) * headLen,
-          'F'
-        );
+        if (stay.kind === 'topang-tekan') {
+          const tipOffset = stay.nodeId ? 2.1 : 0;
+          const tx = sx + Math.cos(rad) * tipOffset;
+          const ty = sy + Math.sin(rad) * tipOffset;
+          const lsx = sx + Math.cos(rad) * (tipOffset + 1.2);
+          const lsy = sy + Math.sin(rad) * (tipOffset + 1.2);
+          doc.line(lsx, lsy, ex, ey);
+          const headLen = 2.0;
+          const revRad = rad + Math.PI;
+          const a1 = revRad + Math.PI * 0.82;
+          const a2 = revRad - Math.PI * 0.82;
+          doc.triangle(
+            tx,
+            ty,
+            tx + Math.cos(a1) * headLen,
+            ty + Math.sin(a1) * headLen,
+            tx + Math.cos(a2) * headLen,
+            ty + Math.sin(a2) * headLen,
+            'F'
+          );
+        } else {
+          doc.line(sx, sy, ex, ey);
+          // Arrowhead at end
+          const headLen = 2.0;
+          const a1 = rad + Math.PI * 0.82;
+          const a2 = rad - Math.PI * 0.82;
+          doc.triangle(
+            ex,
+            ey,
+            ex + Math.cos(a1) * headLen,
+            ey + Math.sin(a1) * headLen,
+            ex + Math.cos(a2) * headLen,
+            ey + Math.sin(a2) * headLen,
+            'F'
+          );
+        }
       }
 
       // 4. Nodes (Poles, Gardu, Grounding, Callouts / Balloons)
-      for (const node of activeSheet.nodes) {
+      for (const node of targetSheet.nodes) {
         const rgb = hexToRgb(WORK_STATUS_COLORS[node.workStatus]);
         const cx = mapX(node.x);
         const cy = mapY(node.y);
@@ -2409,21 +2645,26 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           drawHalfFilledCirclePdf(cx, cy, r, rgb);
         } else if (node.kind === 'gardu-cantol') {
           doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
-          doc.setFillColor(rgb[0], rgb[1], rgb[2]);
+          doc.setFillColor(255, 255, 255);
           doc.setLineWidth(0.28);
-          doc.circle(cx, cy - 0.8, 1.5, 'FD');
-          doc.triangle(cx, cy + 0.3, cx - 2.0, cy + 2.7, cx + 2.0, cy + 2.7, 'S');
+          doc.triangle(cx, cy - 2.6, cx - 1.6, cy - 0.5, cx + 1.6, cy - 0.5, 'FD');
+          doc.line(cx - 1.4, cy - 0.5, cx - 1.4, cy + 2.3);
+          doc.line(cx + 1.4, cy - 0.5, cx + 1.4, cy + 2.3);
+          doc.circle(cx, cy + 0.9, 1.2, 'FD');
         } else if (node.kind === 'gardu-portal') {
           doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
           doc.setFillColor(255, 255, 255);
           doc.setLineWidth(0.28);
-          doc.rect(cx - 2.2, cy - 2.2, 4.4, 4.4, 'FD');
-          doc.circle(cx, cy, 1.1, 'S');
+          doc.line(cx - 3.4, cy - 1.8, cx - 3.4, cy + 1.8);
+          doc.circle(cx - 2.45, cy, 0.75, 'FD');
+          doc.rect(cx - 1.4, cy - 1.4, 2.8, 2.8, 'FD');
+          doc.circle(cx + 2.45, cy, 0.75, 'FD');
+          doc.line(cx + 3.4, cy - 1.8, cx + 3.4, cy + 1.8);
         }
 
         // Callout (Circular Balon OR Rectangular Pill)
         if (node.code || node.poleIndex || node.poleTotal || node.balloonBottomText) {
-          const effectiveStyle = node.calloutStyle || activeSheet.defaultCalloutStyle || 'kotak';
+          const effectiveStyle = node.calloutStyle || targetSheet.defaultCalloutStyle || 'kotak';
           const boxCx = mapX(node.x + (node.calloutDx ?? (effectiveStyle === 'balon' ? 0 : 28)));
           const boxCy = mapY(node.y + (node.calloutDy ?? (effectiveStyle === 'balon' ? -35 : 0)));
 
@@ -2491,7 +2732,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       }
 
       // 5. Text Annotations
-      for (const ann of activeSheet.annotations) {
+      for (const ann of targetSheet.annotations) {
         const rgb = hexToRgb(ann.color || '#0F172A');
         doc.setFont('helvetica', ann.bold !== false ? 'bold' : 'normal');
         doc.setFontSize(Math.max(5.5, (ann.fontSize || 14) * 0.45));
@@ -2512,7 +2753,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       // Company Header Box (34mm tall)
       const compBoxH = 34;
       doc.rect(etiketX, ey, etiketW, compBoxH, 'S');
-      if (activeSheet.showLogo !== false) {
+      if (targetSheet.showLogo !== false) {
         const logoDataUrl = await loadImageDataUrl(companyLogoPng);
         if (logoDataUrl) {
           doc.addImage(logoDataUrl, 'PNG', etiketX + (etiketW - 22) / 2, ey + 2.5, 22, 16);
@@ -2521,31 +2762,31 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.5);
       doc.setTextColor(0, 0, 0);
-      doc.text(activeSheet.companyName || 'PT. SAPTA MANUNGGAL KARYA', etiketX + etiketW / 2, ey + 24.5, {
+      doc.text(targetSheet.companyName || 'PT. SAPTA MANUNGGAL KARYA', etiketX + etiketW / 2, ey + 24.5, {
         align: 'center',
         maxWidth: etiketW - 4,
       });
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.2);
-      doc.text(activeSheet.companyAddress || '', etiketX + etiketW / 2, ey + 28.5, {
+      doc.text(targetSheet.companyAddress || '', etiketX + etiketW / 2, ey + 28.5, {
         align: 'center',
         maxWidth: etiketW - 4,
       });
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.2);
-      doc.text(activeSheet.companyCity || '', etiketX + etiketW / 2, ey + 32.2, {
+      doc.text(targetSheet.companyCity || '', etiketX + etiketW / 2, ey + 32.2, {
         align: 'center',
       });
       ey += compBoxH;
 
       // Etiket Rows (JUDUL GAMBAR, LOKASI, DIGAMBAR OLEH, DIPERIKSA OLEH, DISETUJUI OLEH, TANGGAL)
       const fields: Array<{ label: string; value: string; h: number }> = [
-        { label: 'JUDUL GAMBAR', value: activeSheet.drawingTitle || '', h: 16 },
-        { label: 'LOKASI', value: activeSheet.locationName || '', h: 16 },
-        { label: 'DIGAMBAR OLEH', value: activeSheet.drawnBy || '', h: 16 },
-        { label: 'DIPERIKSA OLEH', value: activeSheet.checkedBy || '', h: 16 },
-        { label: 'DISETUJUI OLEH', value: activeSheet.approvedBy || '', h: 16 },
-        { label: 'TANGGAL', value: activeSheet.drawingDate || '', h: 12 },
+        { label: 'JUDUL GAMBAR', value: targetSheet.drawingTitle || '', h: 16 },
+        { label: 'LOKASI', value: targetSheet.locationName || '', h: 16 },
+        { label: 'DIGAMBAR OLEH', value: targetSheet.drawnBy || '', h: 16 },
+        { label: 'DIPERIKSA OLEH', value: targetSheet.checkedBy || '', h: 16 },
+        { label: 'DISETUJUI OLEH', value: targetSheet.approvedBy || '', h: 16 },
+        { label: 'TANGGAL', value: targetSheet.drawingDate || '', h: 12 },
       ];
 
       for (const f of fields) {
@@ -2575,7 +2816,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       doc.text('KETERANGAN GAMBAR', etiketX + etiketW / 2, ey + 4.5, { align: 'center' });
       doc.line(etiketX + 8, ey + 5.3, etiketX + etiketW - 8, ey + 5.3);
 
-      const sortedLegend = [...activeSheet.legendItems].sort((a, b) => a.order - b.order);
+      const sortedLegend = [...targetSheet.legendItems].sort((a, b) => a.order - b.order);
       const legTop = ey + 7.5;
       const legAvailH = Math.max(20, remH - 9);
       const rowStep = Math.min(5.2, legAvailH / Math.max(1, sortedLegend.length));
@@ -2607,15 +2848,19 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           doc.line(iconCx - 3, ry - 0.3, iconCx + 3, ry - 0.3);
         } else if (leg.symbolType === 'gardu-cantol') {
           doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
-          doc.setLineWidth(0.25);
-          doc.circle(iconCx, ry - 1.2, 0.9, 'S');
-          doc.triangle(iconCx, ry - 0.3, iconCx - 1.4, ry + 1.3, iconCx + 1.4, ry + 1.3, 'S');
+          doc.setLineWidth(0.24);
+          doc.triangle(iconCx, ry - 2.0, iconCx - 1.15, ry - 0.4, iconCx + 1.15, ry - 0.4, 'S');
+          doc.line(iconCx - 1.0, ry - 0.4, iconCx - 1.0, ry + 1.6);
+          doc.line(iconCx + 1.0, ry - 0.4, iconCx + 1.0, ry + 1.6);
+          doc.circle(iconCx, ry + 0.6, 0.85, 'S');
         } else if (leg.symbolType === 'gardu-portal') {
           doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
-          doc.setLineWidth(0.25);
-          doc.rect(iconCx - 1.4, ry - 1.5, 2.8, 2.4, 'S');
-          doc.circle(iconCx - 2.1, ry - 0.3, 0.5, 'S');
-          doc.circle(iconCx + 2.1, ry - 0.3, 0.5, 'S');
+          doc.setLineWidth(0.24);
+          doc.line(iconCx - 2.9, ry - 1.5, iconCx - 2.9, ry + 0.9);
+          doc.circle(iconCx - 2.1, ry - 0.3, 0.62, 'S');
+          doc.rect(iconCx - 1.2, ry - 1.4, 2.4, 2.2, 'S');
+          doc.circle(iconCx + 2.1, ry - 0.3, 0.62, 'S');
+          doc.line(iconCx + 2.9, ry - 1.5, iconCx + 2.9, ry + 0.9);
         } else if (leg.symbolType === 'topang-tarik') {
           doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
           doc.setFillColor(rgb[0], rgb[1], rgb[2]);
@@ -2626,10 +2871,10 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         } else if (leg.symbolType === 'topang-tekan') {
           doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
           doc.setFillColor(rgb[0], rgb[1], rgb[2]);
-          doc.setLineWidth(0.5);
-          doc.circle(iconCx - 2.1, ry - 0.3, 0.9, 'S');
-          doc.line(iconCx - 1.2, ry - 0.3, iconCx + 2.4, ry - 0.3);
-          doc.triangle(iconCx + 3.0, ry - 0.3, iconCx + 1.5, ry - 1.0, iconCx + 1.5, ry + 0.4, 'F');
+          doc.setLineWidth(0.25);
+          doc.line(iconCx - 3.0, ry - 0.3, iconCx - 0.1, ry - 0.3);
+          doc.triangle(iconCx + 1.2, ry - 0.3, iconCx - 0.2, ry - 1.0, iconCx - 0.2, ry + 0.4, 'F');
+          doc.circle(iconCx + 2.1, ry - 0.3, 0.9, 'S');
         } else {
           doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
           doc.setLineWidth(0.25);
@@ -2644,7 +2889,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         doc.text(leg.label, etiketX + 10.5, ry + 0.4, { maxWidth: etiketW - 12 });
       });
 
-      const cleanSlug = (activeSheet.sheetTitle || 'asbuilt_drawing')
+      const cleanSlug = (targetSheet.sheetTitle || 'asbuilt_drawing')
         .replace(/[^a-zA-Z0-9_-]+/g, '_')
         .replace(/^_+|_+$/g, '');
       await exportPdfCrossPlatform(doc, `${cleanSlug}.pdf`);
@@ -3010,34 +3255,36 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       case 'gardu-cantol':
         return (
           <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
-            <circle cx="13" cy="4.5" r="2.8" fill="none" stroke={color} strokeWidth="1.1" />
-            <polygon points="13,6.8 8.5,14 17.5,14" fill="none" stroke={color} strokeWidth="1.1" />
+            <polygon points="13,1.5 8.5,7.2 17.5,7.2" fill="none" stroke={color} strokeWidth="1.1" />
+            <line x1="9.2" y1="7.2" x2="9.2" y2="15" stroke={color} strokeWidth="1.1" />
+            <line x1="16.8" y1="7.2" x2="16.8" y2="15" stroke={color} strokeWidth="1.1" />
+            <circle cx="13" cy="11.2" r="3.2" fill="none" stroke={color} strokeWidth="1.1" />
           </svg>
         );
       case 'gardu-portal':
         return (
           <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
-            <line x1="6" y1="3" x2="6" y2="13" stroke={color} strokeWidth="1.1" />
-            <line x1="20" y1="3" x2="20" y2="13" stroke={color} strokeWidth="1.1" />
-            <rect x="8.5" y="4" width="9" height="8" fill="none" stroke={color} strokeWidth="1.1" />
-            <circle cx="4.5" cy="8" r="1.5" fill="none" stroke={color} strokeWidth="1" />
-            <circle cx="21.5" cy="8" r="1.5" fill="none" stroke={color} strokeWidth="1" />
+            <line x1="2.2" y1="3.5" x2="2.2" y2="12.5" stroke={color} strokeWidth="1.1" />
+            <circle cx="5.2" cy="8" r="2.2" fill="none" stroke={color} strokeWidth="1.1" />
+            <rect x="8.8" y="4.2" width="8.4" height="7.6" fill="none" stroke={color} strokeWidth="1.1" />
+            <circle cx="20.8" cy="8" r="2.2" fill="none" stroke={color} strokeWidth="1.1" />
+            <line x1="23.8" y1="3.5" x2="23.8" y2="12.5" stroke={color} strokeWidth="1.1" />
           </svg>
         );
       case 'topang-tarik':
         return (
           <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
             <circle cx="5" cy="8" r="2.8" fill="none" stroke={color} strokeWidth="1.1" />
-            <line x1="8" y1="8" x2="19" y2="8" stroke={color} strokeWidth="1.2" />
-            <polygon points="24,8 18,4.8 18,11.2" fill={color} />
+            <line x1="7.8" y1="8" x2="18.5" y2="8" stroke={color} strokeWidth="1.2" />
+            <polygon points="24,8 17.5,4.6 17.5,11.4" fill={color} />
           </svg>
         );
       case 'topang-tekan':
         return (
           <svg width="26" height="16" viewBox="0 0 26 16" className="shrink-0">
-            <circle cx="5" cy="8" r="2.8" fill="none" stroke={color} strokeWidth="1.1" />
-            <line x1="8" y1="8" x2="19" y2="8" stroke={color} strokeWidth="2.4" />
-            <polygon points="24,8 17.5,4.2 17.5,11.8" fill={color} />
+            <line x1="2" y1="8" x2="12.5" y2="8" stroke={color} strokeWidth="1.2" />
+            <polygon points="18.2,8 11.7,4.6 11.7,11.4" fill={color} />
+            <circle cx="21" cy="8" r="2.8" fill="none" stroke={color} strokeWidth="1.1" />
           </svg>
         );
       default:
@@ -3052,169 +3299,325 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     }
   };
 
-  if (!activeSheet) {
-    return (
-      <div className="space-y-6">
-        {kmlFileInput}
-        {kmlImportError && (
-          <div className="flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300">
-            <span>{kmlImportError}</span>
-            <button
-              type="button"
-              onClick={() => setKmlImportError(null)}
-              className="p-1 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+  const handleOpenDrawingFromDirectory = (
+    sheetId: string,
+    focusCoord?: { lat: number; lng: number; label?: string }
+  ) => {
+    setSelectedSheetId(sheetId);
+    setSelectedEntity(null);
+    setPendingLineStart(null);
+    setPendingRoadPoints([]);
+    setWorkspaceMode('canvas');
+    if (focusCoord) {
+      const target = drawings.find((d) => d.id === sheetId);
+      if (target) {
+        const baseAnchor: AsbuiltMapGeoAnchor = target.mapAnchor?.enabled
+          ? {
+              ...target.mapAnchor,
+              centerLat: focusCoord.lat,
+              centerLng: focusCoord.lng,
+              zoom: Math.max(target.mapAnchor.zoom || 17, 17),
+              showMap: true,
+            }
+          : {
+              enabled: true,
+              showMap: true,
+              centerLat: focusCoord.lat,
+              centerLng: focusCoord.lng,
+              zoom: 17,
+              mapTypeId: 'satellite',
+              mapOpacity: 0.85,
+            };
+        onUpsertDrawing({
+          ...target,
+          mapAnchor: baseAnchor,
+          updatedAt: new Date().toISOString().split('T')[0],
+        });
+        flashNotice(`Peta diarahkan ke titik tagging ${focusCoord.label || ''}`);
+      }
+    }
+  };
+
+  const handleCreateForSpbj = (spbj?: SpbjContract) => {
+    if (spbj) {
+      setNewSheetSpbjId(spbj.id);
+      setNewSheetTitle(spbj.projectName || '');
+      setNewSheetLocation(spbj.up3Name || '');
+    } else {
+      setNewSheetSpbjId('');
+      setNewSheetTitle('');
+      setNewSheetLocation('');
+    }
+    setShowNewSheetModal(true);
+  };
+
+  const handleImportKmlForSpbj = (spbj?: SpbjContract) => {
+    setKmlTargetSpbjId(spbj?.id || '');
+    kmlInputRef.current?.click();
+  };
+
+  const handleLinkDrawingToSpbj = (sheetId: string, spbjId: string) => {
+    const targetSheet = drawings.find((d) => d.id === sheetId);
+    const spbj = spbjList.find((s) => s.id === spbjId);
+    if (!targetSheet || !spbj) return;
+    onUpsertDrawing({
+      ...targetSheet,
+      spbjId: spbj.id,
+      spbjNumber: spbj.spbjNumber,
+      updatedAt: new Date().toISOString().split('T')[0],
+    });
+    flashNotice(`Sheet "${targetSheet.sheetTitle}" ditautkan ke SPBJ ${spbj.spbjNumber}`);
+  };
+
+  const handleUpsertTagSafe = (tag: LocationTag) => {
+    if (onUpsertLocationTag) {
+      onUpsertLocationTag(tag);
+    } else {
+      void upsertLocationTag(tag);
+    }
+    flashNotice(`Titik tagging "${tag.name}" disimpan`);
+  };
+
+  const handleDeleteTagSafe = (tagId: string) => {
+    if (onDeleteLocationTag) {
+      onDeleteLocationTag(tagId);
+    } else {
+      void deleteLocationTag(tagId);
+    }
+    flashNotice('Titik tagging dihapus');
+  };
+
+  const renderToolStencilSvg = (toolId: ToolMode) => {
+    const stColor = WORK_STATUS_COLORS[activeWorkStatus] || '#0284C7';
+    switch (toolId) {
+      case 'select':
+        return <MousePointer2 className="w-4 h-4 text-slate-700 dark:text-slate-200" />;
+      case 'delete-item':
+        return <Trash2 className="w-4 h-4 text-rose-600 dark:text-rose-400" />;
+      case 'pan-map':
+        return <Navigation className="w-4 h-4 text-sky-600 dark:text-sky-400" />;
+      case 'add-tiang-tm':
+        return (
+          <svg width="26" height="20" viewBox="0 0 26 20">
+            <circle cx="13" cy="10" r="6" fill={stColor} stroke={stColor} strokeWidth="1.5" />
+          </svg>
+        );
+      case 'add-tiang-tr':
+        return (
+          <svg width="26" height="20" viewBox="0 0 26 20">
+            <circle cx="13" cy="10" r="6" fill="#FFFFFF" stroke={stColor} strokeWidth="1.5" />
+            <path d="M 13 4 A 6 6 0 0 0 13 16 Z" fill={stColor} />
+            <line x1="13" y1="4" x2="13" y2="16" stroke={stColor} strokeWidth="1.2" />
+          </svg>
+        );
+      case 'add-gardu-cantol':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <polygon points="14,2 9,8.5 19,8.5" fill="#FFFFFF" stroke={stColor} strokeWidth="1.4" />
+            <line x1="9.6" y1="8.5" x2="9.6" y2="18.2" stroke={stColor} strokeWidth="1.4" />
+            <line x1="18.4" y1="8.5" x2="18.4" y2="18.2" stroke={stColor} strokeWidth="1.4" />
+            <circle cx="14" cy="13.4" r="3.6" fill="#FFFFFF" stroke={stColor} strokeWidth="1.4" />
+          </svg>
+        );
+      case 'add-gardu-portal':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <line x1="2.2" y1="4.5" x2="2.2" y2="15.5" stroke={stColor} strokeWidth="1.3" />
+            <circle cx="5.3" cy="10" r="2.4" fill="#FFFFFF" stroke={stColor} strokeWidth="1.3" />
+            <rect x="9.2" y="5.5" width="9.6" height="9" fill="#FFFFFF" stroke={stColor} strokeWidth="1.3" />
+            <circle cx="22.7" cy="10" r="2.4" fill="#FFFFFF" stroke={stColor} strokeWidth="1.3" />
+            <line x1="25.8" y1="4.5" x2="25.8" y2="15.5" stroke={stColor} strokeWidth="1.3" />
+          </svg>
+        );
+      case 'add-sutm':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <line
+              x1="2"
+              y1="10"
+              x2="26"
+              y2="10"
+              stroke={stColor}
+              strokeWidth="2.2"
+              strokeDasharray="7,3,2,3"
+            />
+          </svg>
+        );
+      case 'add-sutr':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <line x1="2" y1="10" x2="26" y2="10" stroke={stColor} strokeWidth="2.2" />
+          </svg>
+        );
+      case 'add-topang-tarik':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <circle cx="5" cy="10" r="3" fill="none" stroke={stColor} strokeWidth="1.4" />
+            <line x1="8" y1="10" x2="20" y2="10" stroke={stColor} strokeWidth="1.5" />
+            <polygon points="26,10 19,6.2 19,13.8" fill={stColor} />
+          </svg>
+        );
+      case 'add-topang-tekan':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <line x1="2" y1="10" x2="13.5" y2="10" stroke={stColor} strokeWidth="1.5" />
+            <polygon points="20,10 13,6.2 13,13.8" fill={stColor} />
+            <circle cx="23" cy="10" r="3" fill="none" stroke={stColor} strokeWidth="1.4" />
+          </svg>
+        );
+      case 'add-road':
+        return (
+          <svg width="28" height="20" viewBox="0 0 28 20">
+            <path d="M 3 15 Q 14 4 25 13" fill="none" stroke="#94A3B8" strokeWidth="8.5" strokeLinecap="round" />
+            <path d="M 3 15 Q 14 4 25 13" fill="none" stroke="#E2E8F0" strokeWidth="7" strokeLinecap="round" />
+          </svg>
+        );
+      case 'add-annotation':
+        return (
+          <span className="inline-flex items-center justify-center w-6 h-5 rounded border border-slate-300 dark:border-slate-600 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+            T
+          </span>
+        );
+    }
+  };
+
+  const newSheetModal = showNewSheetModal && (
+    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+      <form
+        onSubmit={handleCreateNewSheet}
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-md w-full p-5 space-y-4 shadow-2xl"
+      >
+        <div className="flex items-center justify-between">
+          <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+            Buat Sheet As-Built Drawing Baru
+          </h4>
+          <button
+            type="button"
+            onClick={() => setShowNewSheetModal(false)}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Nama Sheet / Judul Gambar
+            </label>
+            <input
+              type="text"
+              required
+              value={newSheetTitle}
+              onChange={(e) => setNewSheetTitle(e.target.value)}
+              placeholder="Contoh: Asbuilt Drawing Yonif TP Namlea"
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+            />
           </div>
-        )}
-        <div className="app-interactive-card bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-4">
-          <div className="w-14 h-14 mx-auto rounded-2xl app-accent-soft flex items-center justify-center">
-            <Compass className="w-7 h-7" />
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Lokasi Pekerjaan
+            </label>
+            <input
+              type="text"
+              value={newSheetLocation}
+              onChange={(e) => setNewSheetLocation(e.target.value)}
+              placeholder="Contoh: YONIF TP"
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+            />
           </div>
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-            Belum Ada Gambar As-Built Drawing
-          </h3>
-          <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-            Buat lembar As-Built Drawing jaringan distribusi baru atau impor langsung dari file koordinat KML / KMZ lengkap dengan bentangan garis jalan dan balon tiang.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setShowNewSheetModal(true)}
-              className="app-accent-btn px-5 py-2.5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Hubungkan SPBJ (Opsional)
+            </label>
+            <select
+              value={newSheetSpbjId}
+              onChange={(e) => setNewSheetSpbjId(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
             >
-              <Plus className="w-4 h-4" />
-              Buat Sheet As-Built Baru
-            </button>
-            <button
-              type="button"
-              onClick={() => kmlInputRef.current?.click()}
-              disabled={isParsingKml}
-              className="px-5 py-2.5 rounded-xl text-sm font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-            >
-              {isParsingKml ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Upload className="w-4 h-4" />
-              )}
-              {isParsingKml ? 'Membaca File...' : 'Impor File KML / KMZ'}
-            </button>
+              <option value="">-- Tidak terhubung SPBJ --</option>
+              {spbjList.map((spbj) => (
+                <option key={spbj.id} value={spbj.id}>
+                  {spbj.spbjNumber} — {spbj.up3Name}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onClick={() => setShowNewSheetModal(false)}
+            className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 cursor-pointer"
+          >
+            Batal
+          </button>
+          <button
+            type="submit"
+            className="app-accent-btn px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer"
+          >
+            Buat Sheet
+          </button>
+        </div>
+      </form>
+    </div>
+  );
 
-        {showNewSheetModal && (
-          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <form
-              onSubmit={handleCreateNewSheet}
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl"
-            >
-              <div className="flex items-center justify-between">
-                <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                  Buat Sheet As-Built Drawing Baru
-                </h4>
-                <button
-                  type="button"
-                  onClick={() => setShowNewSheetModal(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                    Nama Sheet / Judul Gambar
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newSheetTitle}
-                    onChange={(e) => setNewSheetTitle(e.target.value)}
-                    placeholder="Contoh: Asbuilt Drawing Yonif TP Namlea"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                    Lokasi Pekerjaan
-                  </label>
-                  <input
-                    type="text"
-                    value={newSheetLocation}
-                    onChange={(e) => setNewSheetLocation(e.target.value)}
-                    placeholder="Contoh: YONIF TP"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                    Hubungkan SPBJ (Opsional)
-                  </label>
-                  <select
-                    value={newSheetSpbjId}
-                    onChange={(e) => setNewSheetSpbjId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                  >
-                    <option value="">-- Tidak terhubung SPBJ --</option>
-                    {spbjList.map((spbj) => (
-                      <option key={spbj.id} value={spbj.id}>
-                        {spbj.spbjNumber} — {spbj.up3Name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowNewSheetModal(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="app-accent-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-                >
-                  Buat Sheet
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-        {kmlImportModal}
-      </div>
-    );
-  }
-
-  const sortedLegend = [...activeSheet.legendItems].sort((a, b) => a.order - b.order);
+  const sortedLegend = activeSheet
+    ? [...activeSheet.legendItems].sort((a, b) => a.order - b.order)
+    : [];
   const sheetView = displaySheet || activeSheet;
-  const isMapConnected = Boolean(activeSheet.mapAnchor?.enabled);
-  const isMapVisible = Boolean(activeSheet.mapAnchor?.enabled && activeSheet.mapAnchor?.showMap);
+  const isMapConnected = Boolean(activeSheet?.mapAnchor?.enabled);
+  const isMapVisible = Boolean(activeSheet?.mapAnchor?.enabled && activeSheet?.mapAnchor?.showMap);
 
-  const toolButtons: Array<{ id: ToolMode; label: string; icon: React.ReactNode }> = [
-    { id: 'select', label: 'Pilih / Geser', icon: <MousePointer2 className="w-3.5 h-3.5" /> },
-    ...(isMapVisible
-      ? [{ id: 'pan-map' as ToolMode, label: 'Geser Peta', icon: <Navigation className="w-3.5 h-3.5" /> }]
-      : []),
-    { id: 'add-tiang-tm', label: '+ Tiang TM', icon: <CircleDot className="w-3.5 h-3.5" /> },
-    { id: 'add-tiang-tr', label: '+ Tiang TR', icon: <CircleDot className="w-3.5 h-3.5" /> },
-    { id: 'add-gardu-cantol', label: '+ Gardu Cantol', icon: <Sparkles className="w-3.5 h-3.5" /> },
-    { id: 'add-gardu-portal', label: '+ Gardu Portal', icon: <Building2 className="w-3.5 h-3.5" /> },
-    { id: 'add-sutm', label: '+ Kabel SUTM', icon: <GitCommitHorizontal className="w-3.5 h-3.5" /> },
-    { id: 'add-sutr', label: '+ Kabel SUTR', icon: <GitCommitHorizontal className="w-3.5 h-3.5" /> },
-    { id: 'add-topang-tarik', label: '+ Topang Tarik', icon: <Move className="w-3.5 h-3.5" /> },
-    { id: 'add-topang-tekan', label: '+ Topang Tekan', icon: <Move className="w-3.5 h-3.5" /> },
-    { id: 'add-road', label: '+ Garis Jalan', icon: <Route className="w-3.5 h-3.5" /> },
-    { id: 'add-annotation', label: '+ Teks Label', icon: <Type className="w-3.5 h-3.5" /> },
+  const stencilGroups: Array<{
+    title: string;
+    items: Array<{ id: ToolMode; label: string; hint: string }>;
+  }> = [
+    {
+      title: 'Navigasi & Hapus',
+      items: [
+        { id: 'select', label: 'Pilih / Edit', hint: 'Klik, seret, atau klik-kanan tiang, kabel, jalan, topang & label untuk edit/hapus.' },
+        { id: 'delete-item', label: 'Hapus Item', hint: 'Klik tiang, kabel, garis jalan, topang, atau label di kanvas untuk langsung menghapusnya.' },
+        ...(isMapVisible
+          ? [{ id: 'pan-map' as ToolMode, label: 'Geser Peta', hint: 'Seret atau zoom peta dasar di bawah kanvas.' }]
+          : []),
+      ],
+    },
+    {
+      title: 'Tiang & Gardu',
+      items: [
+        { id: 'add-tiang-tm', label: 'Tiang TM', hint: 'Klik di kanvas untuk menempatkan Tiang TM.' },
+        { id: 'add-tiang-tr', label: 'Tiang TR', hint: 'Klik di kanvas untuk menempatkan Tiang TR.' },
+        { id: 'add-gardu-cantol', label: 'Gardu Cantol', hint: 'Klik di kanvas untuk menempatkan Gardu Cantol.' },
+        { id: 'add-gardu-portal', label: 'Gardu Portal', hint: 'Klik di kanvas untuk menempatkan Gardu Portal.' },
+      ],
+    },
+    {
+      title: 'Kabel & Topang',
+      items: [
+        { id: 'add-sutm', label: 'Kabel SUTM', hint: 'Klik tiang awal lalu klik tiang tujuan.' },
+        { id: 'add-sutr', label: 'Kabel SUTR', hint: 'Klik tiang awal lalu klik tiang tujuan.' },
+        { id: 'add-topang-tarik', label: 'Topang Tarik', hint: 'Klik pada tiang atau kanvas untuk pasang Topang Tarik.' },
+        { id: 'add-topang-tekan', label: 'Topang Tekan', hint: 'Klik pada tiang atau kanvas untuk pasang Topang Tekan.' },
+      ],
+    },
+    {
+      title: 'Jalan & Anotasi',
+      items: [
+        { id: 'add-road', label: 'Garis Jalan', hint: 'Klik beberapa titik jalur jalan lalu tekan Selesai.' },
+        { id: 'add-annotation', label: 'Teks Label', hint: 'Klik posisi kanvas untuk menambahkan label teks.' },
+      ],
+    },
   ];
 
+  const activeStencilHint =
+    stencilGroups.flatMap((g) => g.items).find((item) => item.id === toolMode)?.hint || '';
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {kmlFileInput}
       {kmlImportError && (
-        <div className="flex items-center justify-between gap-2 px-4 py-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300">
+        <div className="flex items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300">
           <span>{kmlImportError}</span>
           <button
             type="button"
@@ -3225,168 +3628,430 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           </button>
         </div>
       )}
-      {/* Top Sheet Header & Action Bar */}
-      <div className="app-interactive-card bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+
+      {/* VISIO TOP COMMAND BAR & WORKSPACE SWITCHER */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
+        {/* Row 1: Mode Switcher + Sheet Picker + File Actions */}
+        <div className="px-3 py-2 bg-slate-50/80 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-            <select
-              value={activeSheet.id}
-              onChange={(e) => {
-                setSelectedSheetId(e.target.value);
-                setSelectedEntity(null);
-                setPendingLineStart(null);
-                setPendingRoadPoints([]);
-              }}
-              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold text-slate-900 dark:text-white max-w-xs sm:max-w-md truncate"
-              aria-label="Pilih Sheet As-Built Drawing"
-            >
-              {drawings.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.sheetTitle} ({d.locationName || 'Tanpa Lokasi'})
-                </option>
-              ))}
-            </select>
-
-            <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {activeSheet.nodes.length} Tiang · {activeSheet.lines.length} Kabel ·{' '}
-              {(activeSheet.roads || []).length} Jalan · {activeSheet.stays.length} Topang ·{' '}
-              {activeSheet.annotations.length} Label
-              {activeSheet.spbjNumber ? ` · SPBJ ${activeSheet.spbjNumber}` : ''}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {!isMapConnected ? (
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/75 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0">
               <button
                 type="button"
-                onClick={handleConnectMap}
-                className="px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                onClick={() => setWorkspaceMode('canvas')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  workspaceMode === 'canvas'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
               >
-                <MapIcon className="w-3.5 h-3.5" />
-                Hubungkan Peta
+                <PenTool className="w-3.5 h-3.5 text-sky-600" />
+                <span>Kanvas Gambar (Visio)</span>
               </button>
-            ) : (
+              <button
+                type="button"
+                onClick={() => setWorkspaceMode('directory')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  workspaceMode === 'directory'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <FolderKanban className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Daftar Pekerjaan &amp; Tagging ({spbjList.length})</span>
+              </button>
+            </div>
+
+            {workspaceMode === 'canvas' && activeSheet && (
               <>
-                <button
-                  type="button"
-                  onClick={() => handleToggleShowMap(!isMapVisible)}
-                  className={`px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-                    isMapVisible
-                      ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 hover:bg-amber-100'
-                      : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100'
-                  }`}
+                <div className="hidden sm:block w-px h-5 bg-slate-200 dark:bg-slate-700" />
+                <select
+                  value={activeSheet.id}
+                  onChange={(e) => {
+                    setSelectedSheetId(e.target.value);
+                    setSelectedEntity(null);
+                    setPendingLineStart(null);
+                    setPendingRoadPoints([]);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white max-w-[240px] sm:max-w-xs truncate"
+                  aria-label="Pilih Sheet As-Built Drawing"
                 >
-                  {isMapVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  {isMapVisible ? 'Hilangkan Peta (Sisa Garis Jalan)' : 'Tampilkan Peta'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowMapDrawer((s) => !s)}
-                  className={`px-2.5 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                    showMapDrawer
-                      ? 'app-accent-soft border-sky-300 dark:border-sky-700'
-                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                  }`}
-                  title="Buka / Tutup Panel Pengaturan Peta"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  Panel Peta
-                </button>
+                  {drawings.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.sheetTitle} ({d.locationName || 'Tanpa Lokasi'})
+                    </option>
+                  ))}
+                </select>
+                {activeSheet.spbjNumber && (
+                  <span className="hidden xl:inline-block font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                    SPBJ {activeSheet.spbjNumber}
+                  </span>
+                )}
               </>
             )}
+          </div>
 
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => kmlInputRef.current?.click()}
+              onClick={() => handleImportKmlForSpbj(undefined)}
               disabled={isParsingKml}
-              className="px-3 py-2 rounded-xl text-xs font-semibold border border-sky-200 dark:border-sky-800/70 bg-sky-50/70 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
             >
               {isParsingKml ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Upload className="w-3.5 h-3.5" />
+                <Upload className="w-3.5 h-3.5 text-sky-600" />
               )}
-              {isParsingKml ? 'Membaca KML/KMZ...' : 'Impor KML / KMZ'}
+              <span>{isParsingKml ? 'Membaca KML...' : 'Impor KML/KMZ'}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setShowNewSheetModal(true)}
-              className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              onClick={() => handleCreateForSpbj(undefined)}
+              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
-              Sheet Baru
+              <span>Sheet Baru</span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleDuplicateSheet}
-              className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              Duplikat
-            </button>
+            {workspaceMode === 'canvas' && activeSheet && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleDuplicateSheet}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Duplikat</span>
+                </button>
 
-            {confirmDeleteSheetId === activeSheet.id ? (
-              <div className="flex items-center gap-1 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-xl px-2 py-1">
-                <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                  Hapus sheet?
-                </span>
+                {confirmDeleteSheetId === activeSheet.id ? (
+                  <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg px-2 py-1">
+                    <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                      Hapus?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteCurrentSheet(activeSheet.id)}
+                      className="p-0.5 text-rose-600 hover:bg-rose-100 rounded cursor-pointer"
+                      title="Konfirmasi Hapus Sheet"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteSheetId(null)}
+                      className="p-0.5 text-slate-500 hover:bg-slate-200 rounded cursor-pointer"
+                      title="Batal"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteSheetId(activeSheet.id)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                    title="Hapus Sheet Aktif"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Hapus</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => handleDeleteCurrentSheet(activeSheet.id)}
-                  className="p-1 text-rose-600 hover:bg-rose-100 rounded-lg cursor-pointer"
-                  title="Konfirmasi Hapus Sheet"
+                  onClick={() => void handleDownloadPdf()}
+                  disabled={isExportingPdf}
+                  className="app-accent-btn px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
                 >
-                  <Check className="w-3.5 h-3.5" />
+                  {isExportingPdf ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isExportingPdf ? 'Mengekspor...' : 'Download PDF'}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteSheetId(null)}
-                  className="p-1 text-slate-500 hover:bg-slate-200 rounded-lg cursor-pointer"
-                  title="Batal"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteSheetId(activeSheet.id)}
-                className="px-3 py-2 rounded-xl text-xs font-semibold border border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Hapus Sheet
-              </button>
+              </>
             )}
-
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              disabled={isExportingPdf}
-              className="app-accent-btn px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
-            >
-              {isExportingPdf ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              {isExportingPdf ? 'Membuat PDF...' : 'Download PDF'}
-            </button>
           </div>
         </div>
 
-        {/* Interactive Map Connection Bar */}
-        {isMapConnected && showMapDrawer && effectiveAnchor && (
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2.5 text-xs">
+        {/* Row 2: Compact Visio Ribbon Strip (Only in Canvas mode when a sheet is active) */}
+        {workspaceMode === 'canvas' && activeSheet && (
+          <div className="px-3 py-1.5 flex flex-wrap items-center gap-2 text-[11px] bg-white dark:bg-slate-900">
+            {/* Group 1: Peta */}
+            <div className="flex items-center gap-1.5">
+              {!isMapConnected ? (
+                <button
+                  type="button"
+                  onClick={handleConnectMap}
+                  className="px-2.5 py-1 rounded-md font-semibold border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <MapIcon className="w-3.5 h-3.5" />
+                  <span>Hubungkan Peta</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleShowMap(!isMapVisible)}
+                    className={`px-2.5 py-1 rounded-md font-semibold border inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                      isMapVisible
+                        ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                        : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    {isMapVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{isMapVisible ? 'Sembunyikan Peta' : 'Tampilkan Peta'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowMapDrawer((s) => !s)}
+                    className={`px-2.5 py-1 rounded-md font-semibold border inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                      showMapDrawer
+                        ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-300 dark:border-sky-700 text-sky-700 dark:text-sky-300'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                    title="Buka Pengaturan Peta, Cari Lokasi & Lompat ke Tagging"
+                  >
+                    <SlidersHorizontal className="w-3 h-3" />
+                    <span>Atur Peta</span>
+                    <ChevronDown
+                      className={`w-3 h-3 transition-transform ${showMapDrawer ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                </>
+              )}
+            </div>
+
+            <div className="hidden sm:block w-px h-5 bg-slate-200 dark:bg-slate-700" />
+
+            {/* Group 2: Gaya Label & Status Pekerjaan */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <span className="px-1.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                  Label:
+                </span>
+                {(['kotak', 'balon'] as AsbuiltCalloutStyle[]).map((style) => {
+                  const isActive = (activeSheet.defaultCalloutStyle || 'kotak') === style;
+                  return (
+                    <button
+                      key={style}
+                      type="button"
+                      onClick={() => applyCalloutStyleToAllNodes(style)}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold capitalize cursor-pointer ${
+                        isActive
+                          ? 'bg-white dark:bg-slate-900 shadow-xs text-slate-900 dark:text-white'
+                          : 'text-slate-500 dark:text-slate-400 hover:text-slate-900'
+                      }`}
+                    >
+                      {style}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <span className="px-1.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                  Status:
+                </span>
+                {(['baru', 'rehab', 'bongkar', 'existing'] as AsbuiltWorkStatus[]).map((st) => {
+                  const active = activeWorkStatus === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setActiveWorkStatus(st)}
+                      title={WORK_STATUS_LABELS[st]}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-1 capitalize cursor-pointer ${
+                        active
+                          ? 'bg-white dark:bg-slate-900 shadow-xs text-slate-900 dark:text-white'
+                          : 'text-slate-500 dark:text-slate-400 hover:text-slate-900'
+                      }`}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-xs border border-black/30 shrink-0"
+                        style={{ backgroundColor: WORK_STATUS_COLORS[st] }}
+                      />
+                      <span>{st}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="hidden md:block w-px h-5 bg-slate-200 dark:bg-slate-700" />
+
+            {/* Group 3: Penyelarasan & Kalkulasi CAD */}
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAutoSnapToRoad((v) => !v);
+                  flashNotice(
+                    !autoSnapToRoad
+                      ? 'Auto-Snap Jalan aktif: tiang otomatis menempel ke garis jalan'
+                      : 'Auto-Snap Jalan dimatikan'
+                  );
+                }}
+                className={`px-2 py-1 rounded-md text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer border ${
+                  autoSnapToRoad
+                    ? 'bg-sky-600 border-sky-600 text-white'
+                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Magnet className="w-3 h-3" />
+                <span>Snap: {autoSnapToRoad ? 'On' : 'Off'}</span>
+              </button>
+              <select
+                value={snapOffsetPx}
+                onChange={(e) => setSnapOffsetPx(Number(e.target.value))}
+                title="Posisi penyelarasan tiang terhadap garis jalan"
+                className="px-1.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-semibold cursor-pointer"
+              >
+                <option value={0}>Tepat Garis</option>
+                <option value={-10}>Bahu Kiri</option>
+                <option value={10}>Bahu Kanan</option>
+              </select>
+              <button
+                type="button"
+                onClick={handleSnapAllPolesToRoads}
+                className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
+                title="Selaraskan semua koordinat tiang ke garis jalan terdekat"
+              >
+                Selaraskan Tiang
+              </button>
+              {isMapConnected && (
+                <button
+                  type="button"
+                  onClick={() => void handleComputeRoadFromPolesRoute()}
+                  disabled={isComputingRoadRoute}
+                  className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  title="Tarik garis jalan abu-abu otomatis mengikuti jalan peta"
+                >
+                  {isComputingRoadRoute ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Route className="w-3 h-3 text-slate-500" />
+                  )}
+                  <span>Jalan Peta</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleRecalculateAllLineSpans}
+                className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                title="Hitung otomatis jarak antar tiang (meter)"
+              >
+                <Ruler className="w-3 h-3 text-emerald-600" />
+                <span>Jarak (m)</span>
+              </button>
+            </div>
+
+            {/* Group 4: Visio Panels & History (Right aligned) */}
+            <div className="flex items-center gap-1 ml-auto">
+              <button
+                type="button"
+                onClick={() => setShowStencilPane((s) => !s)}
+                className={`px-2 py-1 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                  showStencilPane
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+                title="Tampilkan / Sembunyikan Panel Shapes (Kiri)"
+              >
+                <PanelLeft className="w-3 h-3" />
+                <span className="hidden xl:inline">Shapes</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowInspectorPane((s) => !s)}
+                className={`px-2 py-1 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                  showInspectorPane
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+                title="Tampilkan / Sembunyikan Panel Properti (Kanan)"
+              >
+                <PanelRight className="w-3 h-3" />
+                <span className="hidden xl:inline">Properti</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDataTableDrawer((s) => !s)}
+                className={`px-2 py-1 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                  showDataTableDrawer
+                    ? 'bg-sky-600 text-white border-sky-600'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+                title="Buka / Tutup Tabel Data Elemen (Tiang, Kabel, Jalan)"
+              >
+                <Table2 className="w-3 h-3" />
+                <span className="hidden xl:inline">Tabel Data</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0}
+                className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
+                title="Undo Perubahan Terakhir"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              {confirmClearCanvas ? (
+                <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800">
+                  <span className="text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                    Kosongkan?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      commitSheet({
+                        ...activeSheet,
+                        nodes: [],
+                        lines: [],
+                        roads: [],
+                        stays: [],
+                        annotations: [],
+                      });
+                      setSelectedEntity(null);
+                      setConfirmClearCanvas(false);
+                      flashNotice('Semua item gambar di kanvas dikosongkan');
+                    }}
+                    className="p-0.5 text-rose-600 cursor-pointer"
+                  >
+                    <Check className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearCanvas(false)}
+                    className="p-0.5 text-slate-500 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearCanvas(true)}
+                  className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 hover:bg-rose-50 cursor-pointer"
+                  title="Kosongkan Kanvas"
+                >
+                  <Eraser className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Collapsible Map Settings Tray (Only opens when user clicks "Atur Peta") */}
+        {workspaceMode === 'canvas' && activeSheet && isMapConnected && showMapDrawer && effectiveAnchor && (
+          <div className="px-3 py-2.5 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800 space-y-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold text-[11px]">
-                  <MapIcon className="w-3.5 h-3.5" />
-                  {isMapVisible ? 'Peta Aktif Di Bawah Kanvas' : 'Peta Disembunyikan (Sisa Garis Jalan)'}
-                </span>
-                <span className="font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300">
-                  {effectiveAnchor.centerLat.toFixed(5)}, {effectiveAnchor.centerLng.toFixed(5)} · Zoom{' '}
+                <span className="font-mono tabular-nums text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                  Koordinat Peta: {effectiveAnchor.centerLat.toFixed(5)}, {effectiveAnchor.centerLng.toFixed(5)} · Zoom{' '}
                   {effectiveAnchor.zoom.toFixed(1)}
                 </span>
                 {!HAS_ASBUILT_GOOGLE_MAPS_KEY && (
@@ -3398,7 +4063,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 {(['satellite', 'hybrid', 'roadmap'] as const).map((mt) => {
-                  const isMt = (activeSheet.mapAnchor?.mapTypeId || 'satellite') === mt && !(mt === 'roadmap' && roadOnlyStyle);
+                  const isMt =
+                    (activeSheet.mapAnchor?.mapTypeId || 'satellite') === mt &&
+                    !(mt === 'roadmap' && roadOnlyStyle);
                   return (
                     <button
                       key={mt}
@@ -3407,7 +4074,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         setRoadOnlyStyle(false);
                         handleUpdateMapProps({ mapTypeId: mt, showMap: true });
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
                         isMt
                           ? 'app-accent-btn border-transparent'
                           : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -3423,7 +4090,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                     setRoadOnlyStyle(true);
                     handleUpdateMapProps({ mapTypeId: 'roadmap', showMap: true });
                   }}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
                     activeSheet.mapAnchor?.mapTypeId === 'roadmap' && roadOnlyStyle
                       ? 'app-accent-btn border-transparent'
                       : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -3453,20 +4120,20 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5 flex-1">
-                <form onSubmit={handleMapSearch} className="flex items-center gap-1 flex-1 min-w-[210px] max-w-sm">
+                <form onSubmit={handleMapSearch} className="flex items-center gap-1 flex-1 min-w-[200px] max-w-xs">
                   <input
                     type="text"
                     value={mapSearchQuery}
                     onChange={(e) => setMapSearchQuery(e.target.value)}
                     placeholder="Cari desa, jalan, atau lat, lng..."
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    className="w-full px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                   />
                   <button
                     type="submit"
                     disabled={isSearchingMap}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-60"
+                    className="px-2.5 py-1 rounded-md bg-slate-800 dark:bg-slate-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-60"
                   >
-                    {isSearchingMap ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                    {isSearchingMap ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3" />}
                     Cari
                   </button>
                 </form>
@@ -3482,7 +4149,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                       }
                       e.target.value = '';
                     }}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold max-w-[190px]"
+                    className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold max-w-[190px]"
                   >
                     <option value="">Lompat ke Titik Tagging...</option>
                     {locationTags.map((t) => (
@@ -3499,12 +4166,12 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                     value={mapCoordInput}
                     onChange={(e) => setMapCoordInput(e.target.value)}
                     placeholder="Lat, Lng manual"
-                    className="w-32 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                    className="w-32 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
                   />
                   <button
                     type="button"
                     onClick={handleJumpCoordInput}
-                    className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+                    className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
                   >
                     Lompat
                   </button>
@@ -3513,10 +4180,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 <button
                   type="button"
                   onClick={handleUseMyGps}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-1 cursor-pointer"
-                  title="Arahkan ke Lokasi GPS Saya"
+                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-1 cursor-pointer"
                 >
-                  <LocateFixed className="w-3.5 h-3.5 text-sky-600" />
+                  <LocateFixed className="w-3 h-3 text-sky-600" />
                   GPS Saya
                 </button>
               </div>
@@ -3525,30 +4191,14 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 <button
                   type="button"
                   onClick={handleAnchorCanvasToMap}
-                  className="px-2.5 py-1.5 rounded-lg border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300 text-[11px] font-bold cursor-pointer"
-                  title="Ikat posisi semua tiang & garis jalan pada kanvas ke koordinat peta saat ini"
+                  className="px-2.5 py-1 rounded-md border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300 text-[11px] font-semibold cursor-pointer"
                 >
-                  Tancapkan Gambar ke Posisi Peta Ini
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleComputeRoadFromPolesRoute()}
-                  disabled={isComputingRoadRoute}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                  title="Tarik garis abu-abu fleksibel otomatis mengikuti jalur jalan raya peta"
-                >
-                  {isComputingRoadRoute ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Route className="w-3.5 h-3.5" />
-                  )}
-                  Garis Abu-Abu Ikuti Jalan Peta
+                  Tancapkan Gambar ke Peta
                 </button>
                 <button
                   type="button"
                   onClick={handleDisconnectMap}
-                  className="px-2 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 text-[11px] font-semibold cursor-pointer"
-                  title="Putuskan hubungan peta dari sheet ini"
+                  className="px-2.5 py-1 rounded-md border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 text-[11px] font-semibold cursor-pointer"
                 >
                   Putus Peta
                 </button>
@@ -3572,7 +4222,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                       setMapSearchResults([]);
                       flashNotice(`Peta diarahkan ke ${res.name}`);
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-50 cursor-pointer"
+                    className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-50 cursor-pointer"
                   >
                     {res.name}
                     {res.address ? ` — ${res.address.slice(0, 32)}` : ''}
@@ -3582,384 +4232,435 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             )}
           </div>
         )}
-
-        {/* Interactive CAD Tool Palette & Work Status Brush */}
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {toolButtons.map((tool) => {
-              const active = toolMode === tool.id;
-              return (
-                <button
-                  key={tool.id}
-                  type="button"
-                  onClick={() => {
-                    setToolMode(tool.id);
-                    setPendingLineStart(null);
-                    if (tool.id !== 'add-road') {
-                      setPendingRoadPoints([]);
-                    }
-                  }}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap border ${
-                    active
-                      ? 'app-accent-btn border-transparent'
-                      : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  {tool.icon}
-                  <span>{tool.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {/* Callout Style Quick Toggle (Kotak / Balon) */}
-            <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-0.5">
-                Label:
-              </span>
-              {(['kotak', 'balon'] as AsbuiltCalloutStyle[]).map((style) => {
-                const isActive = (activeSheet.defaultCalloutStyle || 'kotak') === style;
-                return (
-                  <button
-                    key={style}
-                    type="button"
-                    onClick={() => applyCalloutStyleToAllNodes(style)}
-                    title={
-                      style === 'balon'
-                        ? 'Ubah seluruh tiang ke model Balon Bulat'
-                        : 'Ubah seluruh tiang ke model Kotak Pil'
-                    }
-                    className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
-                      isActive
-                        ? 'bg-white dark:bg-slate-900 shadow-xs ring-1 ring-slate-300 dark:ring-slate-600 text-slate-900 dark:text-white'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                    }`}
-                  >
-                    <Circle
-                      className={`w-2.5 h-2.5 ${style === 'balon' ? 'text-red-700' : 'text-slate-500'}`}
-                    />
-                    <span className="capitalize">{style}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Work Status Color Brush */}
-            <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
-                Status:
-              </span>
-              {(['baru', 'rehab', 'bongkar', 'existing'] as AsbuiltWorkStatus[]).map((st) => {
-                const active = activeWorkStatus === st;
-                return (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setActiveWorkStatus(st)}
-                    title={WORK_STATUS_LABELS[st]}
-                    className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
-                      active
-                        ? 'bg-white dark:bg-slate-900 shadow-xs ring-1 ring-slate-300 dark:ring-slate-600 text-slate-900 dark:text-white'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                    }`}
-                  >
-                    <span
-                      className="w-2.5 h-2.5 rounded-xs border border-black/30 shrink-0"
-                      style={{ backgroundColor: WORK_STATUS_COLORS[st] }}
-                    />
-                    <span className="capitalize">{st}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Auto-Snap & Distance Quick Utilities */}
-            <div className="flex flex-wrap items-center gap-1 px-2 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-              <button
-                type="button"
-                onClick={() => {
-                  setAutoSnapToRoad((v) => !v);
-                  flashNotice(
-                    !autoSnapToRoad
-                      ? 'Auto-Snap Jalan aktif: tiang otomatis menempel ke garis jalan'
-                      : 'Auto-Snap Jalan dimatikan'
-                  );
-                }}
-                className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
-                  autoSnapToRoad
-                    ? 'bg-sky-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                }`}
-                title="Aktifkan/matikan penyelarasan otomatis titik tiang ke garis jalan saat menaruh atau menggeser tiang"
-              >
-                <Magnet className="w-3 h-3" />
-                <span>Auto-Snap: {autoSnapToRoad ? 'Aktif' : 'Mati'}</span>
-              </button>
-              <select
-                value={snapOffsetPx}
-                onChange={(e) => setSnapOffsetPx(Number(e.target.value))}
-                title="Posisi penyelarasan tiang terhadap garis jalan"
-                className="px-1.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-semibold cursor-pointer"
-              >
-                <option value={0}>Tepat Garis</option>
-                <option value={-10}>Bahu Kiri</option>
-                <option value={10}>Bahu Kanan</option>
-              </select>
-              <button
-                type="button"
-                onClick={handleSnapAllPolesToRoads}
-                className="px-2 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 hover:bg-sky-50 cursor-pointer"
-                title="Selaraskan otomatis semua koordinat tiang yang ada ke garis jalan terdekat"
-              >
-                Selaraskan Semua Tiang
-              </button>
-              <button
-                type="button"
-                onClick={handleRecalculateAllLineSpans}
-                className="px-2 py-1 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 hover:bg-emerald-50 flex items-center gap-1 cursor-pointer"
-                title="Hitung otomatis jarak antar tiang (meter) dari koordinat"
-              >
-                <Ruler className="w-3 h-3 text-emerald-600" />
-                <span>Hitung Jarak (m)</span>
-              </button>
-            </div>
-
-            {/* Canvas Utilities: Grid, Zoom, Undo, Clear */}
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setShowGrid((g) => !g)}
-                className={`p-1.5 rounded-lg border text-xs cursor-pointer ${
-                  showGrid
-                    ? 'app-accent-soft'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-500'
-                }`}
-                title="Tampilkan / Sembunyikan Grid Kanvas"
-              >
-                <Grid3X3 className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoomPercent((z) => Math.max(70, z - 15))}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
-                title="Perkecil"
-              >
-                <ZoomOut className="w-4 h-4" />
-              </button>
-              <span className="text-[11px] font-mono font-bold tabular-nums px-1.5 text-slate-700 dark:text-slate-300">
-                {zoomPercent}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoomPercent((z) => Math.min(190, z + 15))}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
-                title="Perbesar"
-              >
-                <ZoomIn className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoomPercent(100)}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
-                title="Reset Zoom"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleUndo}
-                disabled={undoStack.length === 0}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
-                title="Undo Perubahan Terakhir"
-              >
-                <Undo2 className="w-4 h-4" />
-              </button>
-
-              {confirmClearCanvas ? (
-                <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800">
-                  <span className="text-[10px] font-bold text-rose-700 dark:text-rose-300">
-                    Kosongkan?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      commitSheet({
-                        ...activeSheet,
-                        nodes: [],
-                        lines: [],
-                        roads: [],
-                        stays: [],
-                        annotations: [],
-                      });
-                      setSelectedEntity(null);
-                      setConfirmClearCanvas(false);
-                      flashNotice('Semua item gambar di kanvas dikosongkan');
-                    }}
-                    className="p-0.5 text-rose-600 cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearCanvas(false)}
-                    className="p-0.5 text-slate-500 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearCanvas(true)}
-                  className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 cursor-pointer"
-                  title="Hapus Semua Item di Kanvas"
-                >
-                  <Eraser className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {(pendingLineStart || toolMode === 'add-road' || pendingRoadPoints.length > 0 || statusMessage) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl app-accent-soft text-xs font-semibold">
-            <span>
-              {pendingLineStart
-                ? `Titik awal kabel dipilih (${pendingLineStart.label || `${pendingLineStart.x},${pendingLineStart.y}`}) — klik titik/tiang tujuan untuk menyambung.`
-                : toolMode === 'add-road' || pendingRoadPoints.length > 0
-                  ? `Mode Gambar Garis Jalan (${pendingRoadPoints.length} titik). Klik jalur jalan pada kanvas lalu klik "Selesai Garis Jalan" atau double-klik.`
-                  : statusMessage}
-            </span>
-            <div className="flex items-center gap-2">
-              {pendingLineStart && (
-                <button
-                  type="button"
-                  onClick={() => setPendingLineStart(null)}
-                  className="underline text-xs cursor-pointer"
-                >
-                  Batal Sambung
-                </button>
-              )}
-              {(toolMode === 'add-road' || pendingRoadPoints.length > 0) && (
-                <>
-                  {pendingRoadPoints.length >= 2 && (
-                    <button
-                      type="button"
-                      onClick={handleFinishRoadPath}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
-                    >
-                      Selesai Garis Jalan ({pendingRoadPoints.length} titik)
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPendingRoadPoints([]);
-                      setToolMode('select');
-                    }}
-                    className="underline text-xs cursor-pointer"
-                  >
-                    Batal Jalan
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
       </div>
 
-      {/* Main Formal CAD Sheet Canvas (Matches Uploaded As-Built Drawing PDF Format) */}
-      <div className="bg-slate-200/75 dark:bg-slate-950/90 rounded-2xl border border-slate-300 dark:border-slate-800 p-2 sm:p-4 overflow-auto">
-        <div
-          className="mx-auto bg-white text-black border-[3px] border-black shadow-xl select-none transition-transform origin-top-left"
-          style={{
-            width: `${Math.max(880, Math.round((1120 * zoomPercent) / 100))}px`,
-            minHeight: `${Math.round((740 * zoomPercent) / 100)}px`,
-          }}
-        >
-          <div className="grid grid-cols-12 h-full">
-            {/* LEFT (~79%): Drawing Canvas + North Compass + Connected Google Maps Layer */}
-            <div
-              ref={canvasBoxRef}
-              className="col-span-9 lg:col-span-10 relative border-r-[1.5px] border-black bg-white overflow-hidden"
-              style={{
-                aspectRatio: `${activeSheet.canvasWidth} / ${activeSheet.canvasHeight}`,
-              }}
-            >
-              {/* Layer 0: Google Maps Underlay (Only rendered when connected & showMap is ON) */}
-              {isMapVisible && effectiveAnchor && (
-                <div
-                  className={`absolute inset-0 z-0 ${
-                    toolMode === 'pan-map' ? 'pointer-events-auto' : 'pointer-events-none'
-                  }`}
-                >
-                  <AsbuiltMapCanvasBridge
-                    center={{
-                      lat: effectiveAnchor.centerLat,
-                      lng: effectiveAnchor.centerLng,
-                    }}
-                    zoom={effectiveAnchor.zoom}
-                    mapTypeId={activeSheet.mapAnchor?.mapTypeId || 'satellite'}
-                    roadOnlyStyle={roadOnlyStyle}
-                    interactive={toolMode === 'pan-map'}
-                    opacity={activeSheet.mapAnchor?.mapOpacity ?? 0.85}
-                    onCameraChange={handleCameraChange}
-                    onCameraIdle={handleCameraIdle}
-                    onQuotaOrError={flashNotice}
-                    bridgeRef={mapBridgeRef}
-                  />
-                </div>
-              )}
+      {/* DIRECTORY MODE: Daftar Pekerjaan As-Built Drawing & Tagging */}
+      {workspaceMode === 'directory' && (
+        <>
+          <AsbuiltJobsDirectory
+            spbjList={spbjList}
+            drawings={drawings}
+            locationTags={locationTags}
+            onOpenDrawing={handleOpenDrawingFromDirectory}
+            onCreateDrawingForSpbj={handleCreateForSpbj}
+            onImportKmlForSpbj={handleImportKmlForSpbj}
+            onLinkDrawingToSpbj={handleLinkDrawingToSpbj}
+            onDownloadPdf={(sheet) => void handleDownloadPdf(sheet)}
+            onUpsertLocationTag={handleUpsertTagSafe}
+            onDeleteLocationTag={handleDeleteTagSafe}
+          />
+          {newSheetModal}
+          {kmlImportModal}
+        </>
+      )}
 
-              {/* Floating Quick Map Control Badge on Top-Left of Canvas */}
-              {isMapConnected && (
-                <div className="absolute top-2.5 left-2.5 z-20 flex flex-wrap items-center gap-1.5 pointer-events-auto">
+      {/* CANVAS MODE: Empty State when no drawings */}
+      {workspaceMode === 'canvas' && !activeSheet && (
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-2xl app-accent-soft flex items-center justify-center">
+            <Compass className="w-7 h-7" />
+          </div>
+          <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+            Belum Ada Gambar As-Built Drawing
+          </h3>
+          <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            Buat lembar As-Built Drawing jaringan distribusi baru atau impor langsung dari file koordinat KML / KMZ.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => handleCreateForSpbj(undefined)}
+              className="app-accent-btn px-5 py-2.5 rounded-lg text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Buat Sheet As-Built Baru
+            </button>
+            <button
+              type="button"
+              onClick={() => handleImportKmlForSpbj(undefined)}
+              disabled={isParsingKml}
+              className="px-5 py-2.5 rounded-lg text-sm font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              <Upload className="w-4 h-4" />
+              Impor File KML / KMZ
+            </button>
+          </div>
+          {newSheetModal}
+          {kmlImportModal}
+        </div>
+      )}
+
+      {/* CANVAS MODE: Professional Visio 3-Pane Studio */}
+      {workspaceMode === 'canvas' && activeSheet && sheetView && (
+        <>
+          {(pendingLineStart || toolMode === 'add-road' || pendingRoadPoints.length > 0 || statusMessage) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg app-accent-soft text-xs font-semibold">
+              <span>
+                {pendingLineStart
+                  ? `Titik awal kabel dipilih (${pendingLineStart.label || `${pendingLineStart.x},${pendingLineStart.y}`}) — klik titik/tiang tujuan untuk menyambung.`
+                  : toolMode === 'add-road' || pendingRoadPoints.length > 0
+                    ? `Mode Gambar Garis Jalan (${pendingRoadPoints.length} titik). Klik jalur jalan pada kanvas lalu tekan "Selesai Garis Jalan" atau double-klik.`
+                    : statusMessage}
+              </span>
+              <div className="flex items-center gap-2">
+                {pendingLineStart && (
                   <button
                     type="button"
-                    onClick={() => handleToggleShowMap(!isMapVisible)}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold shadow-md border flex items-center gap-1.5 cursor-pointer backdrop-blur-xs transition-colors ${
-                      isMapVisible
-                        ? 'bg-white/95 border-amber-300 text-amber-800 hover:bg-amber-50'
-                        : 'bg-emerald-600/95 border-emerald-700 text-white hover:bg-emerald-700'
-                    }`}
+                    onClick={() => setPendingLineStart(null)}
+                    className="underline text-xs cursor-pointer"
                   >
-                    {isMapVisible ? (
-                      <>
-                        <EyeOff className="w-3.5 h-3.5" />
-                        Hilangkan Peta (Sisa Garis Jalan)
-                      </>
-                    ) : (
-                      <>
-                        <Eye className="w-3.5 h-3.5" />
-                        Tampilkan Peta
-                      </>
-                    )}
+                    Batal Sambung
                   </button>
-                  {isMapVisible && (
+                )}
+                {(toolMode === 'add-road' || pendingRoadPoints.length > 0) && (
+                  <>
+                    {pendingRoadPoints.length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={handleFinishRoadPath}
+                        className="px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Selesai Garis Jalan ({pendingRoadPoints.length} titik)
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() =>
-                        setToolMode((m) => (m === 'pan-map' ? 'select' : 'pan-map'))
-                      }
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold shadow-md border flex items-center gap-1 cursor-pointer ${
-                        toolMode === 'pan-map'
-                          ? 'bg-sky-600 border-sky-700 text-white'
-                          : 'bg-white/95 border-slate-300 text-slate-700 hover:bg-slate-50'
-                      }`}
+                      onClick={() => {
+                        setPendingRoadPoints([]);
+                        setToolMode('select');
+                      }}
+                      className="underline text-xs cursor-pointer"
                     >
-                      <Navigation className="w-3 h-3" />
-                      {toolMode === 'pan-map' ? 'Mode Geser Peta (Aktif)' : 'Geser Peta'}
+                      Batal Jalan
                     </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Visio Studio Frame */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
+            <div className="flex flex-col lg:flex-row min-h-[680px]">
+              {/* LEFT PANE: Visio Shapes / Stencil Gallery */}
+              {showStencilPane && (
+                <aside className="w-full lg:w-56 shrink-0 bg-slate-50/70 dark:bg-slate-950/60 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 flex flex-col">
+                  <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                      Shapes — Jaringan
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowStencilPane(false)}
+                      className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                      title="Sembunyikan Panel Shapes"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="p-2.5 space-y-3 overflow-y-auto flex-1">
+                    {stencilGroups.map((group) => (
+                      <div key={group.title} className="space-y-1.5">
+                        <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                          {group.title}
+                        </div>
+                        <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-2 gap-1.5">
+                          {group.items.map((tool) => {
+                            const active = toolMode === tool.id;
+                            return (
+                              <button
+                                key={tool.id}
+                                type="button"
+                                onClick={() => {
+                                  setToolMode(tool.id);
+                                  setPendingLineStart(null);
+                                  if (tool.id !== 'add-road') {
+                                    setPendingRoadPoints([]);
+                                  }
+                                }}
+                                title={tool.hint}
+                                className={`flex flex-col items-center justify-center gap-1 px-1.5 py-2 rounded-lg border text-center transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-500 text-sky-900 dark:text-sky-100 ring-1 ring-sky-500/40'
+                                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                                }`}
+                              >
+                                <div className="h-5 flex items-center justify-center">
+                                  {renderToolStencilSvg(tool.id)}
+                                </div>
+                                <span className="text-[10px] font-semibold leading-tight">
+                                  {tool.label}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {activeStencilHint && (
+                    <div className="px-3 py-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                      {activeStencilHint}
+                    </div>
                   )}
-                </div>
+                </aside>
               )}
+
+              {/* CENTER PANE: Visio Drafting Viewport + Quick Selection Bar + Bottom Status Bar */}
+              <div className="flex-1 min-w-0 flex flex-col bg-slate-200/75 dark:bg-slate-950">
+                {/* Floating Quick Edit & Delete Bar for Selected Canvas Item */}
+                {(selectedEntity || toolMode === 'delete-item') && (
+                  <div className="px-3 py-1.5 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    {toolMode === 'delete-item' ? (
+                      <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300 font-semibold">
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Mode Hapus Aktif — klik item gambar mana saja (Tiang, Kabel, Garis Jalan, Topang, atau Label) untuk menghapusnya.</span>
+                      </div>
+                    ) : (
+                      selectedEntity && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-bold text-slate-800 dark:text-slate-100">
+                            {selectedNode && `${NODE_KIND_LABELS[selectedNode.kind]} (${selectedNode.code || selectedNode.id})`}
+                            {selectedLine && `Kabel ${selectedLine.kind.toUpperCase()}`}
+                            {selectedRoad && `Garis Jalan: ${selectedRoad.name || selectedRoad.id}`}
+                            {selectedStay && (selectedStay.kind === 'topang-tarik' ? 'Topang Tarik' : 'Topang Tekan')}
+                            {selectedAnn && `Teks Label`}
+                          </span>
+
+                          {selectedRoad && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => appendRoadEndPoint(selectedRoad.id)}
+                                className="px-2 py-0.5 rounded border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 font-semibold cursor-pointer"
+                                title="Tambah titik sambungan di ujung garis jalan"
+                              >
+                                + Titik Ujung
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateRoad(selectedRoad.id, {
+                                    smoothCurve: !(selectedRoad.smoothCurve !== false),
+                                  })
+                                }
+                                className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold cursor-pointer"
+                              >
+                                {selectedRoad.smoothCurve !== false ? 'Kurva Halus' : 'Garis Lurus'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateRoad(selectedRoad.id, {
+                                    borderColor: selectedRoad.borderColor === 'none' ? '#94A3B8' : 'none',
+                                  })
+                                }
+                                className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold cursor-pointer"
+                              >
+                                {selectedRoad.borderColor === 'none' ? 'Polos' : 'Bertopi Tepi'}
+                              </button>
+                              <div className="inline-flex items-center border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-800">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRoad(selectedRoad.id, {
+                                      width: Math.max(6, (selectedRoad.width || 24) - 4),
+                                    })
+                                  }
+                                  className="px-1.5 py-0.5 font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
+                                  title="Perkecil Lebar Jalan"
+                                >
+                                  −
+                                </button>
+                                <span className="px-1.5 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                                  {selectedRoad.width || 24}px
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRoad(selectedRoad.id, {
+                                      width: Math.min(80, (selectedRoad.width || 24) + 4),
+                                    })
+                                  }
+                                  className="px-1.5 py-0.5 font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
+                                  title="Perbesar Lebar Jalan"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {selectedLine && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateLine(selectedLine.id, {
+                                  kind: selectedLine.kind === 'sutm' ? 'sutr' : 'sutm',
+                                })
+                              }
+                              className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold cursor-pointer"
+                            >
+                              Ubah ke {selectedLine.kind === 'sutm' ? 'SUTR' : 'SUTM'}
+                            </button>
+                          )}
+
+                          {selectedStay && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateStay(selectedStay.id, {
+                                    angleDeg: (selectedStay.angleDeg + 45) % 360,
+                                  })
+                                }
+                                className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold cursor-pointer"
+                              >
+                                Putar +45°
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateStay(selectedStay.id, {
+                                    kind:
+                                      selectedStay.kind === 'topang-tarik'
+                                        ? 'topang-tekan'
+                                        : 'topang-tarik',
+                                  })
+                                }
+                                className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold cursor-pointer"
+                              >
+                                {selectedStay.kind === 'topang-tarik' ? 'Ubah Tekan' : 'Ubah Tarik'}
+                              </button>
+                            </div>
+                          )}
+
+                          {selectedNode && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateNode(selectedNode.id, { hasGrounding: !selectedNode.hasGrounding })
+                              }
+                              className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold cursor-pointer"
+                            >
+                              {selectedNode.hasGrounding ? 'Hapus Arde' : '+ Arde'}
+                            </button>
+                          )}
+                        </div>
+                      )
+                    )}
+
+                    <div className="flex items-center gap-1.5 ml-auto">
+                      {toolMode === 'delete-item' ? (
+                        <button
+                          type="button"
+                          onClick={() => setToolMode('select')}
+                          className="px-2.5 py-0.5 rounded bg-slate-900 text-white font-semibold cursor-pointer"
+                        >
+                          Selesai Hapus
+                        </button>
+                      ) : (
+                        selectedEntity && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setInspectorTab('selected')}
+                              className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold cursor-pointer"
+                            >
+                              Edit Properti
+                            </button>
+                            {selectedEntity.type !== 'line' && (
+                              <button
+                                type="button"
+                                onClick={() => handleDuplicateEntity(selectedEntity)}
+                                className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Copy className="w-3 h-3" />
+                                Duplikat
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteEntity(selectedEntity)}
+                              className="px-2.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Hapus Item
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedEntity(null)}
+                              className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                              title="Batalkan Pilihan"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  className="flex-1 p-2 sm:p-4 overflow-auto relative"
+                  onClick={() => setContextMenu(null)}
+                >
+                  <div
+                    className="mx-auto bg-white text-black border-[3px] border-black shadow-xl select-none transition-transform origin-top-left"
+                    style={{
+                      width: `${Math.max(820, Math.round((1060 * zoomPercent) / 100))}px`,
+                      minHeight: `${Math.round((700 * zoomPercent) / 100)}px`,
+                    }}
+                  >
+                    <div className="grid grid-cols-12 h-full">
+                      {/* LEFT (~79%): Drawing Canvas + North Compass + Connected Google Maps Layer */}
+                      <div
+                        ref={canvasBoxRef}
+                        className="col-span-9 lg:col-span-10 relative border-r-[1.5px] border-black bg-white overflow-hidden"
+                        style={{
+                          aspectRatio: `${activeSheet.canvasWidth} / ${activeSheet.canvasHeight}`,
+                        }}
+                      >
+                        {/* Layer 0: Google Maps Underlay (Only rendered when connected & showMap is ON) */}
+                        {isMapVisible && effectiveAnchor && (
+                          <div
+                            className={`absolute inset-0 z-0 ${
+                              toolMode === 'pan-map' ? 'pointer-events-auto' : 'pointer-events-none'
+                            }`}
+                          >
+                            <AsbuiltMapCanvasBridge
+                              center={{
+                                lat: effectiveAnchor.centerLat,
+                                lng: effectiveAnchor.centerLng,
+                              }}
+                              zoom={effectiveAnchor.zoom}
+                              mapTypeId={activeSheet.mapAnchor?.mapTypeId || 'satellite'}
+                              roadOnlyStyle={roadOnlyStyle}
+                              interactive={toolMode === 'pan-map'}
+                              opacity={activeSheet.mapAnchor?.mapOpacity ?? 0.85}
+                              onCameraChange={handleCameraChange}
+                              onCameraIdle={handleCameraIdle}
+                              onQuotaOrError={flashNotice}
+                              bridgeRef={mapBridgeRef}
+                            />
+                          </div>
+                        )}
 
               {/* Layer 1: Vector CAD SVG Canvas (Transparent over map, Crisp white when map hidden) */}
               <svg
                 ref={svgRef}
                 viewBox={`0 0 ${activeSheet.canvasWidth} ${activeSheet.canvasHeight}`}
-                onClick={handleSvgClick}
+                onClick={(e) => {
+                  setContextMenu(null);
+                  if (toolMode === 'select') {
+                    setSelectedEntity(null);
+                    return;
+                  }
+                  handleSvgClick(e);
+                }}
                 onDoubleClick={() => {
                   if (toolMode === 'add-road' && pendingRoadPoints.length >= 2) {
                     handleFinishRoadPath();
@@ -4037,7 +4738,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   </g>
                 </g>
 
-                {/* 0. Flexible Gray Road Corridors (Bentangan Garis Jalan) */}
+                {/* 0. Clean Solid Road Corridors (Bentangan Garis Jalan Tanpa Garis Putus-Putus) */}
                 {(sheetView.roads || []).map((rawRoad) => {
                   const road =
                     draggingRoadDraft && draggingRoadDraft.roadId === rawRoad.id
@@ -4048,9 +4749,13 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   const ptsAttr = road.points.map((p) => `${p.x},${p.y}`).join(' ');
                   const smoothD = useSmooth ? buildSmoothSvgPath(road.points) : '';
                   const rW = road.width || 24;
-                  const roadOpacity = road.opacity ?? (isMapVisible ? 0.78 : 0.94);
+                  const roadOpacity = road.opacity ?? (isMapVisible ? 0.74 : 0.92);
                   const fillColor = road.color || '#CBD5E1';
-                  const borderColor = road.borderColor || '#64748B';
+                  const hasBorder = road.borderColor !== 'none';
+                  const borderColor =
+                    road.borderColor && road.borderColor !== '#64748B'
+                      ? road.borderColor
+                      : '#94A3B8';
                   const isSel =
                     selectedEntity?.type === 'road' && selectedEntity.id === road.id;
                   const midIdx = Math.floor((road.points.length - 1) / 2);
@@ -4062,8 +4767,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   const renderRoadStroke = (
                     stroke: string,
                     strokeWidth: number,
-                    strokeOpacity?: number,
-                    dashArray?: string
+                    strokeOpacity?: number
                   ) =>
                     useSmooth ? (
                       <path
@@ -4072,7 +4776,6 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         stroke={stroke}
                         strokeWidth={strokeWidth}
                         strokeOpacity={strokeOpacity}
-                        strokeDasharray={dashArray}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
@@ -4083,7 +4786,6 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         stroke={stroke}
                         strokeWidth={strokeWidth}
                         strokeOpacity={strokeOpacity}
-                        strokeDasharray={dashArray}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
@@ -4093,18 +4795,57 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                     <g
                       key={road.id}
                       onClick={(e) => {
+                        if (toolMode === 'delete-item') {
+                          e.stopPropagation();
+                          deleteRoad(road.id);
+                          return;
+                        }
+                        if (toolMode !== 'select') return;
                         e.stopPropagation();
+                        setContextMenu(null);
                         setSelectedEntity({ type: 'road', id: road.id });
                         setInspectorTab('selected');
                       }}
-                      className="cursor-pointer"
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setSelectedEntity({ type: 'road', id: road.id });
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          entity: { type: 'road', id: road.id },
+                        });
+                      }}
+                      onPointerDown={(e) => {
+                        if (toolMode !== 'select' || e.button !== 0) return;
+                        e.stopPropagation();
+                        const svgPt = getSvgCoords(
+                          e as unknown as React.PointerEvent<SVGSVGElement>
+                        );
+                        draggingRef.current = {
+                          type: 'road-body',
+                          id: road.id,
+                          offsetX: 0,
+                          offsetY: 0,
+                          startX: svgPt.x,
+                          startY: svgPt.y,
+                          basePoints: road.points.map((p) => ({ ...p })),
+                          moved: false,
+                          hasSnapshot: false,
+                        };
+                      }}
+                      className={
+                        toolMode === 'delete-item'
+                          ? 'cursor-pointer hover:opacity-70'
+                          : toolMode === 'select'
+                            ? 'cursor-grab active:cursor-grabbing'
+                            : ''
+                      }
                     >
                       {renderRoadStroke('transparent', rW + 12)}
-                      {isSel && renderRoadStroke('#F97316', rW + 7, 0.42)}
-                      {renderRoadStroke(borderColor, rW + 3, roadOpacity)}
+                      {isSel && renderRoadStroke('#F97316', rW + 5.5, 0.38)}
+                      {hasBorder && renderRoadStroke(borderColor, rW + 1.6, roadOpacity)}
                       {renderRoadStroke(fillColor, rW, roadOpacity)}
-                      {road.showCenterline !== false &&
-                        renderRoadStroke('#F8FAFC', 1.3, Math.min(1, roadOpacity + 0.08), '9,7')}
                       {road.name && (
                         <text
                           x={rMidX}
@@ -4113,6 +4854,10 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           fontSize="8.5"
                           fontWeight="600"
                           fill="#334155"
+                          stroke="#FFFFFF"
+                          strokeWidth="2.4"
+                          strokeOpacity="0.85"
+                          paintOrder="stroke"
                         >
                           {road.name}
                         </text>
@@ -4134,6 +4879,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                                   e.stopPropagation();
                                   insertRoadPointAfter(road.id, idx);
                                 }}
+                                onPointerDown={(e) => e.stopPropagation()}
                                 className="cursor-pointer"
                               >
                                 <circle
@@ -4158,6 +4904,20 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                               fill="#FFFFFF"
                               stroke="#F97316"
                               strokeWidth="2"
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                deleteRoadPointAt(road.id, idx);
+                              }}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setContextMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  entity: { type: 'road', id: road.id },
+                                  roadVertexIndex: idx,
+                                });
+                              }}
                               onPointerDown={(e) => {
                                 e.stopPropagation();
                                 const svgPt = getSvgCoords(
@@ -4206,7 +4966,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   </g>
                 )}
 
-                {/* Pending Road Path Preview */}
+                {/* Pending Road Path Preview (Clean solid guide) */}
                 {pendingRoadPoints.length > 0 && (
                   <g>
                     {pendingRoadPoints.length >= 2 && (
@@ -4225,8 +4985,10 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         points={pendingRoadPoints.map((p) => `${p.x},${p.y}`).join(' ')}
                         fill="none"
                         stroke="#0284C7"
-                        strokeWidth="2"
-                        strokeDasharray="6,4"
+                        strokeWidth="1.5"
+                        strokeOpacity="0.65"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
                       />
                     )}
                     {pendingRoadPoints.map((p, i) => (
@@ -4278,11 +5040,28 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                     <g
                       key={line.id}
                       onClick={(e) => {
+                        if (toolMode === 'delete-item') {
+                          e.stopPropagation();
+                          deleteLine(line.id);
+                          return;
+                        }
+                        if (toolMode !== 'select') return;
                         e.stopPropagation();
+                        setContextMenu(null);
                         setSelectedEntity({ type: 'line', id: line.id });
                         setInspectorTab('selected');
                       }}
-                      className="cursor-pointer"
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setSelectedEntity({ type: 'line', id: line.id });
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          entity: { type: 'line', id: line.id },
+                        });
+                      }}
+                      className={`cursor-pointer ${toolMode === 'delete-item' ? 'hover:opacity-70' : ''}`}
                     >
                       {/* Invisible wide hit-target */}
                       <line
@@ -4348,20 +5127,48 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   const len = stay.length || 32;
                   const ex = stay.x + Math.cos(rad) * len;
                   const ey = stay.y + Math.sin(rad) * len;
+                  const isTekan = stay.kind === 'topang-tekan';
                   const headLen = 8;
-                  const a1 = rad + Math.PI * 0.82;
-                  const a2 = rad - Math.PI * 0.82;
-                  const p1x = ex + Math.cos(a1) * headLen;
-                  const p1y = ey + Math.sin(a1) * headLen;
-                  const p2x = ex + Math.cos(a2) * headLen;
-                  const p2y = ey + Math.sin(a2) * headLen;
+                  const tipOffset = isTekan && stay.nodeId ? 8 : 0;
+                  const tipX = isTekan ? stay.x + Math.cos(rad) * tipOffset : ex;
+                  const tipY = isTekan ? stay.y + Math.sin(rad) * tipOffset : ey;
+                  const shaftStartX = isTekan
+                    ? stay.x + Math.cos(rad) * (tipOffset + 5)
+                    : stay.x;
+                  const shaftStartY = isTekan
+                    ? stay.y + Math.sin(rad) * (tipOffset + 5)
+                    : stay.y;
+                  const headAngle = isTekan ? rad + Math.PI : rad;
+                  const a1 = headAngle + Math.PI * 0.82;
+                  const a2 = headAngle - Math.PI * 0.82;
+                  const p1x = tipX + Math.cos(a1) * headLen;
+                  const p1y = tipY + Math.sin(a1) * headLen;
+                  const p2x = tipX + Math.cos(a2) * headLen;
+                  const p2y = tipY + Math.sin(a2) * headLen;
                   return (
                     <g
                       key={stay.id}
                       onClick={(e) => {
+                        if (toolMode === 'delete-item') {
+                          e.stopPropagation();
+                          deleteStay(stay.id);
+                          return;
+                        }
+                        if (toolMode !== 'select') return;
                         e.stopPropagation();
+                        setContextMenu(null);
                         setSelectedEntity({ type: 'stay', id: stay.id });
                         setInspectorTab('selected');
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setSelectedEntity({ type: 'stay', id: stay.id });
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          entity: { type: 'stay', id: stay.id },
+                        });
                       }}
                       onPointerDown={(e) => {
                         if (toolMode !== 'select' || stay.nodeId) return;
@@ -4375,7 +5182,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           hasSnapshot: false,
                         };
                       }}
-                      className="cursor-pointer"
+                      className={`cursor-pointer ${toolMode === 'delete-item' ? 'hover:opacity-70' : ''}`}
                     >
                       <line
                         x1={stay.x}
@@ -4397,14 +5204,14 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         />
                       )}
                       <line
-                        x1={stay.x}
-                        y1={stay.y}
+                        x1={shaftStartX}
+                        y1={shaftStartY}
                         x2={ex}
                         y2={ey}
                         stroke={color}
-                        strokeWidth={stay.kind === 'topang-tekan' ? '3.4' : '1.6'}
+                        strokeWidth="1.6"
                       />
-                      <polygon points={`${ex},${ey} ${p1x},${p1y} ${p2x},${p2y}`} fill={color} />
+                      <polygon points={`${tipX},${tipY} ${p1x},${p1y} ${p2x},${p2y}`} fill={color} />
                     </g>
                   );
                 })}
@@ -4455,6 +5262,11 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                       key={node.id}
                       onClick={(e) => {
                         e.stopPropagation();
+                        setContextMenu(null);
+                        if (toolMode === 'delete-item') {
+                          deleteNode(node.id);
+                          return;
+                        }
                         if (toolMode === 'add-sutm' || toolMode === 'add-sutr') {
                           if (!pendingLineStart) {
                             setPendingLineStart({
@@ -4519,6 +5331,16 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         setSelectedEntity({ type: 'node', id: node.id });
                         setInspectorTab('selected');
                       }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setSelectedEntity({ type: 'node', id: node.id });
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          entity: { type: 'node', id: node.id },
+                        });
+                      }}
                       onPointerDown={(e) => {
                         if (toolMode !== 'select') return;
                         e.stopPropagation();
@@ -4535,7 +5357,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           hasSnapshot: false,
                         };
                       }}
-                      className="cursor-pointer"
+                      className={`cursor-pointer ${toolMode === 'delete-item' ? 'hover:opacity-70' : ''}`}
                     >
                       {/* Selection halo */}
                       {isSel && (
@@ -4611,18 +5433,34 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
                       {node.kind === 'gardu-cantol' && (
                         <g>
-                          <circle
-                            cx={node.x}
-                            cy={node.y - 2}
-                            r={r - 1}
-                            fill={color}
+                          <polygon
+                            points={`${node.x},${node.y - 10} ${node.x - 6},${node.y - 2} ${
+                              node.x + 6
+                            },${node.y - 2}`}
+                            fill="#FFFFFF"
                             stroke={color}
                             strokeWidth="1.5"
                           />
-                          <polygon
-                            points={`${node.x},${node.y + 3} ${node.x - 8},${node.y + 12} ${
-                              node.x + 8
-                            },${node.y + 12}`}
+                          <line
+                            x1={node.x - 5.2}
+                            y1={node.y - 2}
+                            x2={node.x - 5.2}
+                            y2={node.y + 9}
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <line
+                            x1={node.x + 5.2}
+                            y1={node.y - 2}
+                            x2={node.x + 5.2}
+                            y2={node.y + 9}
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <circle
+                            cx={node.x}
+                            cy={node.y + 3.5}
+                            r={4.5}
                             fill="#FFFFFF"
                             stroke={color}
                             strokeWidth="1.5"
@@ -4632,22 +5470,46 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
                       {node.kind === 'gardu-portal' && (
                         <g>
-                          <rect
-                            x={node.x - 8}
-                            y={node.y - 8}
-                            width="16"
-                            height="16"
-                            fill="#FFFFFF"
+                          <line
+                            x1={node.x - 12.5}
+                            y1={node.y - 6.5}
+                            x2={node.x - 12.5}
+                            y2={node.y + 6.5}
                             stroke={color}
-                            strokeWidth="1.6"
+                            strokeWidth="1.5"
                           />
                           <circle
-                            cx={node.x}
+                            cx={node.x - 9}
                             cy={node.y}
-                            r="4"
-                            fill={color}
+                            r="2.8"
+                            fill="#FFFFFF"
                             stroke={color}
-                            strokeWidth="1"
+                            strokeWidth="1.4"
+                          />
+                          <rect
+                            x={node.x - 5}
+                            y={node.y - 5}
+                            width="10"
+                            height="10"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.5"
+                          />
+                          <circle
+                            cx={node.x + 9}
+                            cy={node.y}
+                            r="2.8"
+                            fill="#FFFFFF"
+                            stroke={color}
+                            strokeWidth="1.4"
+                          />
+                          <line
+                            x1={node.x + 12.5}
+                            y1={node.y - 6.5}
+                            x2={node.x + 12.5}
+                            y2={node.y + 6.5}
+                            stroke={color}
+                            strokeWidth="1.5"
                           />
                         </g>
                       )}
@@ -4854,9 +5716,26 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                       key={ann.id}
                       transform={`translate(${ann.x}, ${ann.y})`}
                       onClick={(e) => {
+                        if (toolMode === 'delete-item') {
+                          e.stopPropagation();
+                          deleteAnnotation(ann.id);
+                          return;
+                        }
+                        if (toolMode !== 'select') return;
                         e.stopPropagation();
+                        setContextMenu(null);
                         setSelectedEntity({ type: 'annotation', id: ann.id });
                         setInspectorTab('selected');
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setSelectedEntity({ type: 'annotation', id: ann.id });
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          entity: { type: 'annotation', id: ann.id },
+                        });
                       }}
                       onPointerDown={(e) => {
                         if (toolMode !== 'select') return;
@@ -4874,7 +5753,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           hasSnapshot: false,
                         };
                       }}
-                      className="cursor-move"
+                      className={toolMode === 'delete-item' ? 'cursor-pointer hover:opacity-70' : 'cursor-move'}
                     >
                       {isSel && (
                         <rect
@@ -4975,1766 +5854,2062 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-      </div>
-
-      {/* FULL CRUD DATA & PROPERTY EDITOR PANEL */}
-      <div className="app-interactive-card bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-        {/* Inspector Tabs */}
-        <div className="flex flex-wrap items-center gap-1 p-2 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800">
-          {(
-            [
-              { id: 'selected', label: 'Item Terpilih', icon: <MousePointer2 className="w-3.5 h-3.5" /> },
-              { id: 'nodes', label: `Tiang & Gardu (${activeSheet.nodes.length})`, icon: <CircleDot className="w-3.5 h-3.5" /> },
-              { id: 'lines', label: `Kabel SUTM/SUTR (${activeSheet.lines.length})`, icon: <GitCommitHorizontal className="w-3.5 h-3.5" /> },
-              { id: 'roads', label: `Garis Jalan (${(activeSheet.roads || []).length})`, icon: <Route className="w-3.5 h-3.5" /> },
-              { id: 'stays-text', label: `Topang & Teks (${activeSheet.stays.length + activeSheet.annotations.length})`, icon: <Type className="w-3.5 h-3.5" /> },
-              { id: 'etiket', label: 'Etiket & Kop Gambar', icon: <FileText className="w-3.5 h-3.5" /> },
-              { id: 'legend', label: `Keterangan Gambar (${activeSheet.legendItems.length})`, icon: <ListChecks className="w-3.5 h-3.5" /> },
-            ] as Array<{ id: InspectorTab; label: string; icon: React.ReactNode }>
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setInspectorTab(tab.id)}
-              className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                inspectorTab === tab.id
-                  ? 'app-accent-btn'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-              }`}
-            >
-              {tab.icon}
-              <span>{tab.label}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="p-4 sm:p-5">
-          {/* TAB 1: Selected Element Inspector */}
-          {inspectorTab === 'selected' && (
-            <div>
-              {!selectedEntity && (
-                <div className="text-center py-6 space-y-2">
-                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                    Klik tiang, kabel, topang, teks label, etiket, atau legenda di lembar gambar di atas untuk mengedit.
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Anda juga dapat menyeret tiang/label langsung di kanvas atau menambah/edit/hapus seluruh item melalui tab tabel di samping.
-                  </p>
-                </div>
-              )}
-
-              {selectedNode && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Edit {NODE_KIND_LABELS[selectedNode.kind]} ({selectedNode.code || selectedNode.id})
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Ubah kode tiang, nomor urut, jumlah tiang, status warna, grounding, atau hapus tiang.
-                      </p>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => deleteNode(selectedNode.id)}
-                      className="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Hapus Tiang/Gardu
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Jenis Simbol
-                      </label>
-                      <select
-                        value={selectedNode.kind}
-                        onChange={(e) =>
-                          updateNode(selectedNode.id, { kind: e.target.value as AsbuiltNodeKind })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                    {contextMenu && (
+                      <div
+                        className="fixed z-50 min-w-[190px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5 text-xs space-y-0.5"
+                        style={{
+                          left: `${Math.min(window.innerWidth - 210, contextMenu.x)}px`,
+                          top: `${Math.min(window.innerHeight - 240, contextMenu.y)}px`,
+                        }}
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <option value="tiang-tm">Tiang TM</option>
-                        <option value="tiang-tr">Tiang TR</option>
-                        <option value="gardu-cantol">Gardu Cantol</option>
-                        <option value="gardu-portal">Gardu Portal</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Status Pekerjaan
-                      </label>
-                      <select
-                        value={selectedNode.workStatus}
-                        onChange={(e) =>
-                          updateNode(selectedNode.id, {
-                            workStatus: e.target.value as AsbuiltWorkStatus,
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-                      >
-                        <option value="baru">Baru (Biru)</option>
-                        <option value="rehab">Rehab (Kuning)</option>
-                        <option value="bongkar">Bongkar (Merah)</option>
-                        <option value="existing">Existing (Hitam)</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Kode Tiang (TR3/TM1)
-                      </label>
-                      <input
-                        type="text"
-                        value={selectedNode.code}
-                        onChange={(e) => updateNode(selectedNode.id, { code: e.target.value })}
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        No. Urut Tiang
-                      </label>
-                      <input
-                        type="text"
-                        value={selectedNode.poleIndex || ''}
-                        onChange={(e) =>
-                          updateNode(selectedNode.id, { poleIndex: e.target.value })
-                        }
-                        placeholder="1"
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Total / Segmen
-                      </label>
-                      <input
-                        type="text"
-                        value={selectedNode.poleTotal || ''}
-                        onChange={(e) =>
-                          updateNode(selectedNode.id, { poleTotal: e.target.value })
-                        }
-                        placeholder="9"
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Grounding / Arde
-                      </label>
-                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() =>
-                            updateNode(selectedNode.id, {
-                              hasGrounding: !selectedNode.hasGrounding,
-                            })
-                          }
-                          className={`flex-1 py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
-                            selectedNode.hasGrounding
-                              ? 'app-accent-soft'
-                              : 'border-slate-200 dark:border-slate-700 text-slate-500'
-                          }`}
+                          onClick={() => {
+                            setSelectedEntity(contextMenu.entity);
+                            setInspectorTab('selected');
+                            setContextMenu(null);
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2 cursor-pointer"
                         >
-                          {selectedNode.hasGrounding ? 'Aktif' : 'Nonaktif'}
+                          <PenTool className="w-3.5 h-3.5 text-sky-600" />
+                          Edit Properti Item
                         </button>
-                        {selectedNode.hasGrounding && (
-                          <select
-                            value={selectedNode.groundingDir || 'bottom'}
-                            onChange={(e) =>
-                              updateNode(selectedNode.id, {
-                                groundingDir: e.target.value as 'left' | 'right' | 'top' | 'bottom',
-                              })
-                            }
-                            className="px-2 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                          >
-                            <option value="bottom">Bawah</option>
-                            <option value="top">Atas</option>
-                            <option value="left">Kiri</option>
-                            <option value="right">Kanan</option>
-                          </select>
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Posisi X Kanvas
-                      </label>
-                      <input
-                        type="number"
-                        value={selectedNode.x}
-                        onChange={(e) =>
-                          updateNode(selectedNode.id, { x: Number(e.target.value) || 0 })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Posisi Y Kanvas
-                      </label>
-                      <input
-                        type="number"
-                        value={selectedNode.y}
-                        onChange={(e) =>
-                          updateNode(selectedNode.id, { y: Number(e.target.value) || 0 })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Geser Kotak Label X
-                      </label>
-                      <input
-                        type="number"
-                        value={selectedNode.calloutDx ?? 28}
-                        onChange={(e) =>
-                          updateNode(selectedNode.id, { calloutDx: Number(e.target.value) || 0 })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Geser Label Y
-                      </label>
-                      <input
-                        type="number"
-                        value={selectedNode.calloutDy ?? 0}
-                        onChange={(e) =>
-                          updateNode(selectedNode.id, { calloutDy: Number(e.target.value) || 0 })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Model Label
-                      </label>
-                      <select
-                        value={
-                          selectedNode.calloutStyle ||
-                          activeSheet.defaultCalloutStyle ||
-                          'kotak'
-                        }
-                        onChange={(e) =>
-                          updateNode(selectedNode.id, {
-                            calloutStyle: e.target.value as AsbuiltCalloutStyle,
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-                      >
-                        <option value="kotak">Kotak Pil</option>
-                        <option value="balon">Balon Bulat</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Warna &amp; Isi Bawah Balon
-                      </label>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="color"
-                          value={selectedNode.balloonColor || '#B91C1C'}
-                          onChange={(e) =>
-                            updateNode(selectedNode.id, { balloonColor: e.target.value })
-                          }
-                          title="Warna Garis Balon"
-                          className="h-9 w-10 rounded-lg border border-slate-200 cursor-pointer shrink-0"
-                        />
-                        <input
-                          type="text"
-                          value={selectedNode.balloonBottomText || ''}
-                          onChange={(e) =>
-                            updateNode(selectedNode.id, { balloonBottomText: e.target.value })
-                          }
-                          placeholder="Ket. Bawah"
-                          className="w-full px-2 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {selectedLine && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Edit Jalur Kabel ({selectedLine.kind.toUpperCase()})
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Ubah jenis kabel SUTM/SUTR, status warna pekerjaan, panjang bentangan, atau hapus jalur.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => deleteLine(selectedLine.id)}
-                      className="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Hapus Kabel
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Jenis Kabel
-                      </label>
-                      <select
-                        value={selectedLine.kind}
-                        onChange={(e) =>
-                          updateLine(selectedLine.id, { kind: e.target.value as AsbuiltLineKind })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-                      >
-                        <option value="sutm">Kabel SUTM (Putus-Titik)</option>
-                        <option value="sutr">Kabel SUTR (Garis Penuh)</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Status Warna
-                      </label>
-                      <select
-                        value={selectedLine.workStatus}
-                        onChange={(e) =>
-                          updateLine(selectedLine.id, {
-                            workStatus: e.target.value as AsbuiltWorkStatus,
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-                      >
-                        <option value="baru">Baru (Biru)</option>
-                        <option value="rehab">Rehab (Kuning)</option>
-                        <option value="bongkar">Bongkar (Merah)</option>
-                        <option value="existing">Existing (Hitam)</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Label Konduktor (Opsional)
-                      </label>
-                      <input
-                        type="text"
-                        value={selectedLine.label || ''}
-                        onChange={(e) => updateLine(selectedLine.id, { label: e.target.value })}
-                        placeholder="A3CS 70mm² / LVTC"
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Jarak Bentangan (meter)
-                      </label>
-                      <input
-                        type="number"
-                        value={selectedLine.lengthMeters ?? ''}
-                        onChange={(e) =>
-                          updateLine(selectedLine.id, {
-                            lengthMeters: e.target.value ? Number(e.target.value) : undefined,
-                          })
-                        }
-                        placeholder="45"
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {selectedRoad && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Edit Garis Jalan Abu-Abu Fleksibel ({selectedRoad.name || selectedRoad.id})
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Seret titik oranye pada garis di kanvas untuk melengkungkan jalan, atau klik tanda (+) biru untuk menambah titik belok baru.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {isMapConnected && (
-                        <button
-                          type="button"
-                          onClick={() => void handleComputeRoadFromPolesRoute(selectedRoad.id)}
-                          disabled={isComputingRoadRoute}
-                          className="px-3 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                        >
-                          {isComputingRoadRoute ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Route className="w-3.5 h-3.5" />
-                          )}
-                          Ikuti Jalur Jalan Peta
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => deleteRoad(selectedRoad.id)}
-                        className="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Hapus Jalan
-                      </button>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Nama Ruas Jalan
-                      </label>
-                      <input
-                        type="text"
-                        value={selectedRoad.name || ''}
-                        onChange={(e) => updateRoad(selectedRoad.id, { name: e.target.value })}
-                        placeholder="Jl. Akses Utama"
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Lebar Bentangan (px)
-                      </label>
-                      <input
-                        type="number"
-                        min={6}
-                        max={80}
-                        value={selectedRoad.width || 24}
-                        onChange={(e) =>
-                          updateRoad(selectedRoad.id, {
-                            width: Math.max(6, Math.min(80, Number(e.target.value) || 24)),
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Kelenturan Garis
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateRoad(selectedRoad.id, {
-                            smoothCurve: !(selectedRoad.smoothCurve !== false),
-                          })
-                        }
-                        className={`w-full py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
-                          selectedRoad.smoothCurve !== false
-                            ? 'app-accent-soft'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-500'
-                        }`}
-                      >
-                        {selectedRoad.smoothCurve !== false ? 'Kurva Halus' : 'Garis Lurus'}
-                      </button>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Opasitas ({Math.round((selectedRoad.opacity ?? 0.9) * 100)}%)
-                      </label>
-                      <input
-                        type="range"
-                        min={25}
-                        max={100}
-                        step={5}
-                        value={Math.round((selectedRoad.opacity ?? 0.9) * 100)}
-                        onChange={(e) =>
-                          updateRoad(selectedRoad.id, { opacity: Number(e.target.value) / 100 })
-                        }
-                        className="w-full mt-2 cursor-pointer"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Warna Abu-Abu Jalan
-                      </label>
-                      <div className="flex items-center gap-1">
-                        {['#E2E8F0', '#CBD5E1', '#94A3B8', '#64748B'].map((shade) => (
-                          <button
-                            key={shade}
-                            type="button"
-                            onClick={() => updateRoad(selectedRoad.id, { color: shade })}
-                            className={`h-8 flex-1 rounded-lg border cursor-pointer ${
-                              (selectedRoad.color || '#CBD5E1').toUpperCase() === shade
-                                ? 'ring-2 ring-sky-500 border-white'
-                                : 'border-slate-300'
-                            }`}
-                            style={{ backgroundColor: shade }}
-                            title={`Pilih warna ${shade}`}
-                          />
-                        ))}
-                        <input
-                          type="color"
-                          value={selectedRoad.color || '#CBD5E1'}
-                          onChange={(e) => updateRoad(selectedRoad.id, { color: e.target.value })}
-                          className="h-8 w-8 rounded-lg border border-slate-200 cursor-pointer shrink-0"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Garis Putus Tengah
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateRoad(selectedRoad.id, {
-                            showCenterline: !(selectedRoad.showCenterline !== false),
-                          })
-                        }
-                        className={`w-full py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
-                          selectedRoad.showCenterline !== false
-                            ? 'app-accent-soft'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-500'
-                        }`}
-                      >
-                        {selectedRoad.showCenterline !== false ? 'Tampil' : 'Sembunyikan'}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-slate-500 mr-1">
-                      Titik Belok ({selectedRoad.points.length}):
-                    </span>
-                    {selectedRoad.points.map((pt, idx) => (
-                      <span
-                        key={idx}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-mono text-slate-700 dark:text-slate-300"
-                      >
-                        #{idx + 1} ({pt.x},{pt.y})
-                        {selectedRoad.points.length > 2 && (
-                          <button
-                            type="button"
-                            onClick={() => deleteRoadPointAt(selectedRoad.id, idx)}
-                            className="text-rose-500 hover:text-rose-700 cursor-pointer"
-                            title="Hapus titik ini"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {selectedStay && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Edit {selectedStay.kind === 'topang-tarik' ? 'Topang Tarik' : 'Topang Tekan'}
-                      </h4>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => deleteStay(selectedStay.id)}
-                      className="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Hapus Topang
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Jenis Topang
-                      </label>
-                      <select
-                        value={selectedStay.kind}
-                        onChange={(e) =>
-                          updateStay(selectedStay.id, { kind: e.target.value as AsbuiltStayKind })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-                      >
-                        <option value="topang-tarik">Topang Tarik</option>
-                        <option value="topang-tekan">Topang Tekan</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Status Warna
-                      </label>
-                      <select
-                        value={selectedStay.workStatus}
-                        onChange={(e) =>
-                          updateStay(selectedStay.id, {
-                            workStatus: e.target.value as AsbuiltWorkStatus,
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-                      >
-                        <option value="baru">Baru (Biru)</option>
-                        <option value="rehab">Rehab (Kuning)</option>
-                        <option value="bongkar">Bongkar (Merah)</option>
-                        <option value="existing">Existing (Hitam)</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Sudut Arah (Derajat)
-                      </label>
-                      <input
-                        type="number"
-                        value={selectedStay.angleDeg}
-                        onChange={(e) =>
-                          updateStay(selectedStay.id, { angleDeg: Number(e.target.value) || 0 })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Panjang Garis
-                      </label>
-                      <input
-                        type="number"
-                        value={selectedStay.length}
-                        onChange={(e) =>
-                          updateStay(selectedStay.id, { length: Number(e.target.value) || 28 })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {selectedAnn && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Edit Teks Keterangan Gambar
-                      </h4>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => deleteAnnotation(selectedAnn.id)}
-                      className="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Hapus Teks
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                    <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Isi Teks (Tekan Enter untuk baris baru)
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={selectedAnn.text}
-                        onChange={(e) => updateAnnotation(selectedAnn.id, { text: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Ukuran Font
-                      </label>
-                      <input
-                        type="number"
-                        min={9}
-                        max={36}
-                        value={selectedAnn.fontSize}
-                        onChange={(e) =>
-                          updateAnnotation(selectedAnn.id, {
-                            fontSize: Number(e.target.value) || 14,
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                        Warna &amp; Tebal
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="color"
-                          value={selectedAnn.color || '#0F172A'}
-                          onChange={(e) =>
-                            updateAnnotation(selectedAnn.id, { color: e.target.value })
-                          }
-                          className="h-9 w-12 rounded-lg border border-slate-200 cursor-pointer"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateAnnotation(selectedAnn.id, { bold: !(selectedAnn.bold !== false) })
-                          }
-                          className={`px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
-                            selectedAnn.bold !== false
-                              ? 'app-accent-soft'
-                              : 'border-slate-200 text-slate-500'
-                          }`}
-                        >
-                          Bold
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 2: Full Nodes Table (Add / Edit / Delete all poles & gardu) */}
-          {inspectorTab === 'nodes' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                  Daftar Seluruh Tiang &amp; Gardu ({activeSheet.nodes.length} item)
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => applyCalloutStyleToAllNodes('balon')}
-                    className="px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Circle className="w-3.5 h-3.5" />
-                    Semua Jadi Balon
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyCalloutStyleToAllNodes('kotak')}
-                    className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
-                  >
-                    Semua Jadi Kotak
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextNum = activeSheet.nodes.length + 1;
-                      const defaultCallout = activeSheet.defaultCalloutStyle || 'kotak';
-                      const newNode: AsbuiltNode = {
-                        id: `N-${Date.now().toString().slice(-5)}`,
-                        kind: 'tiang-tr',
-                        workStatus: activeWorkStatus,
-                        x: 480,
-                        y: 360,
-                        code: 'TR1',
-                        poleIndex: String(nextNum),
-                        poleTotal: defaultCallout === 'balon' ? '12' : String(nextNum),
-                        hasGrounding: false,
-                        groundingDir: 'bottom',
-                        calloutDx: defaultCallout === 'balon' ? 0 : 28,
-                        calloutDy: defaultCallout === 'balon' ? -34 : 0,
-                        calloutStyle: defaultCallout,
-                        balloonColor: '#B91C1C',
-                      };
-                      commitSheet({ ...activeSheet, nodes: [...activeSheet.nodes, newNode] });
-                      setSelectedEntity({ type: 'node', id: newNode.id });
-                    }}
-                    className="app-accent-btn px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Tambah Tiang / Gardu
-                  </button>
-                </div>
-              </div>
-              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-                <table className="w-full text-xs text-left">
-                  <thead className="app-table-head text-[11px]">
-                    <tr>
-                      <th className="px-3 py-2.5">Kode</th>
-                      <th className="px-3 py-2.5">No</th>
-                      <th className="px-3 py-2.5">Total</th>
-                      <th className="px-3 py-2.5">Jenis Simbol</th>
-                      <th className="px-3 py-2.5">Status</th>
-                      <th className="px-3 py-2.5">X / Y</th>
-                      <th className="px-3 py-2.5">Grounding</th>
-                      <th className="px-3 py-2.5 text-right">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {activeSheet.nodes.map((node) => (
-                      <tr key={node.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                        <td className="px-2 py-1.5">
-                          <input
-                            type="text"
-                            value={node.code}
-                            onChange={(e) => updateNode(node.id, { code: e.target.value })}
-                            className="w-20 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
-                          />
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <input
-                            type="text"
-                            value={node.poleIndex || ''}
-                            onChange={(e) => updateNode(node.id, { poleIndex: e.target.value })}
-                            className="w-12 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
-                          />
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <input
-                            type="text"
-                            value={node.poleTotal || ''}
-                            onChange={(e) => updateNode(node.id, { poleTotal: e.target.value })}
-                            className="w-12 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
-                          />
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <select
-                            value={node.kind}
-                            onChange={(e) =>
-                              updateNode(node.id, { kind: e.target.value as AsbuiltNodeKind })
-                            }
-                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                          >
-                            <option value="tiang-tm">Tiang TM</option>
-                            <option value="tiang-tr">Tiang TR</option>
-                            <option value="gardu-cantol">Gardu Cantol</option>
-                            <option value="gardu-portal">Gardu Portal</option>
-                          </select>
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <select
-                            value={node.workStatus}
-                            onChange={(e) =>
-                              updateNode(node.id, {
-                                workStatus: e.target.value as AsbuiltWorkStatus,
-                              })
-                            }
-                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                          >
-                            <option value="baru">Baru</option>
-                            <option value="rehab">Rehab</option>
-                            <option value="bongkar">Bongkar</option>
-                            <option value="existing">Existing</option>
-                          </select>
-                        </td>
-                        <td className="px-2 py-1.5 font-mono tabular-nums">
-                          <div className="flex items-center gap-1">
-                            <input
-                              type="number"
-                              value={node.x}
-                              onChange={(e) =>
-                                updateNode(node.id, { x: Number(e.target.value) || 0 })
-                              }
-                              className="w-14 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                            />
-                            <input
-                              type="number"
-                              value={node.y}
-                              onChange={(e) =>
-                                updateNode(node.id, { y: Number(e.target.value) || 0 })
-                              }
-                              className="w-14 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                            />
-                          </div>
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateNode(node.id, { hasGrounding: !node.hasGrounding })
-                            }
-                            className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                              node.hasGrounding
-                                ? 'app-accent-soft'
-                                : 'border-slate-200 dark:border-slate-700 text-slate-400'
-                            }`}
-                          >
-                            {node.hasGrounding ? 'Ya' : 'Tidak'}
-                          </button>
-                        </td>
-                        <td className="px-2 py-1.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => deleteNode(node.id)}
-                            className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
-                            title="Hapus Tiang"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: Full Lines Table */}
-          {inspectorTab === 'lines' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                  Daftar Seluruh Jalur Kabel SUTM / SUTR ({activeSheet.lines.length} segmen · Total{' '}
-                  {activeSheet.lines
-                    .reduce((acc, l) => acc + (l.lengthMeters || 0), 0)
-                    .toLocaleString('id-ID')}{' '}
-                  m)
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleRecalculateAllLineSpans}
-                    className="px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Ruler className="w-3.5 h-3.5" />
-                    Hitung Jarak Antar Tiang Otomatis
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const n1 = activeSheet.nodes[0];
-                      const n2 = activeSheet.nodes[1];
-                      const autoM = computeLineSpanMeters(
-                        { x: n1 ? n1.x : 300, y: n1 ? n1.y : 300 },
-                        { x: n2 ? n2.x : 450, y: n2 ? n2.y : 300 },
-                        n1,
-                        n2,
-                        effectiveAnchor,
-                        activeSheet.canvasWidth,
-                        activeSheet.canvasHeight
-                      );
-                      const newLine: AsbuiltLine = {
-                        id: `L-${Date.now().toString().slice(-5)}`,
-                        kind: 'sutm',
-                        workStatus: activeWorkStatus,
-                        fromNodeId: n1?.id,
-                        toNodeId: n2?.id,
-                        x1: n1 ? n1.x : 300,
-                        y1: n1 ? n1.y : 300,
-                        x2: n2 ? n2.x : 450,
-                        y2: n2 ? n2.y : 300,
-                        label: '',
-                        ...(autoM ? { lengthMeters: autoM } : {}),
-                      };
-                      commitSheet({ ...activeSheet, lines: [...activeSheet.lines, newLine] });
-                    }}
-                    className="app-accent-btn px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Tambah Kabel
-                  </button>
-                </div>
-              </div>
-              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-                <table className="w-full text-xs text-left">
-                  <thead className="app-table-head text-[11px]">
-                    <tr>
-                      <th className="px-3 py-2.5">Jenis Kabel</th>
-                      <th className="px-3 py-2.5">Status</th>
-                      <th className="px-3 py-2.5">Dari Tiang</th>
-                      <th className="px-3 py-2.5">Ke Tiang</th>
-                      <th className="px-3 py-2.5">Label</th>
-                      <th className="px-3 py-2.5">Panjang (m)</th>
-                      <th className="px-3 py-2.5 text-right">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {activeSheet.lines.map((line) => (
-                      <tr key={line.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                        <td className="px-2 py-1.5">
-                          <select
-                            value={line.kind}
-                            onChange={(e) =>
-                              updateLine(line.id, { kind: e.target.value as AsbuiltLineKind })
-                            }
-                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
-                          >
-                            <option value="sutm">Kabel SUTM</option>
-                            <option value="sutr">Kabel SUTR</option>
-                          </select>
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <select
-                            value={line.workStatus}
-                            onChange={(e) =>
-                              updateLine(line.id, {
-                                workStatus: e.target.value as AsbuiltWorkStatus,
-                              })
-                            }
-                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                          >
-                            <option value="baru">Baru</option>
-                            <option value="rehab">Rehab</option>
-                            <option value="bongkar">Bongkar</option>
-                            <option value="existing">Existing</option>
-                          </select>
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <select
-                            value={line.fromNodeId || ''}
-                            onChange={(e) =>
-                              updateLine(line.id, { fromNodeId: e.target.value || undefined })
-                            }
-                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                          >
-                            <option value="">(Koordinat Bebas)</option>
-                            {activeSheet.nodes.map((n) => (
-                              <option key={n.id} value={n.id}>
-                                {n.code || n.id} {n.poleIndex ? `(${n.poleIndex}/${n.poleTotal})` : ''}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <select
-                            value={line.toNodeId || ''}
-                            onChange={(e) =>
-                              updateLine(line.id, { toNodeId: e.target.value || undefined })
-                            }
-                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                          >
-                            <option value="">(Koordinat Bebas)</option>
-                            {activeSheet.nodes.map((n) => (
-                              <option key={n.id} value={n.id}>
-                                {n.code || n.id} {n.poleIndex ? `(${n.poleIndex}/${n.poleTotal})` : ''}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <input
-                            type="text"
-                            value={line.label || ''}
-                            onChange={(e) => updateLine(line.id, { label: e.target.value })}
-                            placeholder="Label..."
-                            className="w-28 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                          />
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <input
-                            type="number"
-                            value={line.lengthMeters ?? ''}
-                            onChange={(e) =>
-                              updateLine(line.id, {
-                                lengthMeters: e.target.value ? Number(e.target.value) : undefined,
-                              })
-                            }
-                            className="w-16 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
-                          />
-                        </td>
-                        <td className="px-2 py-1.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => deleteLine(line.id)}
-                            className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
-                            title="Hapus Kabel"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3b: Bentangan Garis Jalan Abu-Abu Fleksibel */}
-          {inspectorTab === 'roads' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                  Daftar Garis Jalan Abu-Abu Fleksibel ({(activeSheet.roads || []).length} ruas)
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  {isMapConnected && (
-                    <button
-                      type="button"
-                      onClick={() => void handleComputeRoadFromPolesRoute()}
-                      disabled={isComputingRoadRoute}
-                      className="px-3 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                    >
-                      {isComputingRoadRoute ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Route className="w-3.5 h-3.5" />
-                      )}
-                      Garis Abu-Abu Ikuti Jalan Peta
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleGenerateRoadFromNodes}
-                    className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer hover:bg-slate-50"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                    Buat Garis Abu-Abu dari Jalur Tiang
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setToolMode('add-road');
-                      setPendingRoadPoints([]);
-                      flashNotice('Klik titik jalur jalan di kanvas di atas, lalu tekan Selesai Garis Jalan.');
-                    }}
-                    className="app-accent-btn px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Gambar Garis Jalan di Kanvas
-                  </button>
-                </div>
-              </div>
-
-              {(activeSheet.roads || []).length === 0 ? (
-                <div className="p-6 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
-                  Belum ada bentangan garis jalan abu-abu. Klik <strong>+ Garis Jalan</strong> di toolbar, gunakan tombol <strong>Garis Abu-Abu Ikuti Jalan Peta</strong>, atau impor file <strong>KML / KMZ</strong>.
-                </div>
-              ) : (
-                <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-                  <table className="w-full text-xs text-left">
-                    <thead className="app-table-head text-[11px]">
-                      <tr>
-                        <th className="px-3 py-2.5">Nama Ruas Jalan</th>
-                        <th className="px-3 py-2.5">Titik Belok</th>
-                        <th className="px-3 py-2.5">Kurva Halus</th>
-                        <th className="px-3 py-2.5">Lebar (px)</th>
-                        <th className="px-3 py-2.5">Warna</th>
-                        <th className="px-3 py-2.5">Garis Tengah</th>
-                        <th className="px-3 py-2.5 text-right">Aksi</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {(activeSheet.roads || []).map((road) => (
-                        <tr key={road.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="text"
-                              value={road.name || ''}
-                              onChange={(e) => updateRoad(road.id, { name: e.target.value })}
-                              placeholder="Nama Jalan"
-                              className="w-40 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
-                            />
-                          </td>
-                          <td className="px-3 py-1.5 font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                            {road.points.length} titik
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateRoad(road.id, {
-                                  smoothCurve: !(road.smoothCurve !== false),
-                                })
-                              }
-                              className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                                road.smoothCurve !== false
-                                  ? 'app-accent-soft'
-                                  : 'border-slate-200 dark:border-slate-700 text-slate-400'
-                              }`}
-                            >
-                              {road.smoothCurve !== false ? 'Fleksibel' : 'Lurus'}
-                            </button>
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="number"
-                              min={6}
-                              max={80}
-                              value={road.width || 24}
-                              onChange={(e) =>
-                                updateRoad(road.id, {
-                                  width: Math.max(6, Math.min(80, Number(e.target.value) || 24)),
-                                })
-                              }
-                              className="w-16 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="color"
-                              value={road.color || '#CBD5E1'}
-                              onChange={(e) => updateRoad(road.id, { color: e.target.value })}
-                              className="h-7 w-10 rounded border border-slate-200 cursor-pointer"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateRoad(road.id, {
-                                  showCenterline: !(road.showCenterline !== false),
-                                })
-                              }
-                              className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                                road.showCenterline !== false
-                                  ? 'app-accent-soft'
-                                  : 'border-slate-200 dark:border-slate-700 text-slate-400'
-                              }`}
-                            >
-                              {road.showCenterline !== false ? 'Ya' : 'Tidak'}
-                            </button>
-                          </td>
-                          <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                        {contextMenu.entity.type === 'road' && (
+                          <>
                             <button
                               type="button"
                               onClick={() => {
-                                setSelectedEntity({ type: 'road', id: road.id });
-                                setInspectorTab('selected');
-                                setToolMode('select');
+                                appendRoadEndPoint(contextMenu.entity.id);
+                                setContextMenu(null);
                               }}
-                              className="px-2 py-1 text-[11px] font-semibold text-sky-600 hover:bg-sky-50 rounded-lg cursor-pointer mr-1"
-                              title="Edit titik belok garis di kanvas"
+                              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-2 cursor-pointer"
                             >
-                              Edit Titik
+                              <Plus className="w-3.5 h-3.5 text-sky-600" />
+                              Tambah Titik Ujung Jalan
                             </button>
+                            {contextMenu.roadVertexIndex !== undefined && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  deleteRoadPointAt(contextMenu.entity.id, contextMenu.roadVertexIndex!);
+                                  setContextMenu(null);
+                                }}
+                                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-950/40 font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-2 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                Hapus Titik Belok #{contextMenu.roadVertexIndex + 1}
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {contextMenu.entity.type !== 'line' && (
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateEntity(contextMenu.entity)}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-2 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5 text-slate-500" />
+                            Duplikat Item
+                          </button>
+                        )}
+                        <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteEntity(contextMenu.entity)}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-2 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Hapus Item Ini
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                {/* Visio Bottom Drafting Status Bar */}
+                <div className="px-3 py-1.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="font-mono tabular-nums">
+                      {activeSheet.nodes.length} Tiang · {activeSheet.lines.length} Kabel ·{' '}
+                      {(activeSheet.roads || []).length} Jalan · {activeSheet.stays.length} Topang ·{' '}
+                      {activeSheet.annotations.length} Label
+                    </span>
+                    {isMapConnected && effectiveAnchor && (
+                      <span className="hidden sm:inline-flex items-center gap-1 font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                        <MapPin className="w-3 h-3" />
+                        {effectiveAnchor.centerLat.toFixed(5)}, {effectiveAnchor.centerLng.toFixed(5)} · Z{effectiveAnchor.zoom.toFixed(1)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowGrid((g) => !g)}
+                      className={`px-2 py-1 rounded border text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                        showGrid
+                          ? 'app-accent-soft'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                      title="Tampilkan/Sembunyikan Grid Kanvas"
+                    >
+                      <Grid3X3 className="w-3 h-3" />
+                      Grid
+                    </button>
+
+                    <div className="flex items-center border border-slate-200 dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => setZoomPercent((z) => Math.max(60, z - 10))}
+                        className="p-1 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 cursor-pointer"
+                        title="Perkecil"
+                      >
+                        <ZoomOut className="w-3 h-3" />
+                      </button>
+                      <span className="px-1.5 font-mono text-[11px] font-bold tabular-nums">
+                        {zoomPercent}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setZoomPercent((z) => Math.min(180, z + 10))}
+                        className="p-1 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 cursor-pointer"
+                        title="Perbesar"
+                      >
+                        <ZoomIn className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setZoomPercent(100)}
+                        className="p-1 border-l border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer"
+                        title="Reset Zoom 100%"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowDataTableDrawer((p) => !p)}
+                      className={`px-2.5 py-1 rounded border text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                        showDataTableDrawer
+                          ? 'app-accent-btn border-transparent'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      <Table2 className="w-3 h-3" />
+                      Tabel Data
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* RIGHT PANE: Docked Visio Properties / Inspector Pane */}
+              {showInspectorPane && (
+                <aside className="w-full lg:w-80 xl:w-[350px] shrink-0 bg-white dark:bg-slate-900 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 flex flex-col">
+                  <div className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'selected', label: 'Terpilih', icon: <MousePointer2 className="w-3 h-3" /> },
+                          { id: 'etiket', label: 'Etiket', icon: <FileText className="w-3 h-3" /> },
+                          { id: 'legend', label: 'Legenda', icon: <ListChecks className="w-3 h-3" /> },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setRightPaneTab(tab.id)}
+                          className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                            rightPaneTab === tab.id
+                              ? 'app-accent-btn'
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {tab.icon}
+                          <span>{tab.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowInspectorPane(false)}
+                      className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
+                      title="Tutup Panel Properti"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="p-3.5 overflow-y-auto lg:max-h-[720px] space-y-3 flex-1">
+                    {/* PANE TAB 1: Selected Element Inspector */}
+                    {rightPaneTab === 'selected' && (
+                      <div>
+                        {!selectedEntity && (
+                          <div className="py-6 px-3 text-center space-y-3 rounded-lg border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-950/40">
+                            <MousePointer2 className="w-6 h-6 mx-auto text-slate-400" />
+                            <div className="space-y-1">
+                              <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                                Belum Ada Elemen Terpilih
+                              </p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                                Klik tiang, kabel, jalan, topang, teks label, etiket, atau legenda di lembar gambar untuk mengubah propertinya di sini.
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => setRightPaneTab('etiket')}
+                                className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Edit Etiket
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRightPaneTab('legend')}
+                                className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Edit Legenda
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setShowDataTableDrawer(true)}
+                                className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Buka Tabel Data
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {selectedNode && (
+                          <div className="space-y-3">
+                            <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+                              <div>
+                                <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                                  {NODE_KIND_LABELS[selectedNode.kind]} ({selectedNode.code || selectedNode.id})
+                                </h4>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  Properti tiang / gardu terpilih
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => deleteNode(selectedNode.id)}
+                                className="px-2 py-1 rounded-md bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Hapus
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Jenis Simbol
+                                </label>
+                                <select
+                                  value={selectedNode.kind}
+                                  onChange={(e) =>
+                                    updateNode(selectedNode.id, { kind: e.target.value as AsbuiltNodeKind })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                                >
+                                  <option value="tiang-tm">Tiang TM</option>
+                                  <option value="tiang-tr">Tiang TR</option>
+                                  <option value="gardu-cantol">Gardu Cantol</option>
+                                  <option value="gardu-portal">Gardu Portal</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Status Pekerjaan
+                                </label>
+                                <select
+                                  value={selectedNode.workStatus}
+                                  onChange={(e) =>
+                                    updateNode(selectedNode.id, {
+                                      workStatus: e.target.value as AsbuiltWorkStatus,
+                                    })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                                >
+                                  <option value="baru">Baru (Biru)</option>
+                                  <option value="rehab">Rehab (Kuning)</option>
+                                  <option value="bongkar">Bongkar (Merah)</option>
+                                  <option value="existing">Existing (Hitam)</option>
+                                </select>
+                              </div>
+                              <div className="col-span-2">
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Kode Tiang (TR3 / TM1)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={selectedNode.code}
+                                  onChange={(e) => updateNode(selectedNode.id, { code: e.target.value })}
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  No. Urut Tiang
+                                </label>
+                                <input
+                                  type="text"
+                                  value={selectedNode.poleIndex || ''}
+                                  onChange={(e) =>
+                                    updateNode(selectedNode.id, { poleIndex: e.target.value })
+                                  }
+                                  placeholder="1"
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Total / Segmen
+                                </label>
+                                <input
+                                  type="text"
+                                  value={selectedNode.poleTotal || ''}
+                                  onChange={(e) =>
+                                    updateNode(selectedNode.id, { poleTotal: e.target.value })
+                                  }
+                                  placeholder="9"
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div className="col-span-2">
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Grounding / Arde
+                                </label>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateNode(selectedNode.id, {
+                                        hasGrounding: !selectedNode.hasGrounding,
+                                      })
+                                    }
+                                    className={`flex-1 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                                      selectedNode.hasGrounding
+                                        ? 'app-accent-soft'
+                                        : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                                    }`}
+                                  >
+                                    {selectedNode.hasGrounding ? 'Aktif' : 'Nonaktif'}
+                                  </button>
+                                  {selectedNode.hasGrounding && (
+                                    <select
+                                      value={selectedNode.groundingDir || 'bottom'}
+                                      onChange={(e) =>
+                                        updateNode(selectedNode.id, {
+                                          groundingDir: e.target.value as 'left' | 'right' | 'top' | 'bottom',
+                                        })
+                                      }
+                                      className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                                    >
+                                      <option value="bottom">Bawah</option>
+                                      <option value="top">Atas</option>
+                                      <option value="left">Kiri</option>
+                                      <option value="right">Kanan</option>
+                                    </select>
+                                  )}
+                                </div>
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Posisi X Kanvas
+                                </label>
+                                <input
+                                  type="number"
+                                  value={selectedNode.x}
+                                  onChange={(e) =>
+                                    updateNode(selectedNode.id, { x: Number(e.target.value) || 0 })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Posisi Y Kanvas
+                                </label>
+                                <input
+                                  type="number"
+                                  value={selectedNode.y}
+                                  onChange={(e) =>
+                                    updateNode(selectedNode.id, { y: Number(e.target.value) || 0 })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Geser Label X
+                                </label>
+                                <input
+                                  type="number"
+                                  value={selectedNode.calloutDx ?? 28}
+                                  onChange={(e) =>
+                                    updateNode(selectedNode.id, { calloutDx: Number(e.target.value) || 0 })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Geser Label Y
+                                </label>
+                                <input
+                                  type="number"
+                                  value={selectedNode.calloutDy ?? 0}
+                                  onChange={(e) =>
+                                    updateNode(selectedNode.id, { calloutDy: Number(e.target.value) || 0 })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Model Label
+                                </label>
+                                <select
+                                  value={
+                                    selectedNode.calloutStyle ||
+                                    activeSheet.defaultCalloutStyle ||
+                                    'kotak'
+                                  }
+                                  onChange={(e) =>
+                                    updateNode(selectedNode.id, {
+                                      calloutStyle: e.target.value as AsbuiltCalloutStyle,
+                                    })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                                >
+                                  <option value="kotak">Kotak Pil</option>
+                                  <option value="balon">Balon Bulat</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Warna &amp; Ket. Balon
+                                </label>
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="color"
+                                    value={selectedNode.balloonColor || '#B91C1C'}
+                                    onChange={(e) =>
+                                      updateNode(selectedNode.id, { balloonColor: e.target.value })
+                                    }
+                                    title="Warna Garis Balon"
+                                    className="h-8 w-8 rounded border border-slate-200 cursor-pointer shrink-0"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={selectedNode.balloonBottomText || ''}
+                                    onChange={(e) =>
+                                      updateNode(selectedNode.id, { balloonBottomText: e.target.value })
+                                    }
+                                    placeholder="Ket."
+                                    className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {selectedLine && (
+                          <div className="space-y-3">
+                            <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+                              <div>
+                                <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                                  Jalur Kabel ({selectedLine.kind.toUpperCase()})
+                                </h4>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  Ubah jenis kabel, status &amp; jarak bentang
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => deleteLine(selectedLine.id)}
+                                className="px-2 py-1 rounded-md bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Hapus
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Jenis Kabel
+                                </label>
+                                <select
+                                  value={selectedLine.kind}
+                                  onChange={(e) =>
+                                    updateLine(selectedLine.id, { kind: e.target.value as AsbuiltLineKind })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                                >
+                                  <option value="sutm">Kabel SUTM (Putus-Titik)</option>
+                                  <option value="sutr">Kabel SUTR (Garis Penuh)</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Status Warna
+                                </label>
+                                <select
+                                  value={selectedLine.workStatus}
+                                  onChange={(e) =>
+                                    updateLine(selectedLine.id, {
+                                      workStatus: e.target.value as AsbuiltWorkStatus,
+                                    })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                                >
+                                  <option value="baru">Baru (Biru)</option>
+                                  <option value="rehab">Rehab (Kuning)</option>
+                                  <option value="bongkar">Bongkar (Merah)</option>
+                                  <option value="existing">Existing (Hitam)</option>
+                                </select>
+                              </div>
+                              <div className="col-span-2">
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Label Konduktor (Opsional)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={selectedLine.label || ''}
+                                  onChange={(e) => updateLine(selectedLine.id, { label: e.target.value })}
+                                  placeholder="A3CS 70mm² / LVTC"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                                />
+                              </div>
+                              <div className="col-span-2">
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Jarak Bentangan (meter)
+                                </label>
+                                <input
+                                  type="number"
+                                  value={selectedLine.lengthMeters ?? ''}
+                                  onChange={(e) =>
+                                    updateLine(selectedLine.id, {
+                                      lengthMeters: e.target.value ? Number(e.target.value) : undefined,
+                                    })
+                                  }
+                                  placeholder="45"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {selectedRoad && (
+                          <div className="space-y-3">
+                            <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+                              <div>
+                                <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                                  Garis Jalan ({selectedRoad.name || selectedRoad.id})
+                                </h4>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  Seret badan jalan atau titik oranye, double-klik titik untuk hapus, klik (+) biru untuk belokan baru.
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => deleteRoad(selectedRoad.id)}
+                                className="px-2 py-1 rounded-md bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Hapus
+                              </button>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => appendRoadEndPoint(selectedRoad.id)}
+                                className="flex-1 px-2.5 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                Tambah Titik Ujung
+                              </button>
+                              {isMapConnected && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleComputeRoadFromPolesRoute(selectedRoad.id)}
+                                  disabled={isComputingRoadRoute}
+                                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                >
+                                  {isComputingRoadRoute ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Route className="w-3.5 h-3.5" />
+                                  )}
+                                  Ikuti Jalan Peta
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div className="col-span-2">
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Nama Ruas Jalan (kosongkan agar bersih)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={selectedRoad.name || ''}
+                                  onChange={(e) => updateRoad(selectedRoad.id, { name: e.target.value })}
+                                  placeholder="Kosong / Jl. Akses Utama"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Lebar (px)
+                                </label>
+                                <input
+                                  type="number"
+                                  min={6}
+                                  max={80}
+                                  value={selectedRoad.width || 24}
+                                  onChange={(e) =>
+                                    updateRoad(selectedRoad.id, {
+                                      width: Math.max(6, Math.min(80, Number(e.target.value) || 24)),
+                                    })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Kelenturan
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRoad(selectedRoad.id, {
+                                      smoothCurve: !(selectedRoad.smoothCurve !== false),
+                                    })
+                                  }
+                                  className={`w-full py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                                    selectedRoad.smoothCurve !== false
+                                      ? 'app-accent-soft'
+                                      : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                                  }`}
+                                >
+                                  {selectedRoad.smoothCurve !== false ? 'Kurva Halus' : 'Garis Lurus'}
+                                </button>
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Opasitas ({Math.round((selectedRoad.opacity ?? 0.9) * 100)}%)
+                                </label>
+                                <input
+                                  type="range"
+                                  min={25}
+                                  max={100}
+                                  step={5}
+                                  value={Math.round((selectedRoad.opacity ?? 0.9) * 100)}
+                                  onChange={(e) =>
+                                    updateRoad(selectedRoad.id, { opacity: Number(e.target.value) / 100 })
+                                  }
+                                  className="w-full mt-1.5 cursor-pointer"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Garis Tepi Jalan
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRoad(selectedRoad.id, {
+                                      borderColor:
+                                        selectedRoad.borderColor === 'none' ? '#94A3B8' : 'none',
+                                    })
+                                  }
+                                  className={`w-full py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                                    selectedRoad.borderColor !== 'none'
+                                      ? 'app-accent-soft'
+                                      : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                                  }`}
+                                >
+                                  {selectedRoad.borderColor !== 'none' ? 'Bertopi Tepi' : 'Polos Bersih'}
+                                </button>
+                              </div>
+                              <div className="col-span-2">
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Warna Abu-Abu Jalan
+                                </label>
+                                <div className="flex items-center gap-1">
+                                  {['#E2E8F0', '#CBD5E1', '#94A3B8', '#64748B'].map((shade) => (
+                                    <button
+                                      key={shade}
+                                      type="button"
+                                      onClick={() => updateRoad(selectedRoad.id, { color: shade })}
+                                      className={`h-7 flex-1 rounded-md border cursor-pointer ${
+                                        (selectedRoad.color || '#CBD5E1').toUpperCase() === shade
+                                          ? 'ring-2 ring-sky-500 border-white'
+                                          : 'border-slate-300'
+                                      }`}
+                                      style={{ backgroundColor: shade }}
+                                      title={`Pilih warna ${shade}`}
+                                    />
+                                  ))}
+                                  <input
+                                    type="color"
+                                    value={selectedRoad.color || '#CBD5E1'}
+                                    onChange={(e) => updateRoad(selectedRoad.id, { color: e.target.value })}
+                                    className="h-7 w-8 rounded border border-slate-200 cursor-pointer shrink-0"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1">
+                              <div className="text-[11px] font-semibold text-slate-500">
+                                Titik Belok ({selectedRoad.points.length}) — klik X untuk hapus titik
+                              </div>
+                              <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+                                {selectedRoad.points.map((pt, idx) => (
+                                  <span
+                                    key={idx}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono text-slate-700 dark:text-slate-300"
+                                  >
+                                    #{idx + 1} ({pt.x},{pt.y})
+                                    {selectedRoad.points.length > 2 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => deleteRoadPointAt(selectedRoad.id, idx)}
+                                        className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                                        title="Hapus titik ini"
+                                      >
+                                        <X className="w-2.5 h-2.5" />
+                                      </button>
+                                    )}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {selectedStay && (
+                          <div className="space-y-3">
+                            <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+                              <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                                {selectedStay.kind === 'topang-tarik' ? 'Topang Tarik' : 'Topang Tekan'}
+                              </h4>
+                              <button
+                                type="button"
+                                onClick={() => deleteStay(selectedStay.id)}
+                                className="px-2 py-1 rounded-md bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Hapus
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Jenis Topang
+                                </label>
+                                <select
+                                  value={selectedStay.kind}
+                                  onChange={(e) =>
+                                    updateStay(selectedStay.id, { kind: e.target.value as AsbuiltStayKind })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                                >
+                                  <option value="topang-tarik">Topang Tarik</option>
+                                  <option value="topang-tekan">Topang Tekan</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Status Warna
+                                </label>
+                                <select
+                                  value={selectedStay.workStatus}
+                                  onChange={(e) =>
+                                    updateStay(selectedStay.id, {
+                                      workStatus: e.target.value as AsbuiltWorkStatus,
+                                    })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                                >
+                                  <option value="baru">Baru (Biru)</option>
+                                  <option value="rehab">Rehab (Kuning)</option>
+                                  <option value="bongkar">Bongkar (Merah)</option>
+                                  <option value="existing">Existing (Hitam)</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Sudut Arah (°)
+                                </label>
+                                <input
+                                  type="number"
+                                  value={selectedStay.angleDeg}
+                                  onChange={(e) =>
+                                    updateStay(selectedStay.id, { angleDeg: Number(e.target.value) || 0 })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Panjang Garis
+                                </label>
+                                <input
+                                  type="number"
+                                  value={selectedStay.length}
+                                  onChange={(e) =>
+                                    updateStay(selectedStay.id, { length: Number(e.target.value) || 28 })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {selectedAnn && (
+                          <div className="space-y-3">
+                            <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+                              <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                                Teks Keterangan
+                              </h4>
+                              <button
+                                type="button"
+                                onClick={() => deleteAnnotation(selectedAnn.id)}
+                                className="px-2 py-1 rounded-md bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Hapus
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div className="col-span-2">
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Isi Teks (Enter = baris baru)
+                                </label>
+                                <textarea
+                                  rows={3}
+                                  value={selectedAnn.text}
+                                  onChange={(e) => updateAnnotation(selectedAnn.id, { text: e.target.value })}
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Ukuran Font
+                                </label>
+                                <input
+                                  type="number"
+                                  min={9}
+                                  max={36}
+                                  value={selectedAnn.fontSize}
+                                  onChange={(e) =>
+                                    updateAnnotation(selectedAnn.id, {
+                                      fontSize: Number(e.target.value) || 14,
+                                    })
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                  Warna &amp; Tebal
+                                </label>
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="color"
+                                    value={selectedAnn.color || '#0F172A'}
+                                    onChange={(e) =>
+                                      updateAnnotation(selectedAnn.id, { color: e.target.value })
+                                    }
+                                    className="h-8 w-9 rounded border border-slate-200 cursor-pointer shrink-0"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateAnnotation(selectedAnn.id, { bold: !(selectedAnn.bold !== false) })
+                                    }
+                                    className={`flex-1 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                                      selectedAnn.bold !== false
+                                        ? 'app-accent-soft'
+                                        : 'border-slate-200 text-slate-500'
+                                    }`}
+                                  >
+                                    Bold
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* PANE TAB 2: Etiket & Kop Perusahaan */}
+                    {rightPaneTab === 'etiket' && (
+                      <div className="space-y-2.5 text-xs">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                            Nama Sheet (Menu Pilihan)
+                          </label>
+                          <input
+                            type="text"
+                            value={activeSheet.sheetTitle}
+                            onChange={(e) =>
+                              commitSheet({ ...activeSheet, sheetTitle: e.target.value }, false)
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                            Hubungkan Nomor SPBJ
+                          </label>
+                          <select
+                            value={activeSheet.spbjId || ''}
+                            onChange={(e) => {
+                              const sp = spbjList.find((s) => s.id === e.target.value);
+                              commitSheet({
+                                ...activeSheet,
+                                spbjId: sp?.id,
+                                spbjNumber: sp?.spbjNumber,
+                              });
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                          >
+                            <option value="">-- Tidak terhubung SPBJ --</option>
+                            {spbjList.map((spbj) => (
+                              <option key={spbj.id} value={spbj.id}>
+                                {spbj.spbjNumber} — {spbj.up3Name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                            Nama Perusahaan (Kop Etiket)
+                          </label>
+                          <input
+                            type="text"
+                            value={activeSheet.companyName}
+                            onChange={(e) =>
+                              commitSheet({ ...activeSheet, companyName: e.target.value }, false)
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                            Alamat Perusahaan
+                          </label>
+                          <input
+                            type="text"
+                            value={activeSheet.companyAddress}
+                            onChange={(e) =>
+                              commitSheet({ ...activeSheet, companyAddress: e.target.value }, false)
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                              Kota
+                            </label>
+                            <input
+                              type="text"
+                              value={activeSheet.companyCity}
+                              onChange={(e) =>
+                                commitSheet({ ...activeSheet, companyCity: e.target.value }, false)
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                            />
+                          </div>
+                          <div className="flex items-end">
                             <button
                               type="button"
-                              onClick={() => deleteRoad(road.id)}
-                              className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
-                              title="Hapus Garis Jalan"
+                              onClick={() =>
+                                commitSheet({ ...activeSheet, showLogo: !(activeSheet.showLogo !== false) })
+                              }
+                              className={`w-full px-2 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                                activeSheet.showLogo !== false
+                                  ? 'app-accent-soft'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                              }`}
+                            >
+                              {activeSheet.showLogo !== false ? 'Logo: Tampil' : 'Logo: Sembunyi'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                            JUDUL GAMBAR
+                          </label>
+                          <input
+                            type="text"
+                            value={activeSheet.drawingTitle}
+                            onChange={(e) =>
+                              commitSheet({ ...activeSheet, drawingTitle: e.target.value }, false)
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                            LOKASI
+                          </label>
+                          <input
+                            type="text"
+                            value={activeSheet.locationName}
+                            onChange={(e) =>
+                              commitSheet({ ...activeSheet, locationName: e.target.value }, false)
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                            DIGAMBAR OLEH
+                          </label>
+                          <input
+                            type="text"
+                            value={activeSheet.drawnBy}
+                            onChange={(e) =>
+                              commitSheet({ ...activeSheet, drawnBy: e.target.value }, false)
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                              DIPERIKSA OLEH
+                            </label>
+                            <input
+                              type="text"
+                              value={activeSheet.checkedBy}
+                              onChange={(e) =>
+                                commitSheet({ ...activeSheet, checkedBy: e.target.value }, false)
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                              DISETUJUI OLEH
+                            </label>
+                            <input
+                              type="text"
+                              value={activeSheet.approvedBy}
+                              onChange={(e) =>
+                                commitSheet({ ...activeSheet, approvedBy: e.target.value }, false)
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                              TANGGAL
+                            </label>
+                            <input
+                              type="text"
+                              value={activeSheet.drawingDate}
+                              onChange={(e) =>
+                                commitSheet({ ...activeSheet, drawingDate: e.target.value }, false)
+                              }
+                              placeholder="01 Des 2026"
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                              Arah Utara (°)
+                            </label>
+                            <input
+                              type="number"
+                              min={-360}
+                              max={360}
+                              value={activeSheet.northAngle}
+                              onChange={(e) =>
+                                commitSheet(
+                                  { ...activeSheet, northAngle: Number(e.target.value) || 0 },
+                                  false
+                                )
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* PANE TAB 3: Legend / Keterangan Gambar */}
+                    {rightPaneTab === 'legend' && (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                            Keterangan Gambar ({sortedLegend.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={addLegendItem}
+                            className="app-accent-btn px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Plus className="w-3 h-3" />
+                            Tambah
+                          </button>
+                        </div>
+                        <div className="space-y-2">
+                          {sortedLegend.map((leg) => (
+                            <div
+                              key={leg.id}
+                              className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-1.5 text-xs"
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <div className="p-1 bg-white rounded border border-slate-200 shrink-0">
+                                  {renderLegendSymbolSvg(leg)}
+                                </div>
+                                <select
+                                  value={leg.symbolType}
+                                  onChange={(e) =>
+                                    updateLegendItem(leg.id, {
+                                      symbolType: e.target.value as AsbuiltLegendSymbol,
+                                    })
+                                  }
+                                  className="flex-1 min-w-0 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px]"
+                                >
+                                  {Object.entries(LEGEND_SYMBOL_LABELS).map(([k, lbl]) => (
+                                    <option key={k} value={k}>
+                                      {lbl}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  type="color"
+                                  value={leg.color || '#000000'}
+                                  onChange={(e) => updateLegendItem(leg.id, { color: e.target.value })}
+                                  className="h-7 w-7 rounded border border-slate-200 cursor-pointer shrink-0"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => deleteLegendItem(leg.id)}
+                                  className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer shrink-0"
+                                  title="Hapus Item Legenda"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                              <input
+                                type="text"
+                                value={leg.label}
+                                onChange={(e) => updateLegendItem(leg.id, { label: e.target.value })}
+                                className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </aside>
+              )}
+            </div>
+          </div>
+
+          {/* COLLAPSIBLE BOTTOM DRAWER: Visio External Data Window (Tabel Data Elemen) */}
+          {showDataTableDrawer && (
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      { id: 'nodes', label: `Tiang & Gardu (${activeSheet.nodes.length})`, icon: <CircleDot className="w-3.5 h-3.5" /> },
+                      { id: 'lines', label: `Kabel SUTM/SUTR (${activeSheet.lines.length})`, icon: <GitCommitHorizontal className="w-3.5 h-3.5" /> },
+                      { id: 'roads', label: `Garis Jalan (${(activeSheet.roads || []).length})`, icon: <Route className="w-3.5 h-3.5" /> },
+                      { id: 'stays-text', label: `Topang & Teks (${activeSheet.stays.length + activeSheet.annotations.length})`, icon: <Type className="w-3.5 h-3.5" /> },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setDataDrawerTab(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                        dataDrawerTab === tab.id
+                          ? 'app-accent-btn'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {tab.icon}
+                      <span>{tab.label}</span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowDataTableDrawer(false)}
+                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Tutup Tabel
+                </button>
+              </div>
+
+              <div className="p-4">
+                {/* DRAWER TAB 1: Full Nodes Table */}
+                {dataDrawerTab === 'nodes' && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Daftar Seluruh Tiang &amp; Gardu ({activeSheet.nodes.length} item)
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {activeSheet.nodes.length > 0 && (
+                          confirmClearCategory === 'nodes' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                              Hapus semua tiang?
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  commitSheet({ ...activeSheet, nodes: [], lines: [], stays: [] });
+                                  setSelectedEntity(null);
+                                  setConfirmClearCategory(null);
+                                  flashNotice('Semua tiang, kabel & topang dihapus');
+                                }}
+                                className="p-0.5 text-rose-600 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmClearCategory(null)}
+                                className="p-0.5 text-slate-500 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmClearCategory('nodes')}
+                              className="px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Hapus Semua Tiang
+                            </button>
+                          )
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => applyCalloutStyleToAllNodes('balon')}
+                          className="px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Circle className="w-3.5 h-3.5" />
+                          Semua Jadi Balon
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyCalloutStyleToAllNodes('kotak')}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                        >
+                          Semua Jadi Kotak
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextNum = activeSheet.nodes.length + 1;
+                            const defaultCallout = activeSheet.defaultCalloutStyle || 'kotak';
+                            const newNode: AsbuiltNode = {
+                              id: `N-${Date.now().toString().slice(-5)}`,
+                              kind: 'tiang-tr',
+                              workStatus: activeWorkStatus,
+                              x: 480,
+                              y: 360,
+                              code: 'TR1',
+                              poleIndex: String(nextNum),
+                              poleTotal: defaultCallout === 'balon' ? '12' : String(nextNum),
+                              hasGrounding: false,
+                              groundingDir: 'bottom',
+                              calloutDx: defaultCallout === 'balon' ? 0 : 28,
+                              calloutDy: defaultCallout === 'balon' ? -34 : 0,
+                              calloutStyle: defaultCallout,
+                              balloonColor: '#B91C1C',
+                            };
+                            commitSheet({ ...activeSheet, nodes: [...activeSheet.nodes, newNode] });
+                            setSelectedEntity({ type: 'node', id: newNode.id });
+                            setInspectorTab('selected');
+                          }}
+                          className="app-accent-btn px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Tambah Tiang / Gardu
+                        </button>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                      <table className="w-full text-xs text-left">
+                        <thead className="app-table-head text-[11px]">
+                          <tr>
+                            <th className="px-3 py-2.5">Kode</th>
+                            <th className="px-3 py-2.5">No</th>
+                            <th className="px-3 py-2.5">Total</th>
+                            <th className="px-3 py-2.5">Jenis Simbol</th>
+                            <th className="px-3 py-2.5">Status</th>
+                            <th className="px-3 py-2.5">X / Y</th>
+                            <th className="px-3 py-2.5">Grounding</th>
+                            <th className="px-3 py-2.5 text-right">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {activeSheet.nodes.map((node) => (
+                            <tr key={node.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                              <td className="px-2 py-1.5">
+                                <input
+                                  type="text"
+                                  value={node.code}
+                                  onChange={(e) => updateNode(node.id, { code: e.target.value })}
+                                  className="w-20 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                                />
+                              </td>
+                              <td className="px-2 py-1.5">
+                                <input
+                                  type="text"
+                                  value={node.poleIndex || ''}
+                                  onChange={(e) => updateNode(node.id, { poleIndex: e.target.value })}
+                                  className="w-12 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
+                                />
+                              </td>
+                              <td className="px-2 py-1.5">
+                                <input
+                                  type="text"
+                                  value={node.poleTotal || ''}
+                                  onChange={(e) => updateNode(node.id, { poleTotal: e.target.value })}
+                                  className="w-12 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
+                                />
+                              </td>
+                              <td className="px-2 py-1.5">
+                                <select
+                                  value={node.kind}
+                                  onChange={(e) =>
+                                    updateNode(node.id, { kind: e.target.value as AsbuiltNodeKind })
+                                  }
+                                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                                >
+                                  <option value="tiang-tm">Tiang TM</option>
+                                  <option value="tiang-tr">Tiang TR</option>
+                                  <option value="gardu-cantol">Gardu Cantol</option>
+                                  <option value="gardu-portal">Gardu Portal</option>
+                                </select>
+                              </td>
+                              <td className="px-2 py-1.5">
+                                <select
+                                  value={node.workStatus}
+                                  onChange={(e) =>
+                                    updateNode(node.id, {
+                                      workStatus: e.target.value as AsbuiltWorkStatus,
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                                >
+                                  <option value="baru">Baru</option>
+                                  <option value="rehab">Rehab</option>
+                                  <option value="bongkar">Bongkar</option>
+                                  <option value="existing">Existing</option>
+                                </select>
+                              </td>
+                              <td className="px-2 py-1.5 font-mono tabular-nums">
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    value={node.x}
+                                    onChange={(e) =>
+                                      updateNode(node.id, { x: Number(e.target.value) || 0 })
+                                    }
+                                    className="w-14 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                                  />
+                                  <input
+                                    type="number"
+                                    value={node.y}
+                                    onChange={(e) =>
+                                      updateNode(node.id, { y: Number(e.target.value) || 0 })
+                                    }
+                                    className="w-14 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                                  />
+                                </div>
+                              </td>
+                              <td className="px-2 py-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateNode(node.id, { hasGrounding: !node.hasGrounding })
+                                  }
+                                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                    node.hasGrounding
+                                      ? 'app-accent-soft'
+                                      : 'border-slate-200 dark:border-slate-700 text-slate-400'
+                                  }`}
+                                >
+                                  {node.hasGrounding ? 'Ya' : 'Tidak'}
+                                </button>
+                              </td>
+                              <td className="px-2 py-1.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => deleteNode(node.id)}
+                                  className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
+                                  title="Hapus Tiang"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* DRAWER TAB 2: Full Lines Table */}
+                {dataDrawerTab === 'lines' && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Daftar Seluruh Jalur Kabel SUTM / SUTR ({activeSheet.lines.length} segmen · Total{' '}
+                        {activeSheet.lines
+                          .reduce((acc, l) => acc + (l.lengthMeters || 0), 0)
+                          .toLocaleString('id-ID')}{' '}
+                        m)
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {activeSheet.lines.length > 0 && (
+                          confirmClearCategory === 'lines' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                              Hapus semua kabel?
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  commitSheet({ ...activeSheet, lines: [] });
+                                  if (selectedEntity?.type === 'line') setSelectedEntity(null);
+                                  setConfirmClearCategory(null);
+                                  flashNotice('Semua jalur kabel dihapus');
+                                }}
+                                className="p-0.5 text-rose-600 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmClearCategory(null)}
+                                className="p-0.5 text-slate-500 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmClearCategory('lines')}
+                              className="px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Hapus Semua Kabel
+                            </button>
+                          )
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleRecalculateAllLineSpans}
+                          className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Ruler className="w-3.5 h-3.5" />
+                          Hitung Jarak Antar Tiang Otomatis
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const n1 = activeSheet.nodes[0];
+                            const n2 = activeSheet.nodes[1];
+                            const autoM = computeLineSpanMeters(
+                              { x: n1 ? n1.x : 300, y: n1 ? n1.y : 300 },
+                              { x: n2 ? n2.x : 450, y: n2 ? n2.y : 300 },
+                              n1,
+                              n2,
+                              effectiveAnchor,
+                              activeSheet.canvasWidth,
+                              activeSheet.canvasHeight
+                            );
+                            const newLine: AsbuiltLine = {
+                              id: `L-${Date.now().toString().slice(-5)}`,
+                              kind: 'sutm',
+                              workStatus: activeWorkStatus,
+                              fromNodeId: n1?.id,
+                              toNodeId: n2?.id,
+                              x1: n1 ? n1.x : 300,
+                              y1: n1 ? n1.y : 300,
+                              x2: n2 ? n2.x : 450,
+                              y2: n2 ? n2.y : 300,
+                              label: '',
+                              ...(autoM ? { lengthMeters: autoM } : {}),
+                            };
+                            commitSheet({ ...activeSheet, lines: [...activeSheet.lines, newLine] });
+                          }}
+                          className="app-accent-btn px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Tambah Kabel
+                        </button>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                      <table className="w-full text-xs text-left">
+                        <thead className="app-table-head text-[11px]">
+                          <tr>
+                            <th className="px-3 py-2.5">Jenis Kabel</th>
+                            <th className="px-3 py-2.5">Status</th>
+                            <th className="px-3 py-2.5">Dari Tiang</th>
+                            <th className="px-3 py-2.5">Ke Tiang</th>
+                            <th className="px-3 py-2.5">Label</th>
+                            <th className="px-3 py-2.5">Panjang (m)</th>
+                            <th className="px-3 py-2.5 text-right">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {activeSheet.lines.map((line) => (
+                            <tr key={line.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                              <td className="px-2 py-1.5">
+                                <select
+                                  value={line.kind}
+                                  onChange={(e) =>
+                                    updateLine(line.id, { kind: e.target.value as AsbuiltLineKind })
+                                  }
+                                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                                >
+                                  <option value="sutm">Kabel SUTM</option>
+                                  <option value="sutr">Kabel SUTR</option>
+                                </select>
+                              </td>
+                              <td className="px-2 py-1.5">
+                                <select
+                                  value={line.workStatus}
+                                  onChange={(e) =>
+                                    updateLine(line.id, {
+                                      workStatus: e.target.value as AsbuiltWorkStatus,
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                                >
+                                  <option value="baru">Baru</option>
+                                  <option value="rehab">Rehab</option>
+                                  <option value="bongkar">Bongkar</option>
+                                  <option value="existing">Existing</option>
+                                </select>
+                              </td>
+                              <td className="px-2 py-1.5">
+                                <select
+                                  value={line.fromNodeId || ''}
+                                  onChange={(e) =>
+                                    updateLine(line.id, { fromNodeId: e.target.value || undefined })
+                                  }
+                                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                                >
+                                  <option value="">(Koordinat Bebas)</option>
+                                  {activeSheet.nodes.map((n) => (
+                                    <option key={n.id} value={n.id}>
+                                      {n.code || n.id} {n.poleIndex ? `(${n.poleIndex}/${n.poleTotal})` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="px-2 py-1.5">
+                                <select
+                                  value={line.toNodeId || ''}
+                                  onChange={(e) =>
+                                    updateLine(line.id, { toNodeId: e.target.value || undefined })
+                                  }
+                                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                                >
+                                  <option value="">(Koordinat Bebas)</option>
+                                  {activeSheet.nodes.map((n) => (
+                                    <option key={n.id} value={n.id}>
+                                      {n.code || n.id} {n.poleIndex ? `(${n.poleIndex}/${n.poleTotal})` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="px-2 py-1.5">
+                                <input
+                                  type="text"
+                                  value={line.label || ''}
+                                  onChange={(e) => updateLine(line.id, { label: e.target.value })}
+                                  placeholder="Label..."
+                                  className="w-28 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                                />
+                              </td>
+                              <td className="px-2 py-1.5">
+                                <input
+                                  type="number"
+                                  value={line.lengthMeters ?? ''}
+                                  onChange={(e) =>
+                                    updateLine(line.id, {
+                                      lengthMeters: e.target.value ? Number(e.target.value) : undefined,
+                                    })
+                                  }
+                                  className="w-16 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
+                                />
+                              </td>
+                              <td className="px-2 py-1.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => deleteLine(line.id)}
+                                  className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
+                                  title="Hapus Kabel"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* DRAWER TAB 3: Bentangan Garis Jalan Abu-Abu Fleksibel */}
+                {dataDrawerTab === 'roads' && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Daftar Garis Jalan Abu-Abu Fleksibel ({(activeSheet.roads || []).length} ruas)
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(activeSheet.roads || []).length > 0 && (
+                          confirmClearCategory === 'roads' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                              Hapus semua jalan?
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  commitSheet({ ...activeSheet, roads: [] });
+                                  if (selectedEntity?.type === 'road') setSelectedEntity(null);
+                                  setConfirmClearCategory(null);
+                                  flashNotice('Semua garis jalan dihapus');
+                                }}
+                                className="p-0.5 text-rose-600 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmClearCategory(null)}
+                                className="p-0.5 text-slate-500 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmClearCategory('roads')}
+                              className="px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Hapus Semua Jalan
+                            </button>
+                          )
+                        )}
+                        {isMapConnected && (
+                          <button
+                            type="button"
+                            onClick={() => void handleComputeRoadFromPolesRoute()}
+                            disabled={isComputingRoadRoute}
+                            className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                          >
+                            {isComputingRoadRoute ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Route className="w-3.5 h-3.5" />
+                            )}
+                            Garis Abu-Abu Ikuti Jalan Peta
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleGenerateRoadFromNodes}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer hover:bg-slate-50"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                          Buat Garis Abu-Abu dari Jalur Tiang
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setToolMode('add-road');
+                            setPendingRoadPoints([]);
+                            flashNotice('Klik titik jalur jalan di kanvas di atas, lalu tekan Selesai Garis Jalan.');
+                          }}
+                          className="app-accent-btn px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Gambar Garis Jalan di Kanvas
+                        </button>
+                      </div>
+                    </div>
+
+                    {(activeSheet.roads || []).length === 0 ? (
+                      <div className="p-6 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
+                        Belum ada bentangan garis jalan abu-abu. Pilih shape <strong>Garis Jalan</strong> di panel kiri, gunakan tombol <strong>Garis Abu-Abu Ikuti Jalan Peta</strong>, atau impor file <strong>KML / KMZ</strong>.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                        <table className="w-full text-xs text-left">
+                          <thead className="app-table-head text-[11px]">
+                            <tr>
+                              <th className="px-3 py-2.5">Nama Ruas Jalan</th>
+                              <th className="px-3 py-2.5">Titik Belok</th>
+                              <th className="px-3 py-2.5">Kurva Halus</th>
+                              <th className="px-3 py-2.5">Lebar (px)</th>
+                              <th className="px-3 py-2.5">Warna</th>
+                              <th className="px-3 py-2.5">Garis Tepi</th>
+                              <th className="px-3 py-2.5 text-right">Aksi</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {(activeSheet.roads || []).map((road) => (
+                              <tr key={road.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                                <td className="px-2 py-1.5">
+                                  <input
+                                    type="text"
+                                    value={road.name || ''}
+                                    onChange={(e) => updateRoad(road.id, { name: e.target.value })}
+                                    placeholder="Nama Jalan"
+                                    className="w-40 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                                  />
+                                </td>
+                                <td className="px-3 py-1.5 font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {road.points.length} titik
+                                </td>
+                                <td className="px-2 py-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateRoad(road.id, {
+                                        smoothCurve: !(road.smoothCurve !== false),
+                                      })
+                                    }
+                                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                      road.smoothCurve !== false
+                                        ? 'app-accent-soft'
+                                        : 'border-slate-200 dark:border-slate-700 text-slate-400'
+                                    }`}
+                                  >
+                                    {road.smoothCurve !== false ? 'Fleksibel' : 'Lurus'}
+                                  </button>
+                                </td>
+                                <td className="px-2 py-1.5">
+                                  <input
+                                    type="number"
+                                    min={6}
+                                    max={80}
+                                    value={road.width || 24}
+                                    onChange={(e) =>
+                                      updateRoad(road.id, {
+                                        width: Math.max(6, Math.min(80, Number(e.target.value) || 24)),
+                                      })
+                                    }
+                                    className="w-16 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
+                                  />
+                                </td>
+                                <td className="px-2 py-1.5">
+                                  <input
+                                    type="color"
+                                    value={road.color || '#CBD5E1'}
+                                    onChange={(e) => updateRoad(road.id, { color: e.target.value })}
+                                    className="h-7 w-10 rounded border border-slate-200 cursor-pointer"
+                                  />
+                                </td>
+                                <td className="px-2 py-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateRoad(road.id, {
+                                        borderColor: road.borderColor === 'none' ? '#94A3B8' : 'none',
+                                      })
+                                    }
+                                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                      road.borderColor !== 'none'
+                                        ? 'app-accent-soft'
+                                        : 'border-slate-200 dark:border-slate-700 text-slate-400'
+                                    }`}
+                                  >
+                                    {road.borderColor !== 'none' ? 'Ya' : 'Polos'}
+                                  </button>
+                                </td>
+                                <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedEntity({ type: 'road', id: road.id });
+                                      setInspectorTab('selected');
+                                      setToolMode('select');
+                                    }}
+                                    className="px-2 py-1 text-[11px] font-semibold text-sky-600 hover:bg-sky-50 rounded-lg cursor-pointer mr-1"
+                                    title="Edit titik belok garis di kanvas"
+                                  >
+                                    Edit Titik
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteRoad(road.id)}
+                                    className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg cursor-pointer"
+                                    title="Hapus Garis Jalan"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* DRAWER TAB 4: Stays & Text Annotations */}
+                {dataDrawerTab === 'stays-text' && (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {/* Topang List */}
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                          Topang Tarik &amp; Topang Tekan ({activeSheet.stays.length})
+                        </h4>
+                        <div className="flex items-center gap-1.5">
+                          {activeSheet.stays.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                commitSheet({ ...activeSheet, stays: [] });
+                                if (selectedEntity?.type === 'stay') setSelectedEntity(null);
+                                flashNotice('Semua topang dihapus');
+                              }}
+                              className="px-2 py-1 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 text-rose-600 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Hapus Semua
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const firstNode = activeSheet.nodes[0];
+                              const newStay: AsbuiltStay = {
+                                id: `S-${Date.now().toString().slice(-5)}`,
+                                kind: 'topang-tarik',
+                                workStatus: activeWorkStatus,
+                                nodeId: firstNode?.id,
+                                x: firstNode ? firstNode.x : 400,
+                                y: firstNode ? firstNode.y : 300,
+                                angleDeg: -90,
+                                length: 34,
+                              };
+                              commitSheet({ ...activeSheet, stays: [...activeSheet.stays, newStay] });
+                            }}
+                            className="app-accent-btn px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Tambah Topang
+                          </button>
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        {activeSheet.stays.map((stay) => (
+                          <div
+                            key={stay.id}
+                            className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs"
+                          >
+                            <select
+                              value={stay.kind}
+                              onChange={(e) =>
+                                updateStay(stay.id, { kind: e.target.value as AsbuiltStayKind })
+                              }
+                              className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                            >
+                              <option value="topang-tarik">Topang Tarik</option>
+                              <option value="topang-tekan">Topang Tekan</option>
+                            </select>
+                            <select
+                              value={stay.nodeId || ''}
+                              onChange={(e) =>
+                                updateStay(stay.id, { nodeId: e.target.value || undefined })
+                              }
+                              className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                            >
+                              <option value="">Posisi Bebas</option>
+                              {activeSheet.nodes.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.code || n.id}
+                                </option>
+                              ))}
+                            </select>
+                            <label className="flex items-center gap-1 text-[11px] text-slate-500">
+                              Sudut:
+                              <input
+                                type="number"
+                                value={stay.angleDeg}
+                                onChange={(e) =>
+                                  updateStay(stay.id, { angleDeg: Number(e.target.value) || 0 })
+                                }
+                                className="w-14 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
+                              />
+                              °
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => deleteStay(stay.id)}
+                              className="ml-auto p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                              title="Hapus Topang"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 4: Stays & Text Annotations */}
-          {inspectorTab === 'stays-text' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Topang List */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                    Topang Tarik &amp; Topang Tekan ({activeSheet.stays.length})
-                  </h4>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const firstNode = activeSheet.nodes[0];
-                      const newStay: AsbuiltStay = {
-                        id: `S-${Date.now().toString().slice(-5)}`,
-                        kind: 'topang-tarik',
-                        workStatus: activeWorkStatus,
-                        nodeId: firstNode?.id,
-                        x: firstNode ? firstNode.x : 400,
-                        y: firstNode ? firstNode.y : 300,
-                        angleDeg: -90,
-                        length: 34,
-                      };
-                      commitSheet({ ...activeSheet, stays: [...activeSheet.stays, newStay] });
-                    }}
-                    className="app-accent-btn px-2.5 py-1.5 rounded-xl text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Tambah Topang
-                  </button>
-                </div>
-                <div className="space-y-2">
-                  {activeSheet.stays.map((stay) => (
-                    <div
-                      key={stay.id}
-                      className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs"
-                    >
-                      <select
-                        value={stay.kind}
-                        onChange={(e) =>
-                          updateStay(stay.id, { kind: e.target.value as AsbuiltStayKind })
-                        }
-                        className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
-                      >
-                        <option value="topang-tarik">Topang Tarik</option>
-                        <option value="topang-tekan">Topang Tekan</option>
-                      </select>
-                      <select
-                        value={stay.nodeId || ''}
-                        onChange={(e) =>
-                          updateStay(stay.id, { nodeId: e.target.value || undefined })
-                        }
-                        className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                      >
-                        <option value="">Posisi Bebas</option>
-                        {activeSheet.nodes.map((n) => (
-                          <option key={n.id} value={n.id}>
-                            {n.code || n.id}
-                          </option>
+                          </div>
                         ))}
-                      </select>
-                      <label className="flex items-center gap-1 text-[11px] text-slate-500">
-                        Sudut:
-                        <input
-                          type="number"
-                          value={stay.angleDeg}
-                          onChange={(e) =>
-                            updateStay(stay.id, { angleDeg: Number(e.target.value) || 0 })
-                          }
-                          className="w-14 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
-                        />
-                        °
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => deleteStay(stay.id)}
-                        className="ml-auto p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
-                        title="Hapus Topang"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Annotations List */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                    Teks Keterangan Gambar ({activeSheet.annotations.length})
-                  </h4>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const newAnn: AsbuiltAnnotation = {
-                        id: `A-${Date.now().toString().slice(-5)}`,
-                        x: 620,
-                        y: 260,
-                        text: 'TRAFO / KETERANGAN BARU',
-                        fontSize: 15,
-                        color: '#0F172A',
-                        bold: true,
-                      };
-                      commitSheet({
-                        ...activeSheet,
-                        annotations: [...activeSheet.annotations, newAnn],
-                      });
-                    }}
-                    className="app-accent-btn px-2.5 py-1.5 rounded-xl text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Tambah Teks
-                  </button>
-                </div>
-                <div className="space-y-2">
-                  {activeSheet.annotations.map((ann) => (
-                    <div
-                      key={ann.id}
-                      className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2 text-xs"
-                    >
-                      <div className="flex items-start gap-2">
-                        <textarea
-                          rows={2}
-                          value={ann.text}
-                          onChange={(e) => updateAnnotation(ann.id, { text: e.target.value })}
-                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => deleteAnnotation(ann.id)}
-                          className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
-                          title="Hapus Teks"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                        <span>X:</span>
-                        <input
-                          type="number"
-                          value={ann.x}
-                          onChange={(e) =>
-                            updateAnnotation(ann.id, { x: Number(e.target.value) || 0 })
-                          }
-                          className="w-16 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
-                        />
-                        <span>Y:</span>
-                        <input
-                          type="number"
-                          value={ann.y}
-                          onChange={(e) =>
-                            updateAnnotation(ann.id, { y: Number(e.target.value) || 0 })
-                          }
-                          className="w-16 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
-                        />
-                        <span>Size:</span>
-                        <input
-                          type="number"
-                          value={ann.fontSize}
-                          onChange={(e) =>
-                            updateAnnotation(ann.id, { fontSize: Number(e.target.value) || 14 })
-                          }
-                          className="w-14 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
-                        />
                       </div>
                     </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
 
-          {/* TAB 5: Etiket & Kop Perusahaan */}
-          {inspectorTab === 'etiket' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                  Nama Sheet (Menu Pilihan)
-                </label>
-                <input
-                  type="text"
-                  value={activeSheet.sheetTitle}
-                  onChange={(e) =>
-                    commitSheet({ ...activeSheet, sheetTitle: e.target.value }, false)
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                  Hubungkan Nomor SPBJ
-                </label>
-                <select
-                  value={activeSheet.spbjId || ''}
-                  onChange={(e) => {
-                    const sp = spbjList.find((s) => s.id === e.target.value);
-                    commitSheet({
-                      ...activeSheet,
-                      spbjId: sp?.id,
-                      spbjNumber: sp?.spbjNumber,
-                    });
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                >
-                  <option value="">-- Tidak terhubung SPBJ --</option>
-                  {spbjList.map((spbj) => (
-                    <option key={spbj.id} value={spbj.id}>
-                      {spbj.spbjNumber} — {spbj.up3Name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                  Nama Perusahaan (Kop Etiket)
-                </label>
-                <input
-                  type="text"
-                  value={activeSheet.companyName}
-                  onChange={(e) =>
-                    commitSheet({ ...activeSheet, companyName: e.target.value }, false)
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                  Alamat Perusahaan
-                </label>
-                <input
-                  type="text"
-                  value={activeSheet.companyAddress}
-                  onChange={(e) =>
-                    commitSheet({ ...activeSheet, companyAddress: e.target.value }, false)
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                  Kota
-                </label>
-                <input
-                  type="text"
-                  value={activeSheet.companyCity}
-                  onChange={(e) =>
-                    commitSheet({ ...activeSheet, companyCity: e.target.value }, false)
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                />
-              </div>
-
-              <div className="flex items-end">
-                <button
-                  type="button"
-                  onClick={() =>
-                    commitSheet({ ...activeSheet, showLogo: !(activeSheet.showLogo !== false) })
-                  }
-                  className={`w-full px-3 py-2 rounded-xl border font-semibold cursor-pointer ${
-                    activeSheet.showLogo !== false
-                      ? 'app-accent-soft'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-500'
-                  }`}
-                >
-                  {activeSheet.showLogo !== false
-                    ? 'Logo Perusahaan: Tampil'
-                    : 'Logo Perusahaan: Tersembunyi'}
-                </button>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                  JUDUL GAMBAR
-                </label>
-                <input
-                  type="text"
-                  value={activeSheet.drawingTitle}
-                  onChange={(e) =>
-                    commitSheet({ ...activeSheet, drawingTitle: e.target.value }, false)
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                  LOKASI
-                </label>
-                <input
-                  type="text"
-                  value={activeSheet.locationName}
-                  onChange={(e) =>
-                    commitSheet({ ...activeSheet, locationName: e.target.value }, false)
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                  DIGAMBAR OLEH
-                </label>
-                <input
-                  type="text"
-                  value={activeSheet.drawnBy}
-                  onChange={(e) =>
-                    commitSheet({ ...activeSheet, drawnBy: e.target.value }, false)
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                  DIPERIKSA OLEH
-                </label>
-                <input
-                  type="text"
-                  value={activeSheet.checkedBy}
-                  onChange={(e) =>
-                    commitSheet({ ...activeSheet, checkedBy: e.target.value }, false)
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                  DISETUJUI OLEH
-                </label>
-                <input
-                  type="text"
-                  value={activeSheet.approvedBy}
-                  onChange={(e) =>
-                    commitSheet({ ...activeSheet, approvedBy: e.target.value }, false)
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                    TANGGAL
-                  </label>
-                  <input
-                    type="text"
-                    value={activeSheet.drawingDate}
-                    onChange={(e) =>
-                      commitSheet({ ...activeSheet, drawingDate: e.target.value }, false)
-                    }
-                    placeholder="01 Des 2026"
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                    Arah Utara (°)
-                  </label>
-                  <input
-                    type="number"
-                    min={-360}
-                    max={360}
-                    value={activeSheet.northAngle}
-                    onChange={(e) =>
-                      commitSheet(
-                        { ...activeSheet, northAngle: Number(e.target.value) || 0 },
-                        false
-                      )
-                    }
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 6: Legend / Keterangan Gambar (Add / Edit / Delete all legend items) */}
-          {inspectorTab === 'legend' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                  Daftar Item Keterangan Gambar / Legenda ({sortedLegend.length})
-                </span>
-                <button
-                  type="button"
-                  onClick={addLegendItem}
-                  className="app-accent-btn px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Tambah Keterangan Gambar
-                </button>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                {sortedLegend.map((leg) => (
-                  <div
-                    key={leg.id}
-                    className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs"
-                  >
-                    <div className="p-1 bg-white rounded-md border border-slate-200">
-                      {renderLegendSymbolSvg(leg)}
+                    {/* Annotations List */}
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                          Teks Keterangan Gambar ({activeSheet.annotations.length})
+                        </h4>
+                        <div className="flex items-center gap-1.5">
+                          {activeSheet.annotations.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                commitSheet({ ...activeSheet, annotations: [] });
+                                if (selectedEntity?.type === 'annotation') setSelectedEntity(null);
+                                flashNotice('Semua teks keterangan dihapus');
+                              }}
+                              className="px-2 py-1 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 text-rose-600 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Hapus Semua
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const newAnn: AsbuiltAnnotation = {
+                                id: `A-${Date.now().toString().slice(-5)}`,
+                                x: 620,
+                                y: 260,
+                                text: 'TRAFO / KETERANGAN BARU',
+                                fontSize: 15,
+                                color: '#0F172A',
+                                bold: true,
+                              };
+                              commitSheet({
+                                ...activeSheet,
+                                annotations: [...activeSheet.annotations, newAnn],
+                              });
+                            }}
+                            className="app-accent-btn px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Tambah Teks
+                          </button>
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        {activeSheet.annotations.map((ann) => (
+                          <div
+                            key={ann.id}
+                            className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2 text-xs"
+                          >
+                            <div className="flex items-start gap-2">
+                              <textarea
+                                rows={2}
+                                value={ann.text}
+                                onChange={(e) => updateAnnotation(ann.id, { text: e.target.value })}
+                                className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => deleteAnnotation(ann.id)}
+                                className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer"
+                                title="Hapus Teks"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              <span>X:</span>
+                              <input
+                                type="number"
+                                value={ann.x}
+                                onChange={(e) =>
+                                  updateAnnotation(ann.id, { x: Number(e.target.value) || 0 })
+                                }
+                                className="w-16 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
+                              />
+                              <span>Y:</span>
+                              <input
+                                type="number"
+                                value={ann.y}
+                                onChange={(e) =>
+                                  updateAnnotation(ann.id, { y: Number(e.target.value) || 0 })
+                                }
+                                className="w-16 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
+                              />
+                              <span>Size:</span>
+                              <input
+                                type="number"
+                                value={ann.fontSize}
+                                onChange={(e) =>
+                                  updateAnnotation(ann.id, { fontSize: Number(e.target.value) || 14 })
+                                }
+                                className="w-14 px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono tabular-nums"
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                    <select
-                      value={leg.symbolType}
-                      onChange={(e) =>
-                        updateLegendItem(leg.id, {
-                          symbolType: e.target.value as AsbuiltLegendSymbol,
-                        })
-                      }
-                      className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] max-w-[140px]"
-                    >
-                      {Object.entries(LEGEND_SYMBOL_LABELS).map(([k, lbl]) => (
-                        <option key={k} value={k}>
-                          {lbl}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      value={leg.label}
-                      onChange={(e) => updateLegendItem(leg.id, { label: e.target.value })}
-                      className="flex-1 min-w-[110px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
-                    />
-                    <input
-                      type="color"
-                      value={leg.color || '#000000'}
-                      onChange={(e) => updateLegendItem(leg.id, { color: e.target.value })}
-                      className="h-8 w-9 rounded-md border border-slate-200 cursor-pointer shrink-0"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => deleteLegendItem(leg.id)}
-                      className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg cursor-pointer shrink-0"
-                      title="Hapus Item Legenda"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
                   </div>
-                ))}
+                )}
               </div>
             </div>
           )}
-        </div>
-      </div>
 
-      {/* Modal Tambah Sheet Baru */}
-      {showNewSheetModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <form
-            onSubmit={handleCreateNewSheet}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                Buat Sheet As-Built Drawing Baru
-              </h4>
-              <button
-                type="button"
-                onClick={() => setShowNewSheetModal(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Nama Sheet / Judul Gambar
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newSheetTitle}
-                  onChange={(e) => setNewSheetTitle(e.target.value)}
-                  placeholder="Contoh: Asbuilt Drawing Yonif TP Namlea"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Lokasi Pekerjaan
-                </label>
-                <input
-                  type="text"
-                  value={newSheetLocation}
-                  onChange={(e) => setNewSheetLocation(e.target.value)}
-                  placeholder="Contoh: YONIF TP"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Hubungkan SPBJ (Opsional)
-                </label>
-                <select
-                  value={newSheetSpbjId}
-                  onChange={(e) => setNewSheetSpbjId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                >
-                  <option value="">-- Tidak terhubung SPBJ --</option>
-                  {spbjList.map((spbj) => (
-                    <option key={spbj.id} value={spbj.id}>
-                      {spbj.spbjNumber} — {spbj.up3Name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowNewSheetModal(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="app-accent-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-              >
-                Buat Sheet
-              </button>
-            </div>
-          </form>
-        </div>
+          {newSheetModal}
+          {kmlImportModal}
+        </>
       )}
-      {kmlImportModal}
     </div>
   );
 };
