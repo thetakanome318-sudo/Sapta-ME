@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import jojoCatImg from '../assets/images/jojo_black_cat_1796800920002.jpg';
 
-interface JojoAvatarProps {
+interface EtockAvatarProps {
   sizeClass?: string;
   className?: string;
 }
 
-export const JojoCatFallbackSvg: React.FC<{ className?: string }> = ({
+export const EtockCatFallbackSvg: React.FC<{ className?: string }> = ({
   className = 'w-full h-full',
 }) => (
   <svg
@@ -37,7 +37,7 @@ export const JojoCatFallbackSvg: React.FC<{ className?: string }> = ({
   </svg>
 );
 
-export const JojoAvatar: React.FC<JojoAvatarProps> = ({
+export const EtockAvatar: React.FC<EtockAvatarProps> = ({
   sizeClass = 'w-10 h-10',
   className = '',
 }) => {
@@ -48,11 +48,11 @@ export const JojoAvatar: React.FC<JojoAvatarProps> = ({
       className={`${sizeClass} rounded-full overflow-hidden shrink-0 bg-slate-950 ring-2 ring-cyan-400/50 shadow-sm flex items-center justify-center ${className}`}
     >
       {imgFailed ? (
-        <JojoCatFallbackSvg className="w-full h-full" />
+        <EtockCatFallbackSvg className="w-full h-full" />
       ) : (
         <img
           src={jojoCatImg}
-          alt="JOJO Kucing Hitam"
+          alt="ETOCK Kucing Hitam"
           onError={() => setImgFailed(true)}
           className="w-full h-full object-cover"
         />
@@ -61,7 +61,7 @@ export const JojoAvatar: React.FC<JojoAvatarProps> = ({
   );
 };
 
-export const JojoSidebarIcon: React.FC<{
+export const EtockSidebarIcon: React.FC<{
   className?: string;
   style?: React.CSSProperties;
 }> = ({ className = 'w-4 h-4 shrink-0', style }) => {
@@ -73,11 +73,11 @@ export const JojoSidebarIcon: React.FC<{
       style={style}
     >
       {imgFailed ? (
-        <JojoCatFallbackSvg className="w-full h-full" />
+        <EtockCatFallbackSvg className="w-full h-full" />
       ) : (
         <img
           src={jojoCatImg}
-          alt="JOJO"
+          alt="ETOCK"
           onError={() => setImgFailed(true)}
           className="w-full h-full object-cover"
         />

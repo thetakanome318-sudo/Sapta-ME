@@ -114,7 +114,7 @@ export async function sendAiBotPromptApi(params: {
 
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.success) {
-    throw new Error(result.error || 'Gagal memproses permintaan JOJO.');
+    throw new Error(result.error || 'Gagal memproses permintaan ETOCK.');
   }
 
   return {

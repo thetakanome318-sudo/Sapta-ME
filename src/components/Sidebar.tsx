@@ -41,7 +41,7 @@ import {
 import { UserAccount } from '../types';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { APP_THEME_PRESETS, AppColorTheme } from '../utils/themePresets';
-import { JojoSidebarIcon } from './JojoAvatar';
+import { EtockSidebarIcon } from './EtockAvatar';
 
 interface SidebarProps {
   activeTab: string;
@@ -153,7 +153,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'presentation', label: 'Presentasi Deck', icon: Presentation },
     { id: 'whatsapp-report', label: 'Pelaporan WhatsApp', icon: MessageSquare },
     { id: 'master-data', label: 'Master Data', icon: Database },
-    { id: 'ai-bot', label: 'JOJO', icon: JojoSidebarIcon },
+    { id: 'ai-bot', label: 'ETOCK', icon: EtockSidebarIcon },
   ];
 
   // Robust permission check helper supporting backward compatibility

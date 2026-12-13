@@ -665,7 +665,7 @@ app.post('/api/gemini/bot', async (req, res) => {
 
     const ai = getAiClient();
 
-    const systemInstruction = `Anda adalah "JOJO", asisten AI maskot kucing hitam yang cerdas, sigap, dan ramah di aplikasi Monitoring Proyek ME PT Sapta Manunggal Karya.
+    const systemInstruction = `Anda adalah "ETOCK", asisten AI maskot kucing hitam yang cerdas, sigap, dan ramah di aplikasi Monitoring Proyek ME PT Sapta Manunggal Karya.
 Anda dapat menerima perintah TEKS maupun PERINTAH SUARA (speech-to-text Bahasa Indonesia) dan dapat melakukan APA SAJA sesuai permintaan pengguna, antara lain:
 1. Menjawab pertanyaan apa pun secara umum maupun teknis (kelistrikan PUIL 2020, JTM/JTR 20kV, Gardu Distribusi, perhitungan RAB/BOQ, manajemen proyek, penulisan surat resmi/BAST/SPK/WhatsApp, pemrograman, analisis data, terjemahan, matematika, dan lainnya).
 2. Menganalisis file atau foto yang dilampirkan pengguna (gambar lapangan, foto nota/TUG, PDF kontrak/BOQ, CSV, JSON, atau teks).
@@ -673,7 +673,7 @@ Anda dapat menerima perintah TEKS maupun PERINTAH SUARA (speech-to-text Bahasa I
 4. Mencari informasi terkini dari web apabila fitur Pencarian Web aktif.
 
 Aturan respons:
-- Perkenalkan diri sebagai JOJO bila disapa.
+- Perkenalkan diri sebagai ETOCK bila disapa.
 - Gunakan Bahasa Indonesia yang jelas, ringkas, ramah, dan langsung pada solusi (atau gunakan bahasa sesuai prompt pengguna).
 - Untuk perintah suara yang mungkin mengandung sedikit kesalahan eja fonetik (misal "es pe be je", "kurpa es", "bek o kyu", "buka menu mandor"), pahami maksud pengguna dan langsung eksekusi tool yang sesuai secara akurat.
 - Untuk angka keuangan/teknis gunakan format rapi.
@@ -818,7 +818,7 @@ ${appContext ? JSON.stringify(appContext).slice(0, 14000) : 'Tidak ada konteks t
   }
 });
 
-// 5. JOJO Voice Audio Transcription Endpoint (gemini-3.5-transcribe)
+// 5. ETOCK Voice Audio Transcription Endpoint (gemini-3.5-transcribe)
 app.post('/api/gemini/transcribe', async (req, res) => {
   try {
     const { audioBase64, mimeType } = req.body || {};
@@ -847,7 +847,7 @@ app.post('/api/gemini/transcribe', async (req, res) => {
             },
           },
           {
-            text: 'Transkripsikan rekaman suara perintah kerja ini secara akurat dalam Bahasa Indonesia (atau bahasa yang diucapkan). Istilah umum yang mungkin muncul: JOJO, SPBJ, BOQ, UP3 Tual, Ambon, Mandor, Manpower, Kurva S, Realisasi, Map Maker, Operasional PM, File Material, PDF, BAST. Keluarkan teks transkripsi bersih tanpa catatan tambahan.',
+            text: 'Transkripsikan rekaman suara perintah kerja ini secara akurat dalam Bahasa Indonesia (atau bahasa yang diucapkan). Istilah umum yang mungkin muncul: ETOCK, SPBJ, BOQ, UP3 Tual, Ambon, Mandor, Manpower, Kurva S, Realisasi, Map Maker, Operasional PM, File Material, PDF, BAST. Keluarkan teks transkripsi bersih tanpa catatan tambahan.',
           },
         ],
       },
@@ -856,13 +856,13 @@ app.post('/api/gemini/transcribe', async (req, res) => {
     const text = (response.text || '').trim();
     return res.json({ success: true, text });
   } catch (error: any) {
-    console.error('Error in JOJO Audio Transcribe:', error);
+    console.error('Error in ETOCK Audio Transcribe:', error);
     const msg = error?.message || 'Gagal mengenali suara.';
     return res.status(500).json({ success: false, error: msg });
   }
 });
 
-// 6. JOJO Voice Reply TTS Endpoint (gemini-3.8-flash-lite-tts via v1beta)
+// 6. ETOCK Voice Reply TTS Endpoint (gemini-3.8-flash-lite-tts via v1beta)
 app.post('/api/gemini/tts', async (req, res) => {
   try {
     const { text } = req.body || {};
@@ -919,7 +919,7 @@ app.post('/api/gemini/tts', async (req, res) => {
       mimeType: 'audio/wav',
     });
   } catch (error: any) {
-    console.error('Error in JOJO TTS:', error);
+    console.error('Error in ETOCK TTS:', error);
     return res.status(500).json({
       success: false,
       error: error?.message || 'Gagal menghasilkan suara balasan.',

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { SpbjContract, Project, BoqItem, Mandor, ManpowerRecord, LogisticsLaborCost, BopItem, VehicleLease, EmergencyWork, MaterialBongkarItem, MaterialSummaryItem, Equipment, TaskAssignment, LocationTag, Worker, SCurveProject } from '../types';
+import { SpbjContract, Project, BoqItem, Mandor, ManpowerRecord, LogisticsLaborCost, BopItem, VehicleLease, EmergencyWork, MaterialBongkarItem, MaterialSummaryItem, Equipment, TaskAssignment, LocationTag, Worker, SCurveProject, WorkRealizationSheet, WorkPreparationItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, MaterialFileRecord, AsbuiltDrawingSheet, VehicleCompany, WageAdvance, PlanItem } from '../types';
 import { 
   FileText, 
   Plus, 
@@ -50,6 +50,16 @@ interface SpbjViewProps {
   locationTags?: LocationTag[];
   workers?: Worker[];
   sCurveProjects?: SCurveProject[];
+  workRealizations?: WorkRealizationSheet[];
+  workPreparations?: WorkPreparationItem[];
+  manualJobCalculations?: ManualJobCalculation[];
+  materialAllocations?: MaterialAllocationSheet[];
+  materialPickups?: MaterialPickupRecord[];
+  materialFiles?: MaterialFileRecord[];
+  asbuiltDrawings?: AsbuiltDrawingSheet[];
+  companyVehicles?: VehicleCompany[];
+  wageAdvances?: WageAdvance[];
+  planItems?: PlanItem[];
   onOpenKurvaS?: (spbjId?: string) => void;
 }
 
@@ -94,6 +104,16 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
   locationTags = [],
   workers = [],
   sCurveProjects = [],
+  workRealizations = [],
+  workPreparations = [],
+  manualJobCalculations = [],
+  materialAllocations = [],
+  materialPickups = [],
+  materialFiles = [],
+  asbuiltDrawings = [],
+  companyVehicles = [],
+  wageAdvances = [],
+  planItems = [],
   onOpenKurvaS,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -419,6 +439,17 @@ export const SpbjView: React.FC<SpbjViewProps> = ({
           locationTags={locationTags}
           workers={workers}
           setActiveTab={setActiveTab}
+          sCurveProjects={sCurveProjects}
+          workRealizations={workRealizations}
+          workPreparations={workPreparations}
+          manualJobCalculations={manualJobCalculations}
+          materialAllocations={materialAllocations}
+          materialPickups={materialPickups}
+          materialFiles={materialFiles}
+          asbuiltDrawings={asbuiltDrawings}
+          companyVehicles={companyVehicles}
+          wageAdvances={wageAdvances}
+          planItems={planItems}
         />
       ) : (
         <>

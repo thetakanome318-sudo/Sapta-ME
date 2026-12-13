@@ -40,7 +40,7 @@ import {
   transcribeAudioApi,
 } from '../services/api';
 import { exportBlobCrossPlatform, exportPdfCrossPlatform } from '../utils/pdfDownload';
-import { JojoAvatar } from './JojoAvatar';
+import { EtockAvatar } from './EtockAvatar';
 
 interface ExecutedToolAction {
   name: string;
@@ -528,12 +528,12 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
     doc.text('PT SAPTA MANUNGGAL KARYA - DIVISI ME', margin, 11);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
-    doc.text(`Dokumen Asisten JOJO  |  User: ${currentUser.name}  |  ${todayIsoDate()}`, margin, 18);
+    doc.text(`Dokumen Asisten ETOCK  |  User: ${currentUser.name}  |  ${todayIsoDate()}`, margin, 18);
 
     doc.setTextColor(15, 23, 42);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
-    const titleLines = doc.splitTextToSize(title || 'Dokumen Asisten JOJO', maxWidth);
+    const titleLines = doc.splitTextToSize(title || 'Dokumen Asisten ETOCK', maxWidth);
     let y = 34;
     for (const line of titleLines) {
       doc.text(line, margin, y);
@@ -566,7 +566,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
       }
     }
 
-    const filename = rawFilename || `JOJO_${todayIsoDate()}.pdf`;
+    const filename = rawFilename || `ETOCK_${todayIsoDate()}.pdf`;
     await exportPdfCrossPlatform(doc, filename);
   };
 
@@ -634,7 +634,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
           const totalPrice = contractVolume * unitPrice;
           const newItem: BoqItem = {
             id: `BOQ-${Date.now().toString().slice(-5)}`,
-            itemCode: `JOJO-${Math.floor(100 + Math.random() * 900)}`,
+            itemCode: `ETOCK-${Math.floor(100 + Math.random() * 900)}`,
             spbjId,
             category,
             materialOrWork: materialName,
@@ -660,7 +660,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
           const description = String(args.description || '').trim();
           const pekerjaan = String(args.pekerjaan || 'Operasional').trim();
           const date = String(args.date || todayIsoDate());
-          const keterangan = String(args.keterangan || 'Input via JOJO').trim();
+          const keterangan = String(args.keterangan || 'Input via ETOCK').trim();
           if (!description || amount <= 0) {
             throw new Error('Uraian dan nominal transaksi harus valid.');
           }
@@ -708,7 +708,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
             manualContractValue: 0,
             updatedAt: todayIsoDate(),
             createdBy: currentUser.name,
-            notes: 'Dibuat melalui Asisten JOJO',
+            notes: 'Dibuat melalui Asisten ETOCK',
             items: itemsInput.map((it: any, idx: number) => ({
               id: `MCI-${Date.now()}-${idx}`,
               itemCode: String(it.itemCode || `ITEM-${idx + 1}`),
@@ -828,9 +828,9 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
           });
         } else if (call.name === 'export_document_file') {
           const format = String(args.format || 'pdf').toLowerCase().trim();
-          const title = String(args.title || 'Dokumen Asisten JOJO').trim();
+          const title = String(args.title || 'Dokumen Asisten ETOCK').trim();
           const content = String(args.content || '').trim();
-          let filename = String(args.filename || `dokumen_jojo_${todayIsoDate()}`).trim();
+          let filename = String(args.filename || `dokumen_etock_${todayIsoDate()}`).trim();
 
           if (format === 'pdf') {
             if (!filename.toLowerCase().endsWith('.pdf')) filename = `${filename}.pdf`;
@@ -915,7 +915,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
     setAttachments([]);
     setFileError(null);
     setIsLoading(true);
-    setLoadingStage('JOJO sedang memproses perintah...');
+    setLoadingStage('ETOCK sedang memproses perintah...');
 
     try {
       const firstResponse = await sendAiBotPromptApi({
@@ -932,12 +932,12 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
       let groundingSources = firstResponse.groundingSources || [];
 
       if (firstResponse.functionCalls && firstResponse.functionCalls.length > 0) {
-        setLoadingStage('JOJO menjalankan aksi di aplikasi...');
+        setLoadingStage('ETOCK menjalankan aksi di aplikasi...');
         const { actions, toolResults } = await executeFunctionCalls(firstResponse.functionCalls);
         allActions = actions;
 
         if (firstResponse.modelContent) {
-          setLoadingStage('JOJO menyusun ringkasan hasil...');
+          setLoadingStage('ETOCK menyusun ringkasan hasil...');
           try {
             const followUp = await sendAiBotPromptApi({
               message: promptText || 'Tolong analisis file terlampir ini secara lengkap.',
@@ -969,7 +969,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
           .join('\n');
       }
 
-      const replyText = finalReply || 'Permintaan telah diproses oleh JOJO.';
+      const replyText = finalReply || 'Permintaan telah diproses oleh ETOCK.';
       const botMessage: ChatMessage = {
         id: `BOT-${Date.now()}`,
         role: 'model',
@@ -990,7 +990,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
         role: 'model',
         text:
           err?.message ||
-          'JOJO mengalami kendala koneksi AI. Pastikan server berjalan dan GEMINI_API_KEY telah dikonfigurasi di Settings > Secrets.',
+          'ETOCK mengalami kendala koneksi AI. Pastikan server berjalan dan GEMINI_API_KEY telah dikonfigurasi di Settings > Secrets.',
         timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
         isError: true,
       };
@@ -1262,18 +1262,18 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
       {/* Top Control Bar */}
       <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <JojoAvatar sizeClass="w-11 h-11" />
+          <EtockAvatar sizeClass="w-11 h-11" />
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
-                JOJO — Asisten AI &amp; Perintah Suara
+                ETOCK — Asisten AI &amp; Perintah Suara
               </h2>
               <span className="text-[11px] font-mono font-semibold text-slate-500 dark:text-slate-400">
                 Gemini 4 · {activeSpbjCount} SPBJ Terhubung
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              Ketik atau tekan mikrofon untuk memberi perintah suara ke JOJO secara langsung.
+              Ketik atau tekan mikrofon untuk memberi perintah suara ke ETOCK secara langsung.
             </p>
           </div>
         </div>
@@ -1290,14 +1290,14 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                 ? 'bg-sky-500/12 border-sky-500/35 text-sky-700 dark:text-sky-300'
                 : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
             }`}
-            title="Putar suara balasan JOJO saat menerima perintah suara"
+            title="Putar suara balasan ETOCK saat menerima perintah suara"
           >
             {speakReplyEnabled ? (
               <Volume2 className="w-3.5 h-3.5" />
             ) : (
               <VolumeX className="w-3.5 h-3.5" />
             )}
-            <span>{isSpeaking ? 'Berbicara...' : speakReplyEnabled ? 'Suara JOJO: Aktif' : 'Suara JOJO: Mati'}</span>
+            <span>{isSpeaking ? 'Berbicara...' : speakReplyEnabled ? 'Suara ETOCK: Aktif' : 'Suara ETOCK: Mati'}</span>
           </button>
 
           <button
@@ -1308,7 +1308,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                 ? 'app-accent-soft'
                 : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
             }`}
-            title="Izinkan JOJO menjalankan aksi langsung seperti input data, buka menu, dan export PDF"
+            title="Izinkan ETOCK menjalankan aksi langsung seperti input data, buka menu, dan export PDF"
           >
             <Wrench className="w-3.5 h-3.5" />
             <span>Aksi Aplikasi: {enableAppTools ? 'Aktif' : 'Nonaktif'}</span>
@@ -1347,13 +1347,13 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
           <div className="max-w-3xl mx-auto py-4 sm:py-8 space-y-6">
             <div className="text-center space-y-2.5">
               <div className="flex justify-center">
-                <JojoAvatar sizeClass="w-16 h-16" />
+                <EtockAvatar sizeClass="w-16 h-16" />
               </div>
               <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                Halo, {currentUser.name}. Saya JOJO!
+                Halo, {currentUser.name}. Saya ETOCK!
               </h3>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
-                Ketik atau tekan tombol <strong>Mikrofon</strong> di bawah untuk memberi perintah suara ke JOJO — buka menu, catat kas, tambah mandor, analisis foto/PDF, hingga ekspor laporan PDF.
+                Ketik atau tekan tombol <strong>Mikrofon</strong> di bawah untuk memberi perintah suara ke ETOCK — buka menu, catat kas, tambah mandor, analisis foto/PDF, hingga ekspor laporan PDF.
               </p>
               <div className="pt-1">
                 <button
@@ -1374,7 +1374,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                   ) : (
                     <>
                       <Mic className="w-4 h-4" />
-                      <span>Bicara Perintah ke JOJO</span>
+                      <span>Bicara Perintah ke ETOCK</span>
                     </>
                   )}
                 </button>
@@ -1417,7 +1417,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                         <AlertCircle className="w-4 h-4" />
                       </div>
                     ) : (
-                      <JojoAvatar sizeClass="w-8 h-8" className="mt-0.5" />
+                      <EtockAvatar sizeClass="w-8 h-8" className="mt-0.5" />
                     ))}
 
                   <div
@@ -1524,7 +1524,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                             type="button"
                             onClick={() => void speakResponseText(msg.text)}
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md hover:bg-slate-200/70 dark:hover:bg-slate-700/70 text-slate-600 dark:text-slate-300 font-semibold cursor-pointer whitespace-nowrap"
-                            title="Bacakan balasan JOJO"
+                            title="Bacakan balasan ETOCK"
                           >
                             <Volume2 className="w-3 h-3" />
                             <span>Dengar</span>
@@ -1549,7 +1549,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                           <button
                             type="button"
                             onClick={() =>
-                              generateReplyPdf('Hasil Asisten JOJO', msg.text, `JOJO_${todayIsoDate()}.pdf`)
+                              generateReplyPdf('Hasil Asisten ETOCK', msg.text, `ETOCK_${todayIsoDate()}.pdf`)
                             }
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md hover:bg-slate-200/70 dark:hover:bg-slate-700/70 text-slate-600 dark:text-slate-300 font-semibold cursor-pointer whitespace-nowrap"
                           >
@@ -1566,10 +1566,10 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
 
             {isLoading && (
               <div className="flex items-center gap-3">
-                <JojoAvatar sizeClass="w-8 h-8" />
+                <EtockAvatar sizeClass="w-8 h-8" />
                 <div className="px-4 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 inline-flex items-center gap-2">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>{loadingStage || 'JOJO sedang berpikir...'}</span>
+                  <span>{loadingStage || 'ETOCK sedang berpikir...'}</span>
                 </div>
               </div>
             )}
@@ -1590,7 +1590,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                   ? 'Mengenali rekaman suara Anda...'
                   : voiceState === 'recording'
                   ? `Merekam perintah suara (${voiceSeconds} dtk) — tekan Stop untuk kirim`
-                  : `JOJO mendengarkan suara Anda (${voiceSeconds} dtk)...`}
+                  : `ETOCK mendengarkan suara Anda (${voiceSeconds} dtk)...`}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -1704,10 +1704,10 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
             }`}
             title={
               isListeningOrRecording
-                ? 'Hentikan rekaman & kirim ke JOJO'
-                : 'Masukan perintah suara untuk JOJO'
+                ? 'Hentikan rekaman & kirim ke ETOCK'
+                : 'Masukan perintah suara untuk ETOCK'
             }
-            aria-label="Perintah Suara JOJO"
+            aria-label="Perintah Suara ETOCK"
           >
             {voiceState === 'transcribing' ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -1729,7 +1729,7 @@ export const AiBotView: React.FC<AiBotViewProps> = ({
                 void handleSend();
               }
             }}
-            placeholder="Ketik atau tekan mikrofon untuk bicara perintah ke JOJO..."
+            placeholder="Ketik atau tekan mikrofon untuk bicara perintah ke ETOCK..."
             className="flex-1 resize-none bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
           />
 
