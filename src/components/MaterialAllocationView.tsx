@@ -762,7 +762,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
       const margin = 10;
 
       // Top Header Banner
-      doc.setFillColor(19, 78, 74); // Teal #134e4a
+      doc.setFillColor(30, 41, 59); // Neutral dark slate
       doc.rect(0, 0, pageWidth, 21, 'F');
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
@@ -890,7 +890,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
         body: bodyRows,
         theme: 'grid',
         headStyles: {
-          fillColor: [22, 78, 99], // Dark Teal matching screenshot
+          fillColor: [51, 65, 85], // Neutral slate header
           textColor: [255, 255, 255],
           fontStyle: 'bold',
           fontSize: 6.5,
@@ -943,17 +943,17 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
   };
 
   return (
-    <div className="space-y-6 pb-12">
+    <div className="space-y-4 pb-12">
       {/* Toast Notice */}
       {statusNotice && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-3 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-bold">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-3 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border border-slate-700 dark:border-slate-300 px-4 py-2.5 rounded-xl shadow-lg text-xs font-semibold">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 dark:text-emerald-600" />
           <span>{statusNotice}</span>
           {readyPdf && (
             <button
               type="button"
               onClick={() => setShowPdfModal(true)}
-              className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-white/15 dark:bg-slate-900/10 hover:bg-white/25 dark:hover:bg-slate-900/20 text-xs font-semibold cursor-pointer"
             >
               Opsi HP / Bagikan
             </button>
@@ -962,33 +962,29 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
       )}
 
       {/* Top Banner Header */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl relative overflow-hidden print:hidden">
-        <div className="absolute right-0 top-0 bottom-0 opacity-10 pointer-events-none flex items-center pr-6">
-          <Layers className="w-52 h-52 text-teal-400" />
-        </div>
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-teal-500/15 border border-teal-500/30 text-teal-300 text-xs font-bold">
-              <Layers className="w-3.5 h-3.5" />
-              <span>Matriks Distribusi Material RAB &amp; Revisi</span>
-            </div>
-            <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 print:hidden">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+              Distribusi Material RAB &amp; Revisi
+            </span>
+            <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tracking-tight">
               Alokasi Material Per Lokasi Pekerjaan
             </h1>
-            <p className="text-slate-400 text-xs sm:text-sm max-w-2xl">
-              Kelola distribusi material MDU JTM, MDU JTR, MDU GARDU dan lainnya per wilayah/lokasi kerja lengkap dengan perbandingan kolom RAB vs Revisi serta total otomatis.
+            <p className="text-slate-500 dark:text-slate-400 text-xs max-w-2xl">
+              Kelola distribusi material MDU JTM, MDU JTR, MDU GARDU dan lainnya per wilayah kerja lengkap dengan perbandingan kolom RAB vs Revisi serta total otomatis.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div className="flex bg-slate-950 border border-slate-800 p-1 rounded-xl text-xs font-semibold">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-1 rounded-lg text-xs font-medium">
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className={`px-3 py-2 rounded-lg transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
                   viewMode === 'table'
-                    ? 'bg-teal-700 text-white font-bold shadow-xs'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 Tabel Edit Matriks
@@ -996,10 +992,10 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
               <button
                 type="button"
                 onClick={() => setViewMode('live-paper')}
-                className={`px-3 py-2 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer ${
                   viewMode === 'live-paper'
-                    ? 'bg-amber-400 text-slate-950 font-black shadow-xs'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
@@ -1012,9 +1008,9 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                 type="button"
                 onClick={handleDownloadPdf}
                 disabled={isExportingPdf}
-                className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold rounded-xl text-xs sm:text-sm shadow-lg shadow-blue-600/20 transition-all cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-semibold rounded-lg text-xs transition-colors cursor-pointer"
               >
-                <Download className="w-4 h-4" />
+                <Download className="w-3.5 h-3.5" />
                 <span>{isExportingPdf ? 'Menyusun PDF...' : 'Download PDF'}</span>
               </button>
             )}
@@ -1022,10 +1018,10 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
             <button
               type="button"
               onClick={openCreateSheetModal}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black rounded-xl text-xs sm:text-sm transition-all shadow-lg shadow-amber-400/20 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-semibold rounded-lg text-xs transition-colors cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
-              <span>+ Lembar Baru</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>Lembar Baru</span>
             </button>
           </div>
         </div>
@@ -1033,18 +1029,20 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
 
       {/* Empty State */}
       {!activeSheet ? (
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-4">
-          <Layers className="w-12 h-12 text-teal-400 mx-auto" />
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
+          <Layers className="w-10 h-10 text-slate-400 mx-auto" />
           <div className="space-y-1">
-            <h3 className="text-lg font-bold text-white">Belum Ada Lembar Alokasi Material</h3>
-            <p className="text-xs text-slate-400 max-w-md mx-auto">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Belum Ada Lembar Alokasi Material
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
               Buat lembar alokasi material baru untuk membagi kuantitas material ke beberapa lokasi pekerjaan.
             </p>
           </div>
           <button
             type="button"
             onClick={openCreateSheetModal}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black rounded-xl text-xs cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-semibold rounded-lg text-xs cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Buat Alokasi Material Pertama</span>
@@ -1053,17 +1051,17 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
       ) : (
         <>
           {/* Sheet Selector & Location Control Bar */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3 print:hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3 print:hidden">
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
               <div className="flex-1 min-w-0">
-                <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5">
                   Pilih Dokumen Alokasi ({allocations.length} Tersimpan)
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
                   <select
                     value={activeSheet.id}
                     onChange={(e) => setSelectedSheetId(e.target.value)}
-                    className="flex-1 min-w-[240px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-teal-400"
+                    className="flex-1 min-w-[240px] bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                   >
                     {allocations.map((sheet) => (
                       <option key={sheet.id} value={sheet.id}>
@@ -1075,7 +1073,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openEditSheetModal(activeSheet)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
                   >
                     <Pencil className="w-3.5 h-3.5" />
                     <span>Edit Info</span>
@@ -1084,7 +1082,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsSiteModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-teal-600/20 hover:bg-teal-600/35 text-teal-300 border border-teal-500/40 rounded-xl text-xs font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
                   >
                     <Settings2 className="w-3.5 h-3.5" />
                     <span>Kelola Kolom Lokasi</span>
@@ -1093,7 +1091,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteSheetId(activeSheet.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-xl text-xs font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-300 dark:border-slate-700 hover:border-rose-300 dark:hover:border-rose-800 rounded-lg text-xs font-semibold cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Hapus Lembar</span>
@@ -1101,23 +1099,29 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                 </div>
               </div>
 
-              {/* KPI Pills */}
+              {/* KPI Summary */}
               <div className="grid grid-cols-3 gap-2 shrink-0">
-                <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-center">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase">Item Material</div>
-                  <div className="text-base font-black text-white font-mono">
+                <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-center">
+                  <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase">
+                    Item Material
+                  </div>
+                  <div className="text-base font-bold text-slate-900 dark:text-white font-mono tabular-nums">
                     {kpiStats.totalMaterials}
                   </div>
                 </div>
-                <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-center">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase">Lokasi / Desa</div>
-                  <div className="text-base font-black text-teal-400 font-mono">
+                <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-center">
+                  <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase">
+                    Lokasi / Desa
+                  </div>
+                  <div className="text-base font-bold text-slate-900 dark:text-white font-mono tabular-nums">
                     {kpiStats.totalLocations}
                   </div>
                 </div>
-                <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-center">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase">Kolom Revisi</div>
-                  <div className="text-base font-black text-rose-400 font-mono">
+                <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-center">
+                  <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase">
+                    Kolom Revisi
+                  </div>
+                  <div className="text-base font-bold text-slate-900 dark:text-white font-mono tabular-nums">
                     {kpiStats.revisionSitesCount}
                   </div>
                 </div>
@@ -1125,16 +1129,19 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
             </div>
 
             {(activeSheet.spbjNumber || activeSheet.notes) && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 pt-2 border-t border-slate-800/80">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400 pt-2.5 border-t border-slate-200 dark:border-slate-800">
                 {activeSheet.spbjNumber && (
                   <span>
-                    <strong className="text-slate-300">No. SPBJ:</strong>{' '}
-                    <span className="font-mono text-amber-300">{activeSheet.spbjNumber}</span>
+                    <strong className="text-slate-700 dark:text-slate-200">No. SPBJ:</strong>{' '}
+                    <span className="font-mono text-slate-800 dark:text-slate-200">
+                      {activeSheet.spbjNumber}
+                    </span>
                   </span>
                 )}
                 {activeSheet.notes && (
                   <span>
-                    <strong className="text-slate-300">Keterangan:</strong> {activeSheet.notes}
+                    <strong className="text-slate-700 dark:text-slate-200">Keterangan:</strong>{' '}
+                    {activeSheet.notes}
                   </span>
                 )}
               </div>
@@ -1142,14 +1149,14 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
           </div>
 
           {viewMode === 'live-paper' ? (
-            <div className="bg-white text-slate-900 rounded-2xl border border-slate-300 p-4 sm:p-6 shadow-2xl space-y-5">
+            <div className="bg-white text-slate-900 rounded-xl border border-slate-300 p-4 sm:p-6 shadow-sm space-y-5">
               {/* Paper Header */}
-              <div className="border-b-2 border-[#134e4a] pb-4 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
+              <div className="border-b-2 border-slate-800 pb-4 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
                 <div>
-                  <span className="text-[10px] font-bold text-[#134e4a] tracking-widest uppercase block mb-0.5">
+                  <span className="text-[10px] font-bold text-slate-600 tracking-widest uppercase block mb-0.5">
                     PT SAPTA MANUNGGAL KARYA
                   </span>
-                  <h2 className="text-lg sm:text-xl font-black text-slate-900 uppercase tracking-tight">
+                  <h2 className="text-lg sm:text-xl font-bold text-slate-900 uppercase tracking-tight">
                     Alokasi Material — {activeSheet.title}
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -1163,7 +1170,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                     type="button"
                     onClick={handleDownloadPdf}
                     disabled={isExportingPdf}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-1.5 cursor-pointer"
+                    className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>{isExportingPdf ? 'Menyusun PDF...' : 'Download PDF'}</span>
@@ -1171,7 +1178,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="px-4 py-2 bg-[#164e63] hover:bg-[#134e4a] text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-1.5 cursor-pointer"
+                    className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>Cetak / Print</span>
@@ -1179,7 +1186,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setViewMode('table')}
-                    className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold rounded-xl cursor-pointer"
+                    className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-lg cursor-pointer"
                   >
                     Kembali ke Edit
                   </button>
@@ -1190,7 +1197,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
               <div className="overflow-x-auto border border-slate-800">
                 <table className="w-full border-collapse text-[11px] text-slate-900">
                   <thead>
-                    <tr className="bg-[#164e63] text-white font-bold uppercase text-[10px]">
+                    <tr className="bg-slate-800 text-white font-bold uppercase text-[10px]">
                       <th rowSpan={3} className="border border-slate-400 px-2 py-2 text-center w-9">
                         {headerNo}
                       </th>
@@ -1214,7 +1221,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                         );
                       })}
                     </tr>
-                    <tr className="bg-[#164e63] text-white font-bold uppercase text-[10px]">
+                    <tr className="bg-slate-700 text-white font-bold uppercase text-[10px]">
                       {locationGroups.map((grp) => (
                         <React.Fragment key={grp.groupId}>
                           {grp.sites.map((site) => (
@@ -1235,7 +1242,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                         </React.Fragment>
                       ))}
                     </tr>
-                    <tr className="bg-[#164e63] text-white font-bold uppercase text-[10px]">
+                    <tr className="bg-slate-700 text-slate-100 font-bold uppercase text-[10px]">
                       {locationGroups.map((grp) => (
                         <React.Fragment key={grp.groupId}>
                           {grp.sites.map((site) => (
@@ -1275,7 +1282,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                           </tr>
                           {catGrp.rows.map((row, idx) => (
                             <tr key={row.id} className="hover:bg-slate-50">
-                              <td className="border border-slate-300 px-2 py-1.5 text-center font-mono">
+                              <td className="border border-slate-300 px-2 py-1.5 text-center font-mono tabular-nums">
                                 {idx + 1}
                               </td>
                               <td className="border border-slate-300 px-2.5 py-1.5 font-medium text-slate-900">
@@ -1292,21 +1299,21 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                     return (
                                       <React.Fragment key={site.id}>
                                         <td
-                                          className={`border border-slate-300 px-2 py-1.5 text-right font-mono font-bold ${
-                                            site.hasRevision ? 'text-red-600' : 'text-slate-900'
+                                          className={`border border-slate-300 px-2 py-1.5 text-right font-mono tabular-nums font-bold ${
+                                            site.hasRevision ? 'text-rose-600' : 'text-slate-900'
                                           }`}
                                         >
                                           {formatQty(rabVal)}
                                         </td>
                                         {site.hasRevision && (
-                                          <td className="border border-slate-300 px-2 py-1.5 text-right font-mono font-bold text-slate-900">
+                                          <td className="border border-slate-300 px-2 py-1.5 text-right font-mono tabular-nums font-bold text-slate-900">
                                             {formatQty(revVal)}
                                           </td>
                                         )}
                                       </React.Fragment>
                                     );
                                   })}
-                                  <td className="border border-slate-300 px-2.5 py-1.5 text-right font-mono font-black bg-slate-50 text-slate-900">
+                                  <td className="border border-slate-300 px-2.5 py-1.5 text-right font-mono tabular-nums font-bold bg-slate-50 text-slate-900">
                                     {formatQty(getGroupTotal(row, locGrp))}
                                   </td>
                                 </React.Fragment>
@@ -1323,7 +1330,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
           ) : (
             <>
               {/* Filter & Action Toolbar */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5 flex-1">
                   <div className="relative flex-1 min-w-[200px] max-w-sm">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1332,18 +1339,18 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
                       placeholder="Cari material, kategori, satuan..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-400"
+                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-slate-500"
                     />
                   </div>
 
-                  <div className="flex flex-wrap bg-slate-950 border border-slate-800 p-1 rounded-xl text-[11px] font-semibold">
+                  <div className="flex flex-wrap bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-1 rounded-lg text-[11px] font-medium">
                     <button
                       type="button"
                       onClick={() => setCategoryFilter('ALL')}
-                      className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                      className={`px-2.5 py-1.5 rounded-md cursor-pointer transition-colors ${
                         categoryFilter === 'ALL'
-                          ? 'bg-teal-600 text-white font-black'
-                          : 'text-slate-400 hover:text-white'
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       Semua ({activeSheet.rows.length})
@@ -1353,10 +1360,10 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                         key={cat}
                         type="button"
                         onClick={() => setCategoryFilter(cat)}
-                        className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                        className={`px-2.5 py-1.5 rounded-md cursor-pointer transition-colors ${
                           categoryFilter === cat
-                            ? 'bg-teal-600 text-white font-black'
-                            : 'text-slate-400 hover:text-white'
+                            ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
                         {cat}
@@ -1369,25 +1376,25 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openSiteModalForGroup()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-teal-300 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
                   >
                     <MapPin className="w-3.5 h-3.5" />
-                    <span>+ Tambah / Kurangi Lokasi</span>
+                    <span>Tambah / Kurangi Lokasi</span>
                   </button>
                   <button
                     type="button"
                     onClick={openAddRowModal}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-lg shadow-emerald-600/20 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 rounded-lg text-xs font-semibold cursor-pointer"
                   >
-                    <Plus className="w-4 h-4" />
-                    <span>+ Tambah Material</span>
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Material</span>
                   </button>
                 </div>
               </div>
 
               {/* Interactive Matrix Table */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-                <div className="bg-[#164e63] text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
+                <div className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
                   {editingHeaderKey === 'title' ? (
                     <div className="flex items-center gap-1.5">
                       <input
@@ -1400,7 +1407,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                           if (e.key === 'Enter') commitHeaderEdit();
                           if (e.key === 'Escape') setEditingHeaderKey(null);
                         }}
-                        className="bg-slate-950 border border-amber-400 rounded-lg px-2.5 py-1 text-xs sm:text-sm font-black uppercase text-white focus:outline-none min-w-[260px]"
+                        className="bg-white dark:bg-slate-900 border border-slate-400 dark:border-slate-500 rounded-lg px-2.5 py-1 text-xs sm:text-sm font-bold uppercase text-slate-900 dark:text-white focus:outline-none min-w-[260px]"
                       />
                       <button
                         type="button"
@@ -1408,7 +1415,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                           e.preventDefault();
                           commitHeaderEdit();
                         }}
-                        className="p-1 bg-amber-400 text-slate-950 rounded-md cursor-pointer"
+                        className="p-1 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 rounded-md cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" />
                       </button>
@@ -1417,14 +1424,14 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                     <button
                       type="button"
                       onClick={() => startEditHeader('title', activeSheet.title)}
-                      className="group inline-flex items-center gap-2 font-black text-xs sm:text-sm tracking-wide uppercase hover:text-amber-300 transition-colors cursor-pointer text-left"
+                      className="group inline-flex items-center gap-2 font-bold text-xs sm:text-sm tracking-wide uppercase hover:text-slate-600 dark:hover:text-slate-300 transition-colors cursor-pointer text-left"
                       title="Klik untuk edit judul tabel"
                     >
                       <span>{activeSheet.title}</span>
-                      <Pencil className="w-3 h-3 opacity-60 group-hover:opacity-100" />
+                      <Pencil className="w-3 h-3 opacity-50 group-hover:opacity-100" />
                     </button>
                   )}
-                  <span className="text-[11px] font-mono text-teal-100">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
                     Klik header, kategori, RAB/REVISI, atau JUMLAH untuk edit langsung — gunakan + / × pada lokasi
                   </span>
                 </div>
@@ -1432,10 +1439,10 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="bg-[#134e4a] text-white uppercase text-[10px] font-bold">
+                      <tr className="bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 uppercase text-[10px] font-bold">
                         <th
                           rowSpan={3}
-                          className="px-2.5 py-2.5 text-center border border-slate-700 w-10"
+                          className="px-2.5 py-2.5 text-center border border-slate-200 dark:border-slate-700 w-10"
                         >
                           {editingHeaderKey === 'no' ? (
                             <input
@@ -1448,13 +1455,13 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                 if (e.key === 'Enter') commitHeaderEdit();
                                 if (e.key === 'Escape') setEditingHeaderKey(null);
                               }}
-                              className="w-12 bg-slate-950 border border-amber-400 rounded px-1 py-0.5 text-center text-[10px] text-white focus:outline-none"
+                              className="w-12 bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-1 py-0.5 text-center text-[10px] text-slate-900 dark:text-white focus:outline-none"
                             />
                           ) : (
                             <button
                               type="button"
                               onClick={() => startEditHeader('no', headerNo)}
-                              className="inline-flex items-center gap-1 hover:text-amber-300 cursor-pointer"
+                              className="inline-flex items-center gap-1 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer"
                               title="Klik untuk edit header NO"
                             >
                               <span>{headerNo}</span>
@@ -1463,7 +1470,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                         </th>
                         <th
                           rowSpan={3}
-                          className="px-3 py-2.5 text-left border border-slate-700 min-w-[240px]"
+                          className="px-3 py-2.5 text-left border border-slate-200 dark:border-slate-700 min-w-[240px]"
                         >
                           {editingHeaderKey === 'material' ? (
                             <input
@@ -1476,13 +1483,13 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                 if (e.key === 'Enter') commitHeaderEdit();
                                 if (e.key === 'Escape') setEditingHeaderKey(null);
                               }}
-                              className="w-full bg-slate-950 border border-amber-400 rounded px-2 py-0.5 text-[10px] text-white focus:outline-none"
+                              className="w-full bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-2 py-0.5 text-[10px] text-slate-900 dark:text-white focus:outline-none"
                             />
                           ) : (
                             <button
                               type="button"
                               onClick={() => startEditHeader('material', headerMaterial)}
-                              className="group inline-flex items-center gap-1.5 hover:text-amber-300 cursor-pointer"
+                              className="group inline-flex items-center gap-1.5 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer"
                               title="Klik untuk edit header MATERIAL"
                             >
                               <span>{headerMaterial}</span>
@@ -1492,7 +1499,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                         </th>
                         <th
                           rowSpan={3}
-                          className="px-2.5 py-2.5 text-center border border-slate-700 w-14"
+                          className="px-2.5 py-2.5 text-center border border-slate-200 dark:border-slate-700 w-14"
                         >
                           {editingHeaderKey === 'sat' ? (
                             <input
@@ -1505,13 +1512,13 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                 if (e.key === 'Enter') commitHeaderEdit();
                                 if (e.key === 'Escape') setEditingHeaderKey(null);
                               }}
-                              className="w-12 bg-slate-950 border border-amber-400 rounded px-1 py-0.5 text-center text-[10px] text-white focus:outline-none"
+                              className="w-12 bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-1 py-0.5 text-center text-[10px] text-slate-900 dark:text-white focus:outline-none"
                             />
                           ) : (
                             <button
                               type="button"
                               onClick={() => startEditHeader('sat', headerSat)}
-                              className="inline-flex items-center gap-1 hover:text-amber-300 cursor-pointer"
+                              className="inline-flex items-center gap-1 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer"
                               title="Klik untuk edit header SAT"
                             >
                               <span>{headerSat}</span>
@@ -1526,7 +1533,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                             <th
                               key={grp.groupId}
                               colSpan={grpSpan}
-                              className="px-2.5 py-2 text-center border border-slate-700 tracking-wider"
+                              className="px-2.5 py-2 text-center border border-slate-200 dark:border-slate-700 tracking-wider"
                             >
                               <div className="flex items-center justify-center gap-1.5">
                                 {editingHeaderKey === grpEditKey ? (
@@ -1540,13 +1547,13 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                       if (e.key === 'Enter') commitHeaderEdit();
                                       if (e.key === 'Escape') setEditingHeaderKey(null);
                                     }}
-                                    className="bg-slate-950 border border-amber-400 rounded px-2 py-0.5 text-center text-[10px] uppercase text-white focus:outline-none min-w-[140px]"
+                                    className="bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-2 py-0.5 text-center text-[10px] uppercase text-slate-900 dark:text-white focus:outline-none min-w-[140px]"
                                   />
                                 ) : (
                                   <button
                                     type="button"
                                     onClick={() => startEditHeader(grpEditKey, grp.groupName)}
-                                    className="group inline-flex items-center gap-1 hover:text-amber-300 cursor-pointer"
+                                    className="group inline-flex items-center gap-1 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer"
                                     title="Klik untuk edit nama kelompok lokasi"
                                   >
                                     <span>{grp.groupName}</span>
@@ -1556,7 +1563,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => openSiteModalForGroup(grp.groupName)}
-                                  className="inline-flex items-center justify-center w-4 h-4 rounded bg-emerald-500/25 hover:bg-emerald-500/50 text-emerald-200 border border-emerald-400/40 cursor-pointer"
+                                  className="inline-flex items-center justify-center w-4 h-4 rounded bg-white dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 cursor-pointer"
                                   title={`Tambah lokasi baru ke ${grp.groupName}`}
                                 >
                                   <Plus className="w-2.5 h-2.5" />
@@ -1565,7 +1572,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteGroup(grp.groupId)}
-                                    className="inline-flex items-center justify-center w-4 h-4 rounded bg-rose-500/20 hover:bg-rose-500/45 text-rose-200 border border-rose-400/40 cursor-pointer"
+                                    className="inline-flex items-center justify-center w-4 h-4 rounded bg-white dark:bg-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-slate-500 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-300 dark:border-slate-600 cursor-pointer"
                                     title={`Hapus seluruh kelompok ${grp.groupName}`}
                                   >
                                     <X className="w-2.5 h-2.5" />
@@ -1577,7 +1584,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                         })}
                         <th
                           rowSpan={3}
-                          className="px-3 py-2.5 text-center border border-slate-700 bg-slate-950/50 whitespace-nowrap"
+                          className="px-3 py-2.5 text-center border border-slate-200 dark:border-slate-700 bg-slate-200/70 dark:bg-slate-800/90 whitespace-nowrap"
                         >
                           {editingHeaderKey === 'totalAll' ? (
                             <input
@@ -1590,13 +1597,13 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                 if (e.key === 'Enter') commitHeaderEdit();
                                 if (e.key === 'Escape') setEditingHeaderKey(null);
                               }}
-                              className="w-24 bg-slate-950 border border-amber-400 rounded px-1.5 py-0.5 text-center text-[10px] uppercase text-white focus:outline-none"
+                              className="w-24 bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-1.5 py-0.5 text-center text-[10px] uppercase text-slate-900 dark:text-white focus:outline-none"
                             />
                           ) : (
                             <button
                               type="button"
                               onClick={() => startEditHeader('totalAll', headerTotalAll)}
-                              className="group inline-flex items-center gap-1 hover:text-amber-300 cursor-pointer"
+                              className="group inline-flex items-center gap-1 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer"
                               title="Klik untuk edit header TOTAL SEMUA"
                             >
                               <span>{headerTotalAll}</span>
@@ -1606,12 +1613,12 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                         </th>
                         <th
                           rowSpan={3}
-                          className="px-3 py-2.5 text-center border border-slate-700 bg-slate-950/50"
+                          className="px-3 py-2.5 text-center border border-slate-200 dark:border-slate-700 bg-slate-200/70 dark:bg-slate-800/90"
                         >
                           AKSI
                         </th>
                       </tr>
-                      <tr className="bg-[#155e75] text-white uppercase text-[10px] font-bold">
+                      <tr className="bg-slate-100/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 uppercase text-[10px] font-bold">
                         {locationGroups.map((grp) => {
                           const grpJumlahKey = `groupJumlah::${grp.groupId}`;
                           const grpJumlahLabel = getGroupJumlahLabel(grp.groupId);
@@ -1623,7 +1630,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                   <th
                                     key={site.id}
                                     colSpan={site.hasRevision ? 2 : 1}
-                                    className="px-2 py-2 text-center border border-slate-700 whitespace-nowrap"
+                                    className="px-2 py-2 text-center border border-slate-200 dark:border-slate-700 whitespace-nowrap"
                                   >
                                     <div className="flex items-center justify-center gap-1">
                                       {editingHeaderKey === siteEditKey ? (
@@ -1637,13 +1644,13 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                             if (e.key === 'Enter') commitHeaderEdit();
                                             if (e.key === 'Escape') setEditingHeaderKey(null);
                                           }}
-                                          className="bg-slate-950 border border-amber-400 rounded px-1.5 py-0.5 text-center text-[10px] uppercase text-white focus:outline-none min-w-[80px]"
+                                          className="bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-1.5 py-0.5 text-center text-[10px] uppercase text-slate-900 dark:text-white focus:outline-none min-w-[80px]"
                                         />
                                       ) : (
                                         <button
                                           type="button"
                                           onClick={() => startEditHeader(siteEditKey, site.name)}
-                                          className="group inline-flex items-center gap-1 hover:text-amber-300 cursor-pointer"
+                                          className="group inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                                           title="Klik untuk edit nama lokasi"
                                         >
                                           <span>{site.name}</span>
@@ -1653,10 +1660,10 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => handleToggleSiteRevision(site.id)}
-                                        className={`px-1 py-0.5 rounded text-[9px] font-black border cursor-pointer ${
+                                        className={`px-1 py-0.5 rounded text-[9px] font-bold border cursor-pointer ${
                                           site.hasRevision
-                                            ? 'bg-amber-400/25 text-amber-200 border-amber-300/50'
-                                            : 'bg-slate-900/50 text-slate-300 border-slate-500/50 hover:text-white'
+                                            ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 border-slate-800 dark:border-slate-200'
+                                            : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-300 dark:border-slate-600 hover:text-slate-900 dark:hover:text-white'
                                         }`}
                                         title={
                                           site.hasRevision
@@ -1670,7 +1677,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                         <button
                                           type="button"
                                           onClick={() => handleDeleteSite(site.id)}
-                                          className="inline-flex items-center justify-center w-4 h-4 rounded bg-rose-500/20 hover:bg-rose-500/50 text-rose-200 border border-rose-400/30 cursor-pointer"
+                                          className="inline-flex items-center justify-center w-4 h-4 rounded bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-300 dark:border-slate-600 cursor-pointer"
                                           title={`Hapus lokasi ${site.name}`}
                                         >
                                           <X className="w-2.5 h-2.5" />
@@ -1682,7 +1689,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                               })}
                               <th
                                 rowSpan={2}
-                                className="px-3 py-2 text-center border border-slate-700 bg-[#0f3d4c]"
+                                className="px-3 py-2 text-center border border-slate-200 dark:border-slate-700 bg-slate-200/70 dark:bg-slate-800/90 text-slate-800 dark:text-slate-100"
                               >
                                 {editingHeaderKey === grpJumlahKey ? (
                                   <input
@@ -1695,13 +1702,13 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                       if (e.key === 'Enter') commitHeaderEdit();
                                       if (e.key === 'Escape') setEditingHeaderKey(null);
                                     }}
-                                    className="w-20 bg-slate-950 border border-amber-400 rounded px-1.5 py-0.5 text-center text-[10px] uppercase text-white focus:outline-none"
+                                    className="w-20 bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-1.5 py-0.5 text-center text-[10px] uppercase text-slate-900 dark:text-white focus:outline-none"
                                   />
                                 ) : (
                                   <button
                                     type="button"
                                     onClick={() => startEditHeader(grpJumlahKey, grpJumlahLabel)}
-                                    className="group inline-flex items-center gap-1 hover:text-amber-300 cursor-pointer"
+                                    className="group inline-flex items-center gap-1 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer"
                                     title="Klik untuk edit header JUMLAH"
                                   >
                                     <span>{grpJumlahLabel}</span>
@@ -1713,7 +1720,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                           );
                         })}
                       </tr>
-                      <tr className="bg-[#155e75] text-teal-100 uppercase text-[10px] font-bold">
+                      <tr className="bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 uppercase text-[10px] font-semibold">
                         {locationGroups.map((grp) => (
                           <React.Fragment key={grp.groupId}>
                             {grp.sites.map((site) => {
@@ -1724,8 +1731,8 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                               return (
                                 <React.Fragment key={site.id}>
                                   <th
-                                    className={`px-2 py-1.5 text-center border border-slate-700 min-w-[76px] ${
-                                      site.hasRevision ? 'text-rose-300' : ''
+                                    className={`px-2 py-1.5 text-center border border-slate-200 dark:border-slate-700 min-w-[76px] ${
+                                      site.hasRevision ? 'text-rose-600 dark:text-rose-400' : ''
                                     }`}
                                   >
                                     {editingHeaderKey === rabHeaderKey ? (
@@ -1739,13 +1746,13 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                           if (e.key === 'Enter') commitHeaderEdit();
                                           if (e.key === 'Escape') setEditingHeaderKey(null);
                                         }}
-                                        className="w-16 bg-slate-950 border border-amber-400 rounded px-1 py-0.5 text-center text-[10px] uppercase text-white focus:outline-none"
+                                        className="w-16 bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-1 py-0.5 text-center text-[10px] uppercase text-slate-900 dark:text-white focus:outline-none"
                                       />
                                     ) : (
                                       <button
                                         type="button"
                                         onClick={() => startEditHeader(rabHeaderKey, rabLbl)}
-                                        className="hover:text-amber-300 cursor-pointer"
+                                        className="hover:text-slate-900 dark:hover:text-white cursor-pointer"
                                         title="Klik untuk edit label kolom RAB"
                                       >
                                         {rabLbl}
@@ -1753,7 +1760,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                     )}
                                   </th>
                                   {site.hasRevision && (
-                                    <th className="px-2 py-1.5 text-center border border-slate-700 min-w-[76px] text-amber-300">
+                                    <th className="px-2 py-1.5 text-center border border-slate-200 dark:border-slate-700 min-w-[76px] text-slate-900 dark:text-white font-bold">
                                       {editingHeaderKey === revHeaderKey ? (
                                         <input
                                           type="text"
@@ -1765,13 +1772,13 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                             if (e.key === 'Enter') commitHeaderEdit();
                                             if (e.key === 'Escape') setEditingHeaderKey(null);
                                           }}
-                                          className="w-16 bg-slate-950 border border-amber-400 rounded px-1 py-0.5 text-center text-[10px] uppercase text-white focus:outline-none"
+                                          className="w-16 bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-1 py-0.5 text-center text-[10px] uppercase text-slate-900 dark:text-white focus:outline-none"
                                         />
                                       ) : (
                                         <button
                                           type="button"
                                           onClick={() => startEditHeader(revHeaderKey, revLbl)}
-                                          className="hover:text-white cursor-pointer"
+                                          className="hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer"
                                           title="Klik untuk edit label kolom REVISI"
                                         >
                                           {revLbl}
@@ -1787,7 +1794,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                       </tr>
                     </thead>
 
-                    <tbody className="divide-y divide-slate-800">
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                       {groupedDisplayRows.length === 0 ? (
                         <tr>
                           <td
@@ -1799,10 +1806,10 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                 0
                               )
                             }
-                            className="text-center py-10 text-slate-400"
+                            className="text-center py-10 text-slate-500 dark:text-slate-400"
                           >
                             Belum ada data material pada filter ini. Klik{' '}
-                            <strong className="text-emerald-400">+ Tambah Material</strong> untuk mengisi daftar.
+                            <strong className="text-slate-900 dark:text-white">Tambah Material</strong> untuk mengisi daftar.
                           </td>
                         </tr>
                       ) : (
@@ -1817,10 +1824,10 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                           const catEditKey = `category::${catGrp.category}`;
                           return (
                             <React.Fragment key={catGrp.category}>
-                              <tr className="bg-slate-800/90">
+                              <tr className="bg-slate-100 dark:bg-slate-800/60">
                                 <td
                                   colSpan={totalCols}
-                                  className="px-3 py-2 font-black italic text-amber-300 uppercase tracking-wider text-xs border-y border-slate-700"
+                                  className="px-3 py-2 font-bold italic text-slate-800 dark:text-slate-200 uppercase tracking-wider text-xs border-y border-slate-200 dark:border-slate-700"
                                 >
                                   {editingHeaderKey === catEditKey ? (
                                     <input
@@ -1833,13 +1840,13 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                         if (e.key === 'Enter') commitHeaderEdit();
                                         if (e.key === 'Escape') setEditingHeaderKey(null);
                                       }}
-                                      className="bg-slate-950 border border-amber-400 rounded px-2 py-0.5 text-xs font-black uppercase text-amber-300 focus:outline-none min-w-[200px]"
+                                      className="bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-2 py-0.5 text-xs font-bold uppercase text-slate-900 dark:text-white focus:outline-none min-w-[200px]"
                                     />
                                   ) : (
                                     <button
                                       type="button"
                                       onClick={() => startEditHeader(catEditKey, catGrp.category)}
-                                      className="group inline-flex items-center gap-1.5 hover:text-white cursor-pointer"
+                                      className="group inline-flex items-center gap-1.5 hover:text-slate-950 dark:hover:text-white cursor-pointer"
                                       title="Klik untuk edit nama kategori / sub-header"
                                     >
                                       <span>{catGrp.category}</span>
@@ -1853,21 +1860,21 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                 const grandManual = isGrandTotalManual(row);
                                 const grandVal = getRowGrandTotal(row);
                                 return (
-                                  <tr key={row.id} className="hover:bg-slate-800/40 transition-colors">
-                                    <td className="px-2.5 py-2 text-center font-mono text-slate-400 border-r border-slate-800">
+                                  <tr key={row.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                                    <td className="px-2.5 py-2 text-center font-mono tabular-nums text-slate-500 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800">
                                       {idx + 1}
                                     </td>
-                                    <td className="px-3 py-2 border-r border-slate-800">
-                                      <div className="font-semibold text-white">
+                                    <td className="px-3 py-2 border-r border-slate-200 dark:border-slate-800">
+                                      <div className="font-semibold text-slate-900 dark:text-slate-100">
                                         {row.materialName}
                                       </div>
                                       {row.notes && (
-                                        <div className="text-[10px] text-slate-400 mt-0.5">
+                                        <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
                                           {row.notes}
                                         </div>
                                       )}
                                     </td>
-                                    <td className="px-2.5 py-2 text-center font-bold text-slate-300 border-r border-slate-800">
+                                    <td className="px-2.5 py-2 text-center font-medium text-slate-600 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800">
                                       {row.unit}
                                     </td>
                                     {locationGroups.map((locGrp) => {
@@ -1883,7 +1890,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                             const revKey = `${row.id}::${site.id}::rev`;
                                             return (
                                               <React.Fragment key={site.id}>
-                                                <td className="px-1.5 py-1.5 border-r border-slate-800">
+                                                <td className="px-1.5 py-1.5 border-r border-slate-200 dark:border-slate-800">
                                                   {editingCellKey === rabKey ? (
                                                     <input
                                                       type="number"
@@ -1905,20 +1912,20 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                                           e.target.value
                                                         )
                                                       }
-                                                      className={`w-full min-w-[68px] text-right bg-slate-950 border border-teal-400 rounded px-2 py-1 font-mono font-bold focus:outline-none ${
-                                                        site.hasRevision ? 'text-rose-400' : 'text-white'
+                                                      className={`w-full min-w-[68px] text-right bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-2 py-1 font-mono tabular-nums font-bold focus:outline-none ${
+                                                        site.hasRevision ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'
                                                       }`}
                                                     />
                                                   ) : (
                                                     <button
                                                       type="button"
                                                       onClick={() => setEditingCellKey(rabKey)}
-                                                      className={`w-full text-right px-2 py-1 rounded hover:bg-slate-800 font-mono font-bold cursor-pointer ${
+                                                      className={`w-full text-right px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 font-mono tabular-nums font-semibold cursor-pointer ${
                                                         site.hasRevision
-                                                          ? 'text-rose-400'
+                                                          ? 'text-rose-600 dark:text-rose-400'
                                                           : rabVal === 0
-                                                          ? 'text-slate-500'
-                                                          : 'text-slate-100'
+                                                          ? 'text-slate-400 dark:text-slate-600'
+                                                          : 'text-slate-800 dark:text-slate-100'
                                                       }`}
                                                       title={`Klik untuk ubah nilai ${getSiteRabLabel(site)}`}
                                                     >
@@ -1927,7 +1934,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                                   )}
                                                 </td>
                                                 {site.hasRevision && (
-                                                  <td className="px-1.5 py-1.5 border-r border-slate-800 bg-amber-500/[0.03]">
+                                                  <td className="px-1.5 py-1.5 border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/25">
                                                     {editingCellKey === revKey ? (
                                                       <input
                                                         type="number"
@@ -1949,14 +1956,14 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                                             e.target.value
                                                           )
                                                         }
-                                                        className="w-full min-w-[68px] text-right bg-slate-950 border border-amber-400 rounded px-2 py-1 font-mono font-bold text-amber-300 focus:outline-none"
+                                                        className="w-full min-w-[68px] text-right bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-2 py-1 font-mono tabular-nums font-bold text-slate-900 dark:text-white focus:outline-none"
                                                       />
                                                     ) : (
                                                       <button
                                                         type="button"
                                                         onClick={() => setEditingCellKey(revKey)}
-                                                        className={`w-full text-right px-2 py-1 rounded hover:bg-slate-800 font-mono font-bold cursor-pointer ${
-                                                          revVal === 0 ? 'text-slate-500' : 'text-amber-300'
+                                                        className={`w-full text-right px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 font-mono tabular-nums font-bold cursor-pointer ${
+                                                          revVal === 0 ? 'text-slate-400 dark:text-slate-600' : 'text-slate-900 dark:text-white'
                                                         }`}
                                                         title={`Klik untuk ubah nilai ${getSiteRevisiLabel(site)}`}
                                                       >
@@ -1968,7 +1975,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                               </React.Fragment>
                                             );
                                           })}
-                                          <td className="px-2 py-1.5 text-right font-mono font-black bg-teal-950/30 border-r border-slate-700 whitespace-nowrap">
+                                          <td className="px-2 py-1.5 text-right font-mono tabular-nums font-bold bg-slate-50 dark:bg-slate-900/80 border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">
                                             {editingCellKey === grpKey ? (
                                               <div className="flex items-center gap-1 justify-end">
                                                 <input
@@ -1990,7 +1997,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                                       e.target.value
                                                     )
                                                   }
-                                                  className="w-20 text-right bg-slate-950 border border-amber-400 rounded px-2 py-1 font-mono font-black text-amber-300 focus:outline-none"
+                                                  className="w-20 text-right bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-2 py-1 font-mono tabular-nums font-bold text-slate-900 dark:text-white focus:outline-none"
                                                 />
                                                 {grpManual && (
                                                   <button
@@ -2000,7 +2007,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                                       handleResetGroupTotal(row.id, locGrp.groupId);
                                                       setEditingCellKey(null);
                                                     }}
-                                                    className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-teal-300 cursor-pointer"
+                                                    className="p-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
                                                     title="Kembalikan ke hitung otomatis"
                                                   >
                                                     <RotateCcw className="w-3 h-3" />
@@ -2015,7 +2022,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                                     onClick={() =>
                                                       handleResetGroupTotal(row.id, locGrp.groupId)
                                                     }
-                                                    className="p-0.5 rounded text-amber-400 hover:text-teal-300 hover:bg-slate-800 cursor-pointer"
+                                                    className="p-0.5 rounded text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
                                                     title="Edit manual aktif — klik untuk reset ke hitung otomatis"
                                                   >
                                                     <RotateCcw className="w-3 h-3" />
@@ -2024,8 +2031,8 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                                 <button
                                                   type="button"
                                                   onClick={() => setEditingCellKey(grpKey)}
-                                                  className={`px-2 py-1 rounded hover:bg-slate-800 font-mono font-black cursor-pointer ${
-                                                    grpManual ? 'text-amber-300' : 'text-teal-300'
+                                                  className={`px-2 py-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 font-mono tabular-nums font-bold cursor-pointer ${
+                                                    grpManual ? 'text-amber-700 dark:text-amber-300 underline decoration-dotted' : 'text-slate-900 dark:text-white'
                                                   }`}
                                                   title="Klik untuk edit JUMLAH wilayah ini secara manual"
                                                 >
@@ -2037,7 +2044,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                         </React.Fragment>
                                       );
                                     })}
-                                    <td className="px-2 py-1.5 text-right font-mono font-black bg-slate-950/60 border-r border-slate-800 whitespace-nowrap">
+                                    <td className="px-2 py-1.5 text-right font-mono tabular-nums font-bold bg-slate-100/70 dark:bg-slate-950/60 border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
                                       {editingCellKey === grandKey ? (
                                         <div className="flex items-center gap-1 justify-end">
                                           <input
@@ -2055,7 +2062,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                             onChange={(e) =>
                                               handleGrandTotalChange(row.id, e.target.value)
                                             }
-                                            className="w-20 text-right bg-slate-950 border border-amber-400 rounded px-2 py-1 font-mono font-black text-amber-300 focus:outline-none"
+                                            className="w-20 text-right bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-500 rounded px-2 py-1 font-mono tabular-nums font-bold text-slate-900 dark:text-white focus:outline-none"
                                           />
                                           {grandManual && (
                                             <button
@@ -2065,7 +2072,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                                 handleResetGrandTotal(row.id);
                                                 setEditingCellKey(null);
                                               }}
-                                              className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 cursor-pointer"
+                                              className="p-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
                                               title="Kembalikan ke hitung otomatis"
                                             >
                                               <RotateCcw className="w-3 h-3" />
@@ -2078,7 +2085,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                             <button
                                               type="button"
                                               onClick={() => handleResetGrandTotal(row.id)}
-                                              className="p-0.5 rounded text-amber-400 hover:text-emerald-300 hover:bg-slate-800 cursor-pointer"
+                                              className="p-0.5 rounded text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
                                               title="Edit manual aktif — klik untuk reset ke hitung otomatis"
                                             >
                                               <RotateCcw className="w-3 h-3" />
@@ -2087,8 +2094,8 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                           <button
                                             type="button"
                                             onClick={() => setEditingCellKey(grandKey)}
-                                            className={`px-2 py-1 rounded hover:bg-slate-800 font-mono font-black cursor-pointer ${
-                                              grandManual ? 'text-amber-300' : 'text-emerald-400'
+                                            className={`px-2 py-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 font-mono tabular-nums font-bold cursor-pointer ${
+                                              grandManual ? 'text-amber-700 dark:text-amber-300 underline decoration-dotted' : 'text-slate-900 dark:text-white'
                                             }`}
                                             title="Klik untuk edit TOTAL SEMUA secara manual"
                                           >
@@ -2102,7 +2109,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                         <button
                                           type="button"
                                           onClick={() => openEditRowModal(row)}
-                                          className="p-1.5 bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 rounded-lg cursor-pointer"
+                                          className="p-1.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg cursor-pointer"
                                           title="Edit Material"
                                         >
                                           <Pencil className="w-3.5 h-3.5" />
@@ -2110,7 +2117,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                         <button
                                           type="button"
                                           onClick={() => handleDeleteRow(row.id)}
-                                          className="p-1.5 bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg cursor-pointer"
+                                          className="p-1.5 bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-300 dark:hover:border-rose-800 rounded-lg cursor-pointer"
                                           title="Hapus Material"
                                         >
                                           <Trash2 className="w-3.5 h-3.5" />
@@ -2135,27 +2142,27 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
 
       {/* Modal: Create / Edit Sheet */}
       {isSheetModalOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
-            <div className="bg-slate-950 px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl w-full max-w-lg overflow-hidden">
+            <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <Layers className="w-5 h-5 text-teal-400" />
-                <h3 className="font-bold text-white text-sm sm:text-base">
+                <Layers className="w-5 h-5 text-slate-600 dark:text-slate-300" />
+                <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
                   {editingSheetMeta ? 'Edit Info Alokasi Material' : 'Buat Lembar Alokasi Material Baru'}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsSheetModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitSheetModal} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSubmitSheetModal} className="p-5 space-y-4 text-xs">
               <div>
-                <label className="block font-semibold text-slate-300 mb-1.5">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Nama Lembar / Wilayah Alokasi *
                 </label>
                 <input
@@ -2164,18 +2171,18 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                   value={sheetTitleInput}
                   onChange={(e) => setSheetTitleInput(e.target.value)}
                   placeholder="Contoh: Alokasi Material Kei Besar & Kei Kecil"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-teal-400"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-amber-300 mb-1.5">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   No. SPBJ Terkoneksi (Opsional · Daftar SPBJ)
                 </label>
                 <select
                   value={sheetSpbjIdInput}
                   onChange={(e) => setSheetSpbjIdInput(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white font-mono focus:outline-none focus:border-teal-400"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3.5 py-2.5 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-slate-500"
                 >
                   <option value="">-- Umum / Multi SPBJ --</option>
                   {spbjList.map((s) => (
@@ -2187,27 +2194,29 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-300 mb-1.5">Catatan</label>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Catatan
+                </label>
                 <input
                   type="text"
                   value={sheetNotesInput}
                   onChange={(e) => setSheetNotesInput(e.target.value)}
                   placeholder="Catatan tambahan distribusi material..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-teal-400"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                 />
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-800">
+              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsSheetModalOpen(false)}
-                  className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold cursor-pointer"
+                  className="px-4 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-lg font-semibold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black rounded-xl cursor-pointer"
+                  className="px-5 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-semibold rounded-lg cursor-pointer"
                 >
                   {editingSheetMeta ? 'Simpan Perubahan' : 'Buat Lembar Alokasi'}
                 </button>
@@ -2219,34 +2228,34 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
 
       {/* Modal: Add / Edit Material Row */}
       {isRowModalOpen && activeSheet && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
-            <div className="bg-slate-950 px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <Package className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-bold text-white text-sm sm:text-base">
+                <Package className="w-5 h-5 text-slate-600 dark:text-slate-300" />
+                <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
                   {editingRow ? 'Edit Material Alokasi' : 'Tambah Material ke Alokasi'}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsRowModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitRowModal} className="p-6 space-y-4 overflow-y-auto text-xs">
+            <form onSubmit={handleSubmitRowModal} className="p-5 space-y-4 overflow-y-auto text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1.5">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Kategori Material *
                   </label>
                   <select
                     value={rowCategoryInput}
                     onChange={(e) => setRowCategoryInput(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-teal-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                   >
                     {Array.from(new Set([...DEFAULT_CATEGORIES, ...categoriesInSheet])).map((c) => (
                       <option key={c} value={c}>
@@ -2257,7 +2266,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="block font-semibold text-slate-300 mb-1.5">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Nama Material *
                   </label>
                   <input
@@ -2266,18 +2275,20 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                     value={rowMaterialInput}
                     onChange={(e) => setRowMaterialInput(e.target.value)}
                     placeholder="Contoh: Tiang Besi 12 Mtr 200 dAN"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-teal-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1.5">Satuan *</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Satuan *
+                  </label>
                   <select
                     value={rowUnitInput}
                     onChange={(e) => setRowUnitInput(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-teal-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                   >
                     {UNIT_OPTIONS.map((u) => (
                       <option key={u} value={u}>
@@ -2288,7 +2299,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="block font-semibold text-slate-300 mb-1.5">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Catatan (Opsional)
                   </label>
                   <input
@@ -2296,30 +2307,34 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                     value={rowNotesInput}
                     onChange={(e) => setRowNotesInput(e.target.value)}
                     placeholder="Keterangan tambahan..."
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-teal-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg px-3.5 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                   />
                 </div>
               </div>
 
-              <div className="space-y-3 pt-2 border-t border-slate-800">
-                <div className="font-bold text-teal-300 uppercase tracking-wider text-[11px]">
+              <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div className="font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider text-[11px]">
                   Alokasi Jumlah Per Lokasi
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {activeSheet.sites.map((site) => (
                     <div
                       key={site.id}
-                      className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2"
+                      className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-bold text-white">{site.name}</span>
-                        <span className="text-[10px] text-slate-400">{site.groupName}</span>
+                        <span className="font-bold text-slate-900 dark:text-white">{site.name}</span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {site.groupName}
+                        </span>
                       </div>
                       <div className={`grid gap-2 ${site.hasRevision ? 'grid-cols-2' : 'grid-cols-1'}`}>
                         <div>
                           <label
                             className={`block text-[10px] font-bold mb-1 ${
-                              site.hasRevision ? 'text-rose-400' : 'text-slate-400'
+                              site.hasRevision
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-slate-500 dark:text-slate-400'
                             }`}
                           >
                             RAB
@@ -2335,12 +2350,12 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                 [site.id]: e.target.value,
                               }))
                             }
-                            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-right font-mono text-white focus:outline-none focus:border-teal-400"
+                            className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-right font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                           />
                         </div>
                         {site.hasRevision && (
                           <div>
-                            <label className="block text-[10px] font-bold text-amber-300 mb-1">
+                            <label className="block text-[10px] font-bold text-slate-700 dark:text-slate-200 mb-1">
                               REVISI
                             </label>
                             <input
@@ -2354,7 +2369,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                   [site.id]: e.target.value,
                                 }))
                               }
-                              className="w-full bg-slate-900 border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-right font-mono text-amber-300 focus:outline-none focus:border-amber-400"
+                              className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-right font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                             />
                           </div>
                         )}
@@ -2364,18 +2379,18 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-3 pt-2 border-t border-slate-800">
-                <div className="font-bold text-amber-300 uppercase tracking-wider text-[11px]">
+              <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div className="font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider text-[11px]">
                   Edit JUMLAH Wilayah &amp; {headerTotalAll} Manual (Opsional — Kosongkan untuk Hitung Otomatis)
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {locationGroups.map((g) => (
                     <div
                       key={g.groupId}
-                      className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5"
+                      className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <label className="text-[10px] font-bold text-teal-300 truncate">
+                        <label className="text-[10px] font-bold text-slate-700 dark:text-slate-300 truncate">
                           {getGroupJumlahLabel(g.groupId)} ({g.groupName})
                         </label>
                         {rowManualGroupTotalsInput[g.groupId] !== undefined &&
@@ -2389,7 +2404,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                   return next;
                                 })
                               }
-                              className="text-[10px] text-amber-300 hover:underline cursor-pointer"
+                              className="text-[10px] text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
                             >
                               Auto
                             </button>
@@ -2407,20 +2422,20 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                             [g.groupId]: e.target.value,
                           }))
                         }
-                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-right font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-right font-mono tabular-nums text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-slate-500"
                       />
                     </div>
                   ))}
-                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <label className="text-[10px] font-bold text-emerald-300">
+                      <label className="text-[10px] font-bold text-slate-700 dark:text-slate-300">
                         {headerTotalAll}
                       </label>
                       {rowManualGrandTotalInput !== '' && (
                         <button
                           type="button"
                           onClick={() => setRowManualGrandTotalInput('')}
-                          className="text-[10px] text-amber-300 hover:underline cursor-pointer"
+                          className="text-[10px] text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
                         >
                           Auto
                         </button>
@@ -2433,23 +2448,23 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                       placeholder="Otomatis"
                       value={rowManualGrandTotalInput}
                       onChange={(e) => setRowManualGrandTotalInput(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-right font-mono text-emerald-300 placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-right font-mono tabular-nums text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-slate-500"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-800">
+              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsRowModalOpen(false)}
-                  className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold cursor-pointer"
+                  className="px-4 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-lg font-semibold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl cursor-pointer"
+                  className="px-5 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-semibold rounded-lg cursor-pointer"
                 >
                   {editingRow ? 'Simpan Perubahan' : 'Tambahkan Material'}
                 </button>
@@ -2461,35 +2476,35 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
 
       {/* Modal: Kelola Kolom Lokasi / Wilayah & Header */}
       {isSiteModalOpen && activeSheet && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
-            <div className="bg-slate-950 px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <MapPin className="w-5 h-5 text-teal-400" />
-                <h3 className="font-bold text-white text-sm sm:text-base">
+                <MapPin className="w-5 h-5 text-slate-600 dark:text-slate-300" />
+                <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
                   Kelola Lokasi, Wilayah &amp; Nama Header
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsSiteModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 space-y-5 overflow-y-auto text-xs">
+            <div className="p-5 space-y-5 overflow-y-auto text-xs">
               <form
                 onSubmit={handleAddSite}
-                className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3"
+                className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3"
               >
-                <div className="font-bold text-teal-300 uppercase tracking-wider text-[11px]">
-                  + Tambah Kolom Lokasi Baru (Bisa Pilih Wilayah Lama atau Ketik Wilayah Baru)
+                <div className="font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider text-[11px]">
+                  Tambah Kolom Lokasi Baru (Bisa Pilih Wilayah Lama atau Ketik Wilayah Baru)
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-semibold text-slate-300 mb-1">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Kelompok Wilayah *
                     </label>
                     <input
@@ -2499,7 +2514,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                       value={newSiteGroupName}
                       onChange={(e) => setNewSiteGroupName(e.target.value)}
                       placeholder="Contoh: LOKASI KEI BESAR"
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-teal-400"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                     />
                     <datalist id="allocation-group-suggestions">
                       {locationGroups.map((g) => (
@@ -2508,7 +2523,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                     </datalist>
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-300 mb-1">
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Nama Lokasi / Desa *
                     </label>
                     <input
@@ -2517,25 +2532,25 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                       value={newSiteName}
                       onChange={(e) => setNewSiteName(e.target.value)}
                       placeholder="Contoh: OHOIWAIT"
-                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-teal-400"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                     />
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <label className="inline-flex items-center gap-2 cursor-pointer text-slate-200">
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-200">
                     <input
                       type="checkbox"
                       checked={newSiteHasRevision}
                       onChange={(e) => setNewSiteHasRevision(e.target.checked)}
-                      className="w-4 h-4 accent-amber-400 rounded"
+                      className="w-4 h-4 accent-slate-800 dark:accent-slate-200 rounded"
                     />
                     <span>Sertakan Kolom REVISI (RAB merah + REVISI)</span>
                   </label>
 
                   <button
                     type="submit"
-                    className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-lg cursor-pointer"
+                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-semibold rounded-lg cursor-pointer"
                   >
                     + Tambahkan Lokasi
                   </button>
@@ -2543,18 +2558,20 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
               </form>
 
               <div className="space-y-3">
-                <div className="font-bold text-slate-300 uppercase tracking-wider text-[11px]">
+                <div className="font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider text-[11px]">
                   Daftar Wilayah &amp; Kolom Lokasi Aktif ({activeSheet.sites.length} Lokasi ·{' '}
                   {locationGroups.length} Wilayah)
                 </div>
                 {locationGroups.map((grp) => (
                   <div
                     key={grp.groupId}
-                    className="border border-slate-800 rounded-xl overflow-hidden bg-slate-950/60"
+                    className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-slate-50/70 dark:bg-slate-950/60"
                   >
-                    <div className="px-3.5 py-2.5 bg-[#134e4a]/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                    <div className="px-3.5 py-2.5 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 flex-1 min-w-[180px]">
-                        <span className="text-[10px] font-bold text-teal-200 uppercase">Wilayah:</span>
+                        <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 uppercase">
+                          Wilayah:
+                        </span>
                         <input
                           type="text"
                           defaultValue={grp.groupName}
@@ -2563,14 +2580,14 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                               handleRenameGroup(grp.groupId, e.target.value);
                             }
                           }}
-                          className="flex-1 bg-slate-950/80 border border-teal-500/40 rounded-lg px-2.5 py-1 font-bold text-white uppercase focus:outline-none focus:border-amber-400"
+                          className="flex-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1 font-bold text-slate-900 dark:text-white uppercase focus:outline-none focus:border-slate-500"
                         />
                       </div>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => setNewSiteGroupName(grp.groupName)}
-                          className="px-2.5 py-1 bg-emerald-600/25 hover:bg-emerald-600/45 text-emerald-200 border border-emerald-500/40 rounded-lg text-[11px] font-bold cursor-pointer"
+                          className="px-2.5 py-1 bg-white dark:bg-slate-700 hover:bg-slate-50 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 rounded-lg text-[11px] font-semibold cursor-pointer"
                         >
                           + Lokasi ke Sini
                         </button>
@@ -2578,7 +2595,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleDeleteGroup(grp.groupId)}
-                            className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 border border-rose-500/30 rounded-lg text-[11px] font-bold cursor-pointer"
+                            className="px-2.5 py-1 bg-white dark:bg-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-300 dark:border-slate-600 rounded-lg text-[11px] font-semibold cursor-pointer"
                           >
                             Hapus Wilayah
                           </button>
@@ -2586,7 +2603,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="divide-y divide-slate-800">
+                    <div className="divide-y divide-slate-200 dark:divide-slate-800">
                       {grp.sites.map((site, sIdx) => (
                         <div
                           key={site.id}
@@ -2598,7 +2615,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                 type="button"
                                 disabled={sIdx === 0}
                                 onClick={() => handleMoveSiteInGroup(grp.groupId, site.id, -1)}
-                                className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-slate-300 cursor-pointer"
+                                className="p-1 rounded bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
                                 title="Geser ke kiri"
                               >
                                 <ArrowLeft className="w-3 h-3" />
@@ -2607,7 +2624,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                 type="button"
                                 disabled={sIdx === grp.sites.length - 1}
                                 onClick={() => handleMoveSiteInGroup(grp.groupId, site.id, 1)}
-                                className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-slate-300 cursor-pointer"
+                                className="p-1 rounded bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-30 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
                                 title="Geser ke kanan"
                               >
                                 <ArrowRight className="w-3 h-3" />
@@ -2624,17 +2641,17 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                                   handleRenameSite(site.id, e.target.value);
                                 }
                               }}
-                              className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 font-bold text-white uppercase focus:outline-none focus:border-teal-400"
+                              className="flex-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1 font-bold text-slate-900 dark:text-white uppercase focus:outline-none focus:border-slate-500"
                             />
                           </div>
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
                               onClick={() => handleToggleSiteRevision(site.id)}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
                                 site.hasRevision
-                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
-                                  : 'bg-slate-800 text-slate-400 border-slate-700'
+                                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                               }`}
                             >
                               {site.hasRevision ? 'RAB + REVISI' : 'RAB Saja'}
@@ -2642,7 +2659,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleDeleteSite(site.id)}
-                              className="p-1.5 text-rose-400 hover:bg-rose-500/20 rounded-lg cursor-pointer"
+                              className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
                               title="Hapus Kolom Lokasi"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -2655,11 +2672,11 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                 ))}
               </div>
 
-              <div className="flex justify-end pt-2 border-t border-slate-800">
+              <div className="flex justify-end pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsSiteModalOpen(false)}
-                  className="px-5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl cursor-pointer"
+                  className="px-5 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-semibold rounded-lg cursor-pointer"
                 >
                   Selesai
                 </button>
@@ -2671,17 +2688,19 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
 
       {/* Modal: Confirm Delete Sheet */}
       {confirmDeleteSheetId && (
-        <div className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-slate-900 rounded-2xl max-w-sm w-full p-6 border border-slate-800 shadow-2xl space-y-4">
-            <h3 className="text-base font-bold text-white">Hapus Lembar Alokasi Material?</h3>
-            <p className="text-xs text-slate-400">
+        <div className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-sm w-full p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Hapus Lembar Alokasi Material?
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               Seluruh tabel material dan lokasi pada lembar ini akan dihapus permanen.
             </p>
             <div className="flex justify-end gap-2.5">
               <button
                 type="button"
                 onClick={() => setConfirmDeleteSheetId(null)}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl cursor-pointer"
+                className="px-4 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-xs font-semibold rounded-lg cursor-pointer"
               >
                 Batal
               </button>
@@ -2692,7 +2711,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                   setConfirmDeleteSheetId(null);
                   notify('Lembar alokasi material dihapus.');
                 }}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl cursor-pointer"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg cursor-pointer"
               >
                 Ya, Hapus
               </button>
@@ -2703,18 +2722,18 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
 
       {/* Modal: Download / Share PDF untuk Android & HP */}
       {showPdfModal && readyPdf && (
-        <div className="fixed inset-0 z-[70] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
+        <div className="fixed inset-0 z-[70] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-teal-600/20 border border-teal-500/30 flex items-center justify-center text-teal-400 shrink-0">
+                <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0">
                   <FileText className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm sm:text-base font-bold text-white">
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
                     PDF Alokasi Material Siap
                   </h3>
-                  <p className="text-[11px] text-slate-400 font-mono break-all">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-all">
                     {readyPdf.filename} · {Math.max(1, Math.round(readyPdf.sizeBytes / 1024))} KB
                   </p>
                 </div>
@@ -2722,7 +2741,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowPdfModal(false)}
-                className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2733,7 +2752,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                 <a
                   href={readyPdf.httpDownloadUrl}
                   download={readyPdf.filename}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl shadow-lg shadow-blue-600/20 text-center"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-semibold text-xs sm:text-sm rounded-lg text-center"
                 >
                   <Download className="w-4 h-4 shrink-0" />
                   <span>Unduh File PDF (Android / Download Manager)</span>
@@ -2745,7 +2764,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                   href={readyPdf.chromeIntentUrl || readyPdf.httpDownloadUrl || '#'}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs sm:text-sm rounded-xl text-center"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-semibold text-xs sm:text-sm rounded-lg text-center"
                 >
                   <Download className="w-4 h-4 shrink-0" />
                   <span>Buka & Unduh via Chrome / Browser HP</span>
@@ -2756,7 +2775,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                 <button
                   type="button"
                   onClick={() => sharePdfFile(readyPdf.file, readyPdf.filename)}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm rounded-xl cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-semibold text-xs sm:text-sm rounded-lg cursor-pointer"
                 >
                   <Share2 className="w-4 h-4 shrink-0" />
                   <span>Bagikan / Simpan ke Files, WhatsApp, Drive</span>
@@ -2767,7 +2786,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowInlinePreview((prev) => !prev)}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-bold text-xs rounded-xl cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-semibold text-xs rounded-lg cursor-pointer"
                 >
                   <Eye className="w-4 h-4 shrink-0" />
                   <span>{showInlinePreview ? 'Tutup Preview' : 'Lihat Preview PDF'}</span>
@@ -2776,7 +2795,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
                 <button
                   type="button"
                   onClick={() => triggerAnchorDownload(readyPdf.dataUrl || readyPdf.blobUrl, readyPdf.filename)}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-xs rounded-xl cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-semibold text-xs rounded-lg cursor-pointer"
                 >
                   <Download className="w-4 h-4 shrink-0" />
                   <span>Unduh Offline</span>
@@ -2785,7 +2804,7 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
             </div>
 
             {showInlinePreview && (
-              <div className="border border-slate-700 rounded-xl overflow-hidden bg-white">
+              <div className="border border-slate-300 dark:border-slate-700 rounded-xl overflow-hidden bg-white">
                 <iframe
                   title="Preview PDF Alokasi Material"
                   src={readyPdf.httpInlineUrl || readyPdf.blobUrl}
@@ -2794,11 +2813,11 @@ export const MaterialAllocationView: React.FC<MaterialAllocationViewProps> = ({
               </div>
             )}
 
-            <div className="flex justify-end pt-1 border-t border-slate-800">
+            <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setShowPdfModal(false)}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl cursor-pointer"
+                className="px-4 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-xs font-semibold rounded-lg cursor-pointer"
               >
                 Tutup
               </button>

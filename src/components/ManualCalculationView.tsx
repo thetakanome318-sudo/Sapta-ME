@@ -20,6 +20,9 @@ import {
   Import,
   Share2,
   Eye,
+  BarChart3,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   BoqItem,
@@ -122,6 +125,13 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
   const [readyPdf, setReadyPdf] = useState<PdfExportResult | null>(null);
   const [showPdfModal, setShowPdfModal] = useState(false);
   const [showInlinePreview, setShowInlinePreview] = useState(false);
+
+  // Chart UI controls
+  const [chartTab, setChartTab] = useState<'jobs' | 'items'>('jobs');
+  const [chartStyle, setChartStyle] = useState<'diverging' | 'bars'>('diverging');
+  const [chartScale, setChartScale] = useState<'rp' | 'pct'>('rp');
+  const [chartScope, setChartScope] = useState<'all' | 'manual'>('all');
+  const [isChartExpanded, setIsChartExpanded] = useState(true);
 
   // Job Create/Edit Modal
   const [isJobModalOpen, setIsJobModalOpen] = useState(false);
@@ -280,6 +290,194 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
       deviationCount,
       matchCount,
     };
+  }, [activeJob]);
+
+  const jobSummaries = useMemo(() => {
+    return calculations.map((job) => {
+      const sumContract = job.items.reduce((s, it) => s + it.contractQty * it.unitPrice, 0);
+      const sumInstalled = job.items.reduce((s, it) => s + it.installedQty * it.unitPrice, 0);
+      const contractVal =
+        job.contractMode === 'manual_override' ? job.manualContractValue : sumContract;
+      const net = sumInstalled - contractVal;
+      const realPct =
+        contractVal > 0 ? (sumInstalled / contractVal) * 100 : sumInstalled > 0 ? 100 : 0;
+      const diffPct =
+        contractVal > 0 ? (net / contractVal) * 100 : sumInstalled > 0 ? 100 : 0;
+      return {
+        job,
+        contractVal,
+        sumInstalled,
+        net,
+        realPct,
+        diffPct,
+      };
+    });
+  }, [calculations]);
+
+  const maxJobBarValue = useMemo(() => {
+    return Math.max(
+      1,
+      ...jobSummaries.map((j) => Math.max(j.contractVal, j.sumInstalled))
+    );
+  }, [jobSummaries]);
+
+  const maxItemBarValue = useMemo(() => {
+    if (!activeJob || activeJob.items.length === 0) return 1;
+    return Math.max(
+      1,
+      ...activeJob.items.map((it) =>
+        Math.max(it.contractQty * it.unitPrice, it.installedQty * it.unitPrice)
+      )
+    );
+  }, [activeJob]);
+
+  const allWorkChartEntries = useMemo(() => {
+    const manualEntries = jobSummaries.map(
+      ({ job, contractVal, sumInstalled, net, realPct, diffPct }) => ({
+        key: `manual:${job.id}`,
+        source: 'manual' as const,
+        jobId: job.id,
+        spbj: undefined as SpbjContract | undefined,
+        name: job.jobName,
+        subtitle: [job.spbjNumber, job.location].filter(Boolean).join(' · '),
+        contractVal,
+        installedVal: sumInstalled,
+        net,
+        realPct,
+        diffPct,
+        itemCount: job.items.length,
+      })
+    );
+
+    const linkedSpbjIds = new Set(
+      calculations.map((c) => c.spbjId).filter((v): v is string => Boolean(v))
+    );
+    const linkedSpbjNumbers = new Set(
+      calculations
+        .map((c) => c.spbjNumber?.trim().toLowerCase())
+        .filter((v): v is string => Boolean(v))
+    );
+
+    const spbjEntries = spbjList
+      .filter(
+        (s) =>
+          !linkedSpbjIds.has(s.id) &&
+          !linkedSpbjNumbers.has(s.spbjNumber.trim().toLowerCase())
+      )
+      .map((spbj) => {
+        const matchingBoq = boqItems.filter((b) => b.spbjId === spbj.id);
+        const boqContract = matchingBoq.reduce(
+          (sum, b) => sum + (b.totalPrice || b.contractVolume * b.unitPrice),
+          0
+        );
+        const boqRealized = matchingBoq.reduce(
+          (sum, b) => sum + (b.realizedPrice || b.realizedVolume * b.unitPrice),
+          0
+        );
+        const spbjContractNum = parseContractValueString(spbj.contractValue);
+        const contractVal = boqContract > 0 ? boqContract : spbjContractNum;
+        const installedVal = boqRealized;
+        const net = installedVal - contractVal;
+        const realPct =
+          contractVal > 0
+            ? (installedVal / contractVal) * 100
+            : installedVal > 0
+            ? 100
+            : 0;
+        const diffPct =
+          contractVal > 0 ? (net / contractVal) * 100 : installedVal > 0 ? 100 : 0;
+
+        return {
+          key: `spbj:${spbj.id}`,
+          source: 'spbj' as const,
+          jobId: undefined as string | undefined,
+          spbj,
+          name: spbj.projectName,
+          subtitle: `${spbj.spbjNumber} · ${spbj.up3Name} · ${
+            matchingBoq.length > 0 ? `${matchingBoq.length} item BOQ` : 'SPBJ Kontrak'
+          }`,
+          contractVal,
+          installedVal,
+          net,
+          realPct,
+          diffPct,
+          itemCount: matchingBoq.length,
+        };
+      });
+
+    return [...manualEntries, ...spbjEntries];
+  }, [jobSummaries, calculations, spbjList, boqItems]);
+
+  const visibleJobChartEntries = useMemo(() => {
+    return chartScope === 'manual'
+      ? allWorkChartEntries.filter((e) => e.source === 'manual')
+      : allWorkChartEntries;
+  }, [allWorkChartEntries, chartScope]);
+
+  const allJobsDiagramStats = useMemo(() => {
+    let totalContract = 0;
+    let totalInstalled = 0;
+    let totalSurplusOnly = 0;
+    let totalDeviationOnly = 0;
+    let surplusJobs = 0;
+    let deviationJobs = 0;
+    let matchJobs = 0;
+    let maxAbsRp = 1;
+    let maxAbsPct = 10;
+    let maxBarVal = 1;
+
+    visibleJobChartEntries.forEach((entry) => {
+      totalContract += entry.contractVal;
+      totalInstalled += entry.installedVal;
+      if (entry.net > 0.5) {
+        totalSurplusOnly += entry.net;
+        surplusJobs += 1;
+      } else if (entry.net < -0.5) {
+        totalDeviationOnly += Math.abs(entry.net);
+        deviationJobs += 1;
+      } else {
+        matchJobs += 1;
+      }
+      maxAbsRp = Math.max(maxAbsRp, Math.abs(entry.net));
+      maxAbsPct = Math.max(maxAbsPct, Math.min(200, Math.abs(entry.diffPct)));
+      maxBarVal = Math.max(maxBarVal, entry.contractVal, entry.installedVal);
+    });
+
+    const totalNet = totalInstalled - totalContract;
+    const totalDiffPct =
+      totalContract > 0 ? (totalNet / totalContract) * 100 : 0;
+
+    return {
+      totalContract,
+      totalInstalled,
+      totalSurplusOnly,
+      totalDeviationOnly,
+      totalNet,
+      totalDiffPct,
+      surplusJobs,
+      deviationJobs,
+      matchJobs,
+      maxAbsRp,
+      maxAbsPct,
+      maxBarVal,
+    };
+  }, [visibleJobChartEntries]);
+
+  const activeItemsDiagramStats = useMemo(() => {
+    if (!activeJob || activeJob.items.length === 0) {
+      return { maxAbsRp: 1, maxAbsPct: 10 };
+    }
+    let maxAbsRp = 1;
+    let maxAbsPct = 10;
+    activeJob.items.forEach((it) => {
+      const cVal = it.contractQty * it.unitPrice;
+      const iVal = it.installedQty * it.unitPrice;
+      const diff = iVal - cVal;
+      const pct = calcItemPercentages(cVal, iVal);
+      maxAbsRp = Math.max(maxAbsRp, Math.abs(diff));
+      maxAbsPct = Math.max(maxAbsPct, Math.min(200, Math.abs(pct.diffPct)));
+    });
+    return { maxAbsRp, maxAbsPct };
   }, [activeJob]);
 
   const filteredItems = useMemo(() => {
@@ -541,6 +739,38 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
     const nextItems = activeJob.items.filter((it) => it.id !== itemId);
     saveActiveJob({ ...activeJob, items: nextItems });
     notify('Item material dihapus.');
+  };
+
+  const handleCreateCalculationFromSpbj = (spbj: SpbjContract) => {
+    const matchingBoq = boqItems.filter((b) => b.spbjId === spbj.id);
+    const initialItems: ManualCalcMaterialItem[] = matchingBoq.map((b, idx) => ({
+      id: `MCI-${Date.now()}-${idx}`,
+      itemCode: b.itemCode,
+      category: b.category,
+      materialName: b.materialOrWork,
+      unit: b.unit,
+      unitPrice: b.unitPrice,
+      contractQty: b.contractVolume,
+      installedQty: b.realizedVolume,
+      notes: 'Diimpor dari BOQ kontrak',
+    }));
+    const parsedContract = parseContractValueString(spbj.contractValue);
+    const newJob: ManualJobCalculation = {
+      id: `MCALC-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+      jobName: spbj.projectName,
+      spbjId: spbj.id,
+      spbjNumber: spbj.spbjNumber,
+      location: spbj.up3Name,
+      contractMode: initialItems.length > 0 ? 'auto_items' : 'manual_override',
+      manualContractValue: parsedContract,
+      updatedAt: new Date().toISOString().split('T')[0],
+      createdBy: currentUser?.name || 'Estimator ME',
+      notes: spbj.scopeOfWork || 'Perhitungan deviasi & surplus SPBJ',
+      items: initialItems,
+    };
+    onUpsertCalculation(newJob);
+    setSelectedJobId(newJob.id);
+    notify(`Perhitungan ${spbj.spbjNumber} dibuka dengan ${initialItems.length} item BOQ.`);
   };
 
   const handleImportBoqToActiveJob = () => {
@@ -812,17 +1042,17 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
   };
 
   return (
-    <div className="space-y-6 pb-12">
+    <div className="space-y-4 pb-10">
       {/* Toast Notice */}
       {statusNotice && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-3 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-xl text-xs font-bold">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-3 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border border-slate-700 dark:border-slate-300 px-4 py-2.5 rounded-xl shadow-lg text-xs font-semibold">
+          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
           <span>{statusNotice}</span>
           {readyPdf && (
             <button
               type="button"
               onClick={() => setShowPdfModal(true)}
-              className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-slate-700 dark:bg-slate-200 hover:opacity-90 text-[11px] font-semibold cursor-pointer"
             >
               Opsi HP / Bagikan
             </button>
@@ -830,49 +1060,47 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
         </div>
       )}
 
-      {/* Top Banner Header */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl relative overflow-hidden">
-        <div className="absolute right-0 top-0 bottom-0 opacity-10 pointer-events-none flex items-center pr-6">
-          <Calculator className="w-52 h-52 text-amber-400" />
-        </div>
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-bold">
-              <Scale className="w-3.5 h-3.5" />
-              <span>Opname & Perhitungan Manual Per Pekerjaan</span>
+      {/* Compact Neutral Header & Selector Workspace */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 sm:p-4 space-y-3 print:hidden">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+                Perhitungan Manual Deviasi &amp; Surplus Kontrak
+              </h1>
+              <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                · {calculations.length} pekerjaan tersimpan
+              </span>
             </div>
-            <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-              Perhitungan Manual Deviasi &amp; Surplus Kontrak
-            </h1>
-            <p className="text-slate-400 text-xs sm:text-sm max-w-2xl">
-              Hitung selisih deviasi (-) atau surplus (+) terhadap nilai kontrak berdasarkan volume material terpasang dan jumlah harganya secara langsung per pekerjaan.
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Perbandingan nilai kontrak acuan terhadap material terpasang per pekerjaan.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0 print:hidden">
-            <div className="flex bg-slate-950 border border-slate-800 p-1 rounded-xl text-xs font-semibold">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-0.5 rounded-lg text-xs font-medium">
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className={`px-3 py-2 rounded-lg transition-colors cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-md transition-colors cursor-pointer ${
                   viewMode === 'table'
-                    ? 'bg-blue-900 text-white font-bold shadow-xs'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                Tabel Perhitungan
+                Tabel
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode('live-paper')}
-                className={`px-3 py-2 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer ${
                   viewMode === 'live-paper'
-                    ? 'bg-amber-400 text-slate-950 font-black shadow-xs'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>Live Paper Kertas Kerja</span>
+                <span>Live Paper</span>
               </button>
             </div>
 
@@ -881,340 +1109,303 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                 type="button"
                 onClick={handleDownloadPdf}
                 disabled={isExportingPdf}
-                className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold rounded-xl text-xs sm:text-sm shadow-lg shadow-blue-600/20 transition-all cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-semibold rounded-lg text-xs transition-colors cursor-pointer"
               >
-                <Download className="w-4 h-4" />
-                <span>{isExportingPdf ? 'Menyusun PDF...' : 'Download PDF'}</span>
+                <Download className="w-3.5 h-3.5" />
+                <span>{isExportingPdf ? 'Menyusun...' : 'PDF'}</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={openCreateJobModal}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black rounded-xl text-xs sm:text-sm transition-all shadow-lg shadow-amber-400/20 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-semibold rounded-lg text-xs transition-colors cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
-              <span>+ Pekerjaan Baru</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>Pekerjaan Baru</span>
             </button>
           </div>
         </div>
+
+        {activeJob && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 items-end">
+            {/* Pekerjaan Selector */}
+            <div className="lg:col-span-5 min-w-0">
+              <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
+                Pekerjaan Aktif
+              </label>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={activeJob.id}
+                  onChange={(e) => setSelectedJobId(e.target.value)}
+                  className="flex-1 min-w-0 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
+                >
+                  {jobSummaries.map(({ job, net }) => (
+                    <option key={job.id} value={job.id}>
+                      {job.jobName} ({net >= 0 ? 'Surplus ' : 'Deviasi '}
+                      {formatSignedRupiah(net)})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => openEditJobModal(activeJob)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-medium cursor-pointer shrink-0"
+                  title="Edit Informasi Pekerjaan"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Edit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteJobId(activeJob.id)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 hover:text-rose-600 dark:text-slate-300 dark:hover:text-rose-400 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-medium cursor-pointer shrink-0"
+                  title="Hapus Pekerjaan Ini"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* SPBJ Selector */}
+            <div className="lg:col-span-4 min-w-0">
+              <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
+                Koneksi No. SPBJ ({spbjList.length})
+              </label>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={linkedSpbjFromList?.id || activeJob.spbjId || ''}
+                  onChange={(e) => handleConnectSpbjDirect(e.target.value)}
+                  className="flex-1 min-w-0 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:border-slate-500"
+                >
+                  <option value="">-- Tanpa SPBJ --</option>
+                  {spbjList.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.spbjNumber} — {s.projectName} ({s.contractValue})
+                    </option>
+                  ))}
+                </select>
+                {linkedSpbjFromList && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = parseContractValueString(linkedSpbjFromList.contractValue);
+                      if (val > 0) {
+                        saveActiveJob({
+                          ...activeJob,
+                          contractMode: 'manual_override',
+                          manualContractValue: val,
+                        });
+                        notify(
+                          `Acuan nilai kontrak diset ke ${linkedSpbjFromList.contractValue} dari SPBJ.`
+                        );
+                      }
+                    }}
+                    className="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
+                    title="Gunakan nilai kontrak dari SPBJ sebagai acuan"
+                  >
+                    Pakai SPBJ
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Acuan Kontrak */}
+            <div className="lg:col-span-3 min-w-0">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  Acuan Kontrak
+                </span>
+                <div className="flex bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-0.5 rounded-md text-[10px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      saveActiveJob({ ...activeJob, contractMode: 'auto_items' })
+                    }
+                    className={`px-2 py-0.5 rounded cursor-pointer transition-colors ${
+                      activeJob.contractMode === 'auto_items'
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    Otomatis
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      saveActiveJob({
+                        ...activeJob,
+                        contractMode: 'manual_override',
+                        manualContractValue:
+                          activeJob.manualContractValue || summary.sumContractItems,
+                      })
+                    }
+                    className={`px-2 py-0.5 rounded cursor-pointer transition-colors ${
+                      activeJob.contractMode === 'manual_override'
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    Manual Rp
+                  </button>
+                </div>
+              </div>
+
+              {activeJob.contractMode === 'manual_override' ? (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    Rp
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={activeJob.manualContractValue}
+                    onChange={(e) =>
+                      saveActiveJob({
+                        ...activeJob,
+                        manualContractValue: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
+                  />
+                </div>
+              ) : (
+                <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono font-semibold text-slate-800 dark:text-slate-200 flex items-center justify-between">
+                  <span className="text-[10px] font-sans text-slate-500 dark:text-slate-400">
+                    Total Item
+                  </span>
+                  <span>{formatRupiah(summary.sumContractItems)}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeJob &&
+          (linkedSpbjFromList?.spbjNumber ||
+            activeJob.spbjNumber ||
+            activeJob.location ||
+            activeJob.notes) && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800/70">
+              {(linkedSpbjFromList?.spbjNumber || activeJob.spbjNumber) && (
+                <span>
+                  SPBJ:{' '}
+                  <strong className="font-mono text-slate-700 dark:text-slate-200">
+                    {linkedSpbjFromList?.spbjNumber || activeJob.spbjNumber}
+                  </strong>
+                  {linkedSpbjFromList ? ` (${linkedSpbjFromList.contractValue})` : ''}
+                </span>
+              )}
+              {activeJob.location && (
+                <span>
+                  Lokasi: <strong className="text-slate-700 dark:text-slate-200">{activeJob.location}</strong>
+                </span>
+              )}
+              {activeJob.notes && (
+                <span>
+                  Catatan: <span className="text-slate-600 dark:text-slate-300">{activeJob.notes}</span>
+                </span>
+              )}
+            </div>
+          )}
       </div>
 
       {/* Empty State when no jobs exist */}
       {!activeJob ? (
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-4">
-          <Calculator className="w-12 h-12 text-amber-400 mx-auto" />
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-3">
+          <Calculator className="w-10 h-10 text-slate-400 mx-auto" />
           <div className="space-y-1">
-            <h3 className="text-lg font-bold text-white">Belum Ada Perhitungan Pekerjaan</h3>
-            <p className="text-xs text-slate-400 max-w-md mx-auto">
-              Buat dokumen perhitungan manual untuk menghitung deviasi atau surplus nilai kontrak berdasarkan material terpasang dan harganya.
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Belum Ada Perhitungan Pekerjaan
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+              Buat dokumen perhitungan manual untuk menghitung deviasi atau surplus nilai kontrak berdasarkan material terpasang.
             </p>
           </div>
           <button
             type="button"
             onClick={openCreateJobModal}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black rounded-xl text-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-semibold rounded-lg text-xs cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>Buat Perhitungan Pekerjaan Pertama</span>
+            <span>Buat Perhitungan Pertama</span>
           </button>
         </div>
       ) : (
         <>
-          {/* Pekerjaan Selector & Contract Reference Controls */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 print:hidden">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="flex-1 min-w-0">
-                <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-                  Pilih Pekerjaan ({calculations.length} Tersimpan)
-                </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={activeJob.id}
-                    onChange={(e) => setSelectedJobId(e.target.value)}
-                    className="flex-1 min-w-[240px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-amber-400"
-                  >
-                    {calculations.map((job) => {
-                      const cVal =
-                        job.contractMode === 'manual_override'
-                          ? job.manualContractValue
-                          : job.items.reduce((s, it) => s + it.contractQty * it.unitPrice, 0);
-                      const iVal = job.items.reduce((s, it) => s + it.installedQty * it.unitPrice, 0);
-                      const net = iVal - cVal;
-                      return (
-                        <option key={job.id} value={job.id}>
-                          {job.jobName} ({net >= 0 ? 'Surplus ' : 'Deviasi '}
-                          {formatSignedRupiah(net)})
-                        </option>
-                      );
-                    })}
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() => openEditJobModal(activeJob)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
-                    title="Edit Identitas & Nilai Kontrak Pekerjaan"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Edit Info</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteJobId(activeJob.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-xl text-xs font-bold cursor-pointer"
-                    title="Hapus Pekerjaan Ini"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Hapus Pekerjaan</span>
-                  </button>
-                </div>
+          {/* 4 Compact Neutral Summary Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 print:hidden">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                <span className="font-semibold uppercase tracking-wider">Nilai Kontrak Acuan</span>
+                <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400" />
               </div>
-
-              {/* Contract Reference Mode Toggle */}
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2 lg:min-w-[380px]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold text-slate-400 uppercase">
-                    Acuan Nilai Kontrak:
-                  </span>
-                  <div className="flex bg-slate-900 p-0.5 rounded-lg border border-slate-800 text-[11px] font-semibold">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        saveActiveJob({ ...activeJob, contractMode: 'auto_items' })
-                      }
-                      className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                        activeJob.contractMode === 'auto_items'
-                          ? 'bg-blue-600 text-white font-bold'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      Otomatis dari Item
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        saveActiveJob({
-                          ...activeJob,
-                          contractMode: 'manual_override',
-                          manualContractValue:
-                            activeJob.manualContractValue || summary.sumContractItems,
-                        })
-                      }
-                      className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                        activeJob.contractMode === 'manual_override'
-                          ? 'bg-amber-400 text-slate-950 font-black'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      Input Manual Nilai Kontrak
-                    </button>
-                  </div>
-                </div>
-
-                {activeJob.contractMode === 'manual_override' ? (
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-amber-400">Rp</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      value={activeJob.manualContractValue}
-                      onChange={(e) =>
-                        saveActiveJob({
-                          ...activeJob,
-                          manualContractValue: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
-                      className="flex-1 bg-slate-900 border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-white focus:outline-none focus:border-amber-400"
-                    />
-                    {activeJob.spbjId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const spbj = spbjList.find((s) => s.id === activeJob.spbjId);
-                          const val = parseContractValueString(spbj?.contractValue);
-                          if (val > 0) {
-                            saveActiveJob({ ...activeJob, manualContractValue: val });
-                            notify('Nilai kontrak diambil dari SPBJ.');
-                          }
-                        }}
-                        className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-semibold border border-slate-700 cursor-pointer shrink-0"
-                      >
-                        Ambil SPBJ
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="text-[11px] text-slate-400 flex items-center justify-between">
-                    <span>Total dihitung otomatis dari (Vol. Kontrak × Harga Satuan)</span>
-                    <span className="font-mono font-bold text-blue-400">
-                      {formatRupiah(summary.sumContractItems)}
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-2 border-t border-slate-800/80 items-end">
-              <div className="lg:col-span-6">
-                <label className="block text-[11px] font-bold text-amber-300 uppercase tracking-wider mb-1.5">
-                  No. SPBJ (Koneksi dari Daftar SPBJ · {spbjList.length} Tersedia)
-                </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={linkedSpbjFromList?.id || activeJob.spbjId || ''}
-                    onChange={(e) => handleConnectSpbjDirect(e.target.value)}
-                    className="flex-1 min-w-[230px] bg-slate-950 border border-amber-500/40 rounded-xl px-3 py-2 text-xs font-mono font-bold text-amber-300 focus:outline-none focus:border-amber-400"
-                  >
-                    <option value="">-- Belum Terhubung / Input Manual Tanpa SPBJ --</option>
-                    {spbjList.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.spbjNumber} — {s.projectName} ({s.up3Name} · {s.contractValue})
-                      </option>
-                    ))}
-                  </select>
-                  {linkedSpbjFromList && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const val = parseContractValueString(linkedSpbjFromList.contractValue);
-                        if (val > 0) {
-                          saveActiveJob({
-                            ...activeJob,
-                            contractMode: 'manual_override',
-                            manualContractValue: val,
-                          });
-                          notify(
-                            `Acuan nilai kontrak diset ke ${linkedSpbjFromList.contractValue} dari SPBJ.`
-                          );
-                        }
-                      }}
-                      className="px-3 py-2 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-xl text-[11px] font-bold cursor-pointer shrink-0"
-                    >
-                      Pakai Nilai Kontrak SPBJ
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="lg:col-span-6 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-400 lg:justify-end">
-                {(linkedSpbjFromList?.spbjNumber || activeJob.spbjNumber) && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800">
-                    <strong className="text-slate-300">SPBJ Aktif:</strong>
-                    <span className="font-mono font-bold text-amber-300">
-                      {linkedSpbjFromList?.spbjNumber || activeJob.spbjNumber}
-                    </span>
-                    {linkedSpbjFromList && (
-                      <span className="text-emerald-400 font-semibold">
-                        ({linkedSpbjFromList.contractValue})
-                      </span>
-                    )}
-                  </span>
-                )}
-                {activeJob.location && (
-                  <span>
-                    <strong className="text-slate-300">Lokasi:</strong> {activeJob.location}
-                  </span>
-                )}
-                {activeJob.notes && (
-                  <span>
-                    <strong className="text-slate-300">Catatan:</strong> {activeJob.notes}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* 4 Executive Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 print:hidden">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
-              <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-                <span className="font-bold uppercase tracking-wider">Nilai Kontrak Acuan</span>
-                <FileSpreadsheet className="w-4 h-4 text-blue-400" />
-              </div>
-              <div className="text-xl sm:text-2xl font-black font-mono text-blue-400">
+              <div className="text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
                 {formatRupiah(summary.effectiveContractValue)}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 truncate">
                 {activeJob.contractMode === 'manual_override'
-                  ? `Manual Kontrak (Total Item: ${formatRupiah(summary.sumContractItems)})`
-                  : `Akumulasi ${activeJob.items.length} item kontrak (100%)`}
+                  ? `Manual (Item: ${formatRupiah(summary.sumContractItems)})`
+                  : `Akumulasi ${activeJob.items.length} item kontrak`}
               </p>
             </div>
 
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
-              <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-                <span className="font-bold uppercase tracking-wider">Material Terpasang (Harga)</span>
-                <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono font-black text-[11px]">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                <span className="font-semibold uppercase tracking-wider">Material Terpasang</span>
+                <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
                   {summary.realizationPct.toFixed(2)}%
                 </span>
               </div>
-              <div className="text-xl sm:text-2xl font-black font-mono text-white">
+              <div className="text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
                 {formatRupiah(summary.sumInstalledItems)}
               </div>
-              <div className="mt-1.5 flex items-center gap-2">
-                <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div className="mt-2 flex items-center gap-2">
+                <div className="flex-1 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full ${
-                      summary.realizationPct >= 100 ? 'bg-emerald-500' : 'bg-amber-400'
+                      summary.realizationPct >= 100
+                        ? 'bg-emerald-600 dark:bg-emerald-500'
+                        : 'bg-slate-700 dark:bg-slate-300'
                     }`}
                     style={{ width: `${Math.min(100, Math.max(0, summary.realizationPct))}%` }}
                   />
                 </div>
-                <span className="text-[11px] font-mono font-bold text-slate-300">
-                  Realisasi Keseluruhan
+                <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                  Realisasi
                 </span>
               </div>
             </div>
 
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
-              <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-                <span className="font-bold uppercase tracking-wider">Surplus vs Deviasi Item</span>
-                <Scale className="w-4 h-4 text-purple-400" />
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                <span className="font-semibold uppercase tracking-wider">Surplus vs Deviasi Item</span>
+                <Scale className="w-3.5 h-3.5 text-slate-400" />
               </div>
-              <div className="space-y-1 mt-1">
+              <div className="space-y-1 mt-1.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-emerald-400 font-semibold">
-                    Surplus ({summary.surplusCount} item):
+                  <span className="text-slate-600 dark:text-slate-300 font-medium">
+                    Surplus ({summary.surplusCount})
                   </span>
-                  <span className="font-mono font-bold text-emerald-400">
+                  <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
                     +{formatRupiah(summary.totalSurplusItems)}
-                    {summary.effectiveContractValue > 0 && (
-                      <span className="text-[10px] opacity-80 ml-1">
-                        (+{((summary.totalSurplusItems / summary.effectiveContractValue) * 100).toFixed(1)}%)
-                      </span>
-                    )}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-rose-400 font-semibold">
-                    Deviasi/Kurang ({summary.deviationCount} item):
+                  <span className="text-slate-600 dark:text-slate-300 font-medium">
+                    Deviasi ({summary.deviationCount})
                   </span>
-                  <span className="font-mono font-bold text-rose-400">
+                  <span className="font-mono tabular-nums font-semibold text-rose-600 dark:text-rose-400">
                     -{formatRupiah(summary.totalDeviationItems)}
-                    {summary.effectiveContractValue > 0 && (
-                      <span className="text-[10px] opacity-80 ml-1">
-                        (-{((summary.totalDeviationItems / summary.effectiveContractValue) * 100).toFixed(1)}%)
-                      </span>
-                    )}
                   </span>
                 </div>
               </div>
             </div>
 
-            <div
-              className={`border rounded-2xl p-4 shadow-lg ${
-                summary.netVariance > 0.5
-                  ? 'bg-emerald-950/35 border-emerald-500/40'
-                  : summary.netVariance < -0.5
-                  ? 'bg-rose-950/35 border-rose-500/40'
-                  : 'bg-slate-900 border-slate-800'
-              }`}
-            >
-              <div className="flex items-center justify-between text-xs text-slate-300 mb-1">
-                <span className="font-bold uppercase tracking-wider">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                <span className="font-semibold uppercase tracking-wider">
                   {summary.netVariance > 0.5
                     ? 'Netto Surplus (+)'
                     : summary.netVariance < -0.5
@@ -1222,12 +1413,12 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                     : 'Sesuai Kontrak'}
                 </span>
                 <span
-                  className={`px-2 py-0.5 rounded-md font-mono font-black text-xs border ${
+                  className={`font-mono font-bold text-xs ${
                     summary.netVariance > 0.5
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      ? 'text-emerald-600 dark:text-emerald-400'
                       : summary.netVariance < -0.5
-                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                      : 'bg-slate-800 text-slate-200 border-slate-700'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   {summary.variancePct >= 0 ? '+' : ''}
@@ -1235,38 +1426,708 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                 </span>
               </div>
               <div
-                className={`text-xl sm:text-2xl font-black font-mono ${
+                className={`text-lg sm:text-xl font-bold font-mono tabular-nums flex items-center gap-1.5 ${
                   summary.netVariance > 0.5
-                    ? 'text-emerald-400'
+                    ? 'text-emerald-600 dark:text-emerald-400'
                     : summary.netVariance < -0.5
-                    ? 'text-rose-400'
-                    : 'text-white'
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-slate-900 dark:text-white'
                 }`}
               >
-                {formatSignedRupiah(summary.netVariance)}
+                {summary.netVariance > 0.5 ? (
+                  <TrendingUp className="w-4 h-4 shrink-0" />
+                ) : summary.netVariance < -0.5 ? (
+                  <TrendingDown className="w-4 h-4 shrink-0" />
+                ) : null}
+                <span>{formatSignedRupiah(summary.netVariance)}</span>
               </div>
-              <p className="text-[11px] text-slate-300 mt-1 flex items-center justify-between">
-                <span>Persentase Keseluruhan:</span>
-                <strong className="font-mono text-white">
-                  Realisasi {summary.realizationPct.toFixed(2)}%
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center justify-between">
+                <span>Persentase Keseluruhan</span>
+                <strong className="font-mono text-slate-800 dark:text-slate-200">
+                  {summary.realizationPct.toFixed(2)}%
                 </strong>
               </p>
             </div>
           </div>
 
+          {/* Interactive Diverging & Comparison Bar Diagram (Include Semua Pekerjaan) */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden print:hidden">
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-950/60">
+              <div className="flex items-center gap-2 min-w-0">
+                <BarChart3 className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" />
+                <h2 className="text-xs font-bold text-slate-800 dark:text-slate-100 uppercase tracking-wider truncate">
+                  Diagram Batang Surplus &amp; Deviasi Semua Pekerjaan
+                </h2>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 hidden lg:inline">
+                  {chartTab === 'jobs'
+                    ? `(${visibleJobChartEntries.length} pekerjaan · kiri Deviasi (-), kanan Surplus (+))`
+                    : `(${activeJob.items.length} item pada ${activeJob.jobName})`}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {/* Tab: Semua Pekerjaan vs Item Aktif */}
+                <div className="flex bg-slate-200/70 dark:bg-slate-800 p-0.5 rounded-lg text-[11px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setChartTab('jobs')}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                      chartTab === 'jobs'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Semua Pekerjaan ({allWorkChartEntries.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChartTab('items')}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                      chartTab === 'items'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Item Aktif ({activeJob.items.length})
+                  </button>
+                </div>
+
+                {/* Scope toggle for Semua Pekerjaan */}
+                {chartTab === 'jobs' && (
+                  <div className="flex bg-slate-200/70 dark:bg-slate-800 p-0.5 rounded-lg text-[11px] font-medium">
+                    <button
+                      type="button"
+                      onClick={() => setChartScope('all')}
+                      className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                        chartScope === 'all'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Manual + SPBJ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChartScope('manual')}
+                      className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                        chartScope === 'manual'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Manual ({jobSummaries.length})
+                    </button>
+                  </div>
+                )}
+
+                {/* Style: Diverging Surplus/Deviasi vs Kontrak vs Terpasang */}
+                <div className="flex bg-slate-200/70 dark:bg-slate-800 p-0.5 rounded-lg text-[11px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setChartStyle('diverging')}
+                    className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                      chartStyle === 'diverging'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Surplus / Deviasi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChartStyle('bars')}
+                    className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                      chartStyle === 'bars'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Kontrak vs Terpasang
+                  </button>
+                </div>
+
+                {/* Scale toggle Rp vs % when diverging */}
+                {chartStyle === 'diverging' && (
+                  <div className="flex bg-slate-200/70 dark:bg-slate-800 p-0.5 rounded-lg text-[11px] font-mono font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setChartScale('rp')}
+                      className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                        chartScale === 'rp'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Rp
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChartScale('pct')}
+                      className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                        chartScale === 'pct'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      %
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setIsChartExpanded((prev) => !prev)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+                  title={isChartExpanded ? 'Sembunyikan diagram' : 'Tampilkan diagram'}
+                >
+                  {isChartExpanded ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {isChartExpanded && (
+              <div className="p-3.5 sm:p-4 space-y-3">
+                {/* Summary Strip across all included jobs */}
+                {chartTab === 'jobs' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pb-2 border-b border-slate-100 dark:border-slate-800 text-xs">
+                    <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 flex items-center justify-between">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                        Surplus ({allJobsDiagramStats.surplusJobs} pek.)
+                      </span>
+                      <strong className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                        +{formatRupiah(allJobsDiagramStats.totalSurplusOnly)}
+                      </strong>
+                    </div>
+                    <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 flex items-center justify-between">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                        Deviasi ({allJobsDiagramStats.deviationJobs} pek.)
+                      </span>
+                      <strong className="font-mono tabular-nums text-rose-600 dark:text-rose-400">
+                        -{formatRupiah(allJobsDiagramStats.totalDeviationOnly)}
+                      </strong>
+                    </div>
+                    <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 flex items-center justify-between">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                        Netto Semua Pekerjaan
+                      </span>
+                      <strong
+                        className={`font-mono tabular-nums ${
+                          allJobsDiagramStats.totalNet > 0.5
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : allJobsDiagramStats.totalNet < -0.5
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {formatSignedRupiah(allJobsDiagramStats.totalNet)} (
+                        {allJobsDiagramStats.totalDiffPct >= 0 ? '+' : ''}
+                        {allJobsDiagramStats.totalDiffPct.toFixed(1)}%)
+                      </strong>
+                    </div>
+                  </div>
+                )}
+
+                {/* Legend */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  {chartStyle === 'diverging' ? (
+                    <div className="flex flex-wrap items-center gap-4">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-2 rounded-xs bg-rose-500 inline-block" />
+                        <span>Deviasi (-) · Kiri garis acuan (Kurang dari kontrak)</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-0.5 h-3 bg-slate-500 dark:bg-slate-400 inline-block" />
+                        <span>Garis Acuan Kontrak (0)</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-2 rounded-xs bg-emerald-600 dark:bg-emerald-500 inline-block" />
+                        <span>Surplus (+) · Kanan garis acuan (Melebihi kontrak)</span>
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-4">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-2 rounded-xs bg-slate-300 dark:bg-slate-600 inline-block" />
+                        <span>Nilai Kontrak Acuan</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-2 rounded-xs bg-slate-700 dark:bg-slate-300 inline-block" />
+                        <span>Terpasang (Sesuai)</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-2 rounded-xs bg-emerald-600 dark:bg-emerald-500 inline-block" />
+                        <span>Surplus (+)</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-2 rounded-xs bg-rose-500 inline-block" />
+                        <span>Deviasi (-)</span>
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {chartTab === 'jobs' ? (
+                  chartStyle === 'diverging' ? (
+                    <div className="space-y-1.5">
+                      {/* Axis Scale Header */}
+                      <div className="hidden md:grid md:grid-cols-12 gap-3 px-3 py-1 text-[10px] font-mono font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                        <div className="col-span-4 uppercase font-sans">Pekerjaan</div>
+                        <div className="col-span-5 grid grid-cols-3 items-center">
+                          <span className="text-left text-rose-600 dark:text-rose-400">
+                            ← Deviasi (
+                            {chartScale === 'rp'
+                              ? `-${formatRupiah(allJobsDiagramStats.maxAbsRp)}`
+                              : `-${allJobsDiagramStats.maxAbsPct.toFixed(0)}%`}
+                            )
+                          </span>
+                          <span className="text-center text-slate-700 dark:text-slate-300 font-bold">
+                            0 (Acuan)
+                          </span>
+                          <span className="text-right text-emerald-600 dark:text-emerald-400">
+                            Surplus (
+                            {chartScale === 'rp'
+                              ? `+${formatRupiah(allJobsDiagramStats.maxAbsRp)}`
+                              : `+${allJobsDiagramStats.maxAbsPct.toFixed(0)}%`}
+                            ) →
+                          </span>
+                        </div>
+                        <div className="col-span-3 text-right uppercase font-sans">
+                          Selisih &amp; Status
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+                        {visibleJobChartEntries.map((entry) => {
+                          const isActive =
+                            entry.source === 'manual' && entry.jobId === activeJob.id;
+                          const isSurplus = entry.net > 0.5;
+                          const isDeviasi = entry.net < -0.5;
+                          const rawMagnitude =
+                            chartScale === 'rp'
+                              ? Math.abs(entry.net) / allJobsDiagramStats.maxAbsRp
+                              : Math.min(200, Math.abs(entry.diffPct)) /
+                                allJobsDiagramStats.maxAbsPct;
+                          const halfBarPct =
+                            isSurplus || isDeviasi
+                              ? Math.max(3, Math.min(100, rawMagnitude * 100))
+                              : 0;
+
+                          return (
+                            <div
+                              key={entry.key}
+                              onClick={() => {
+                                if (entry.source === 'manual' && entry.jobId) {
+                                  setSelectedJobId(entry.jobId);
+                                } else if (entry.spbj) {
+                                  handleCreateCalculationFromSpbj(entry.spbj);
+                                }
+                              }}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  if (entry.source === 'manual' && entry.jobId) {
+                                    setSelectedJobId(entry.jobId);
+                                  } else if (entry.spbj) {
+                                    handleCreateCalculationFromSpbj(entry.spbj);
+                                  }
+                                }
+                              }}
+                              className={`grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-3 items-center rounded-lg border px-3 py-2 transition-colors cursor-pointer ${
+                                isActive
+                                  ? 'bg-slate-50 dark:bg-slate-800/70 border-slate-400 dark:border-slate-600'
+                                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
+                              }`}
+                            >
+                              {/* Job Info */}
+                              <div className="md:col-span-4 min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`w-2 h-2 rounded-full shrink-0 ${
+                                      isSurplus
+                                        ? 'bg-emerald-600 dark:bg-emerald-500'
+                                        : isDeviasi
+                                        ? 'bg-rose-500'
+                                        : 'bg-slate-400'
+                                    }`}
+                                  />
+                                  <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                    {entry.name}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2 mt-0.5 pl-4 text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  <span className="truncate">{entry.subtitle || 'Manual'}</span>
+                                  {entry.source === 'spbj' && (
+                                    <span className="font-semibold text-slate-600 dark:text-slate-300 underline shrink-0">
+                                      + Hitung
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Diverging Center-Zero Bar */}
+                              <div className="md:col-span-5">
+                                <div className="relative h-6 bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden flex items-center">
+                                  {/* Quarter Reference Gridlines */}
+                                  <div className="absolute inset-y-0 left-1/4 border-l border-dashed border-slate-200 dark:border-slate-800 pointer-events-none" />
+                                  <div className="absolute inset-y-0 left-3/4 border-l border-dashed border-slate-200 dark:border-slate-800 pointer-events-none" />
+
+                                  {/* Left Half: DEVIASI (-) */}
+                                  <div className="w-1/2 h-full flex items-center justify-end pr-[1px]">
+                                    {isDeviasi && (
+                                      <div
+                                        className="h-3.5 bg-rose-500 rounded-l-sm transition-all duration-300"
+                                        style={{ width: `${halfBarPct}%` }}
+                                        title={`Deviasi: ${formatSignedRupiah(entry.net)} (${entry.diffPct.toFixed(1)}%)`}
+                                      />
+                                    )}
+                                  </div>
+
+                                  {/* Center Axis Line (Acuan 0) */}
+                                  <div className="w-0.5 h-full bg-slate-400 dark:bg-slate-500 shrink-0 z-10" />
+
+                                  {/* Right Half: SURPLUS (+) */}
+                                  <div className="w-1/2 h-full flex items-center justify-start pl-[1px]">
+                                    {isSurplus && (
+                                      <div
+                                        className="h-3.5 bg-emerald-600 dark:bg-emerald-500 rounded-r-sm transition-all duration-300"
+                                        style={{ width: `${halfBarPct}%` }}
+                                        title={`Surplus: ${formatSignedRupiah(entry.net)} (+${entry.diffPct.toFixed(1)}%)`}
+                                      />
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Numeric Readout */}
+                              <div className="md:col-span-3 text-left md:text-right font-mono tabular-nums">
+                                <div
+                                  className={`text-xs font-bold ${
+                                    isSurplus
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : isDeviasi
+                                      ? 'text-rose-600 dark:text-rose-400'
+                                      : 'text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {formatSignedRupiah(entry.net)} ({entry.diffPct >= 0 ? '+' : ''}
+                                  {entry.diffPct.toFixed(1)}%)
+                                </div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  Kontrak {formatRupiah(entry.contractVal)} · Terpasang{' '}
+                                  {formatRupiah(entry.installedVal)}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                      {visibleJobChartEntries.map((entry) => {
+                        const isActive =
+                          entry.source === 'manual' && entry.jobId === activeJob.id;
+                        const isSurplus = entry.net > 0.5;
+                        const isDeviasi = entry.net < -0.5;
+                        const contractBarW = Math.max(
+                          entry.contractVal > 0 ? 3 : 0,
+                          (entry.contractVal / allJobsDiagramStats.maxBarVal) * 100
+                        );
+                        const installedBarW = Math.max(
+                          entry.installedVal > 0 ? 3 : 0,
+                          (entry.installedVal / allJobsDiagramStats.maxBarVal) * 100
+                        );
+
+                        return (
+                          <button
+                            key={entry.key}
+                            type="button"
+                            onClick={() => {
+                              if (entry.source === 'manual' && entry.jobId) {
+                                setSelectedJobId(entry.jobId);
+                              } else if (entry.spbj) {
+                                handleCreateCalculationFromSpbj(entry.spbj);
+                              }
+                            }}
+                            className={`w-full text-left rounded-lg border px-3 py-2 transition-colors cursor-pointer ${
+                              isActive
+                                ? 'bg-slate-50 dark:bg-slate-800/70 border-slate-400 dark:border-slate-600'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
+                            }`}
+                          >
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1.5">
+                              <div className="min-w-0 flex items-center gap-2">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    isActive
+                                      ? 'bg-slate-900 dark:bg-white'
+                                      : 'bg-slate-300 dark:bg-slate-700'
+                                  }`}
+                                />
+                                <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                  {entry.name}
+                                </span>
+                                {entry.source === 'spbj' && (
+                                  <span className="text-[10px] text-slate-500 dark:text-slate-400 underline shrink-0">
+                                    + Hitung
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums shrink-0">
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  Kontrak: {formatRupiah(entry.contractVal)}
+                                </span>
+                                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                  Terpasang: {formatRupiah(entry.installedVal)}
+                                </span>
+                                <span
+                                  className={`font-bold ${
+                                    isSurplus
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : isDeviasi
+                                      ? 'text-rose-600 dark:text-rose-400'
+                                      : 'text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {entry.realPct.toFixed(1)}% ({entry.diffPct >= 0 ? '+' : ''}
+                                  {entry.diffPct.toFixed(1)}%) · {formatSignedRupiah(entry.net)}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-950 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full bg-slate-300 dark:bg-slate-600 rounded-full transition-all duration-300"
+                                  style={{ width: `${Math.min(100, contractBarW)}%` }}
+                                />
+                              </div>
+                              <div className="w-full h-2 bg-slate-100 dark:bg-slate-950 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-300 ${
+                                    isSurplus
+                                      ? 'bg-emerald-600 dark:bg-emerald-500'
+                                      : isDeviasi
+                                      ? 'bg-rose-500'
+                                      : 'bg-slate-700 dark:bg-slate-300'
+                                  }`}
+                                  style={{ width: `${Math.min(100, installedBarW)}%` }}
+                                />
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : activeJob.items.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                    Belum ada item material pada pekerjaan ini.
+                  </p>
+                ) : chartStyle === 'diverging' ? (
+                  <div className="space-y-1.5">
+                    <div className="hidden md:grid md:grid-cols-12 gap-3 px-3 py-1 text-[10px] font-mono font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                      <div className="col-span-4 uppercase font-sans">Item Material</div>
+                      <div className="col-span-5 grid grid-cols-3 items-center">
+                        <span className="text-left text-rose-600 dark:text-rose-400">
+                          ← Deviasi (
+                          {chartScale === 'rp'
+                            ? `-${formatRupiah(activeItemsDiagramStats.maxAbsRp)}`
+                            : `-${activeItemsDiagramStats.maxAbsPct.toFixed(0)}%`}
+                          )
+                        </span>
+                        <span className="text-center text-slate-700 dark:text-slate-300 font-bold">
+                          0 (Kontrak)
+                        </span>
+                        <span className="text-right text-emerald-600 dark:text-emerald-400">
+                          Surplus (
+                          {chartScale === 'rp'
+                            ? `+${formatRupiah(activeItemsDiagramStats.maxAbsRp)}`
+                            : `+${activeItemsDiagramStats.maxAbsPct.toFixed(0)}%`}
+                          ) →
+                        </span>
+                      </div>
+                      <div className="col-span-3 text-right uppercase font-sans">
+                        Selisih Item
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                      {activeJob.items.map((it) => {
+                        const cVal = it.contractQty * it.unitPrice;
+                        const iVal = it.installedQty * it.unitPrice;
+                        const diff = iVal - cVal;
+                        const isSurplus = diff > 0.5;
+                        const isDeviasi = diff < -0.5;
+                        const pct = calcItemPercentages(cVal, iVal);
+                        const rawMag =
+                          chartScale === 'rp'
+                            ? Math.abs(diff) / activeItemsDiagramStats.maxAbsRp
+                            : Math.min(200, Math.abs(pct.diffPct)) /
+                              activeItemsDiagramStats.maxAbsPct;
+                        const halfBarPct =
+                          isSurplus || isDeviasi
+                            ? Math.max(3, Math.min(100, rawMag * 100))
+                            : 0;
+
+                        return (
+                          <div
+                            key={it.id}
+                            className="grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-3 items-center rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 bg-slate-50/40 dark:bg-slate-950/40"
+                          >
+                            <div className="md:col-span-4 min-w-0">
+                              <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                {it.materialName}
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                                {formatNumber(it.installedQty)}/{formatNumber(it.contractQty)}{' '}
+                                {it.unit}
+                              </div>
+                            </div>
+
+                            <div className="md:col-span-5">
+                              <div className="relative h-6 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden flex items-center">
+                                <div className="absolute inset-y-0 left-1/4 border-l border-dashed border-slate-200 dark:border-slate-800 pointer-events-none" />
+                                <div className="absolute inset-y-0 left-3/4 border-l border-dashed border-slate-200 dark:border-slate-800 pointer-events-none" />
+                                <div className="w-1/2 h-full flex items-center justify-end pr-[1px]">
+                                  {isDeviasi && (
+                                    <div
+                                      className="h-3.5 bg-rose-500 rounded-l-sm"
+                                      style={{ width: `${halfBarPct}%` }}
+                                    />
+                                  )}
+                                </div>
+                                <div className="w-0.5 h-full bg-slate-400 dark:bg-slate-500 shrink-0 z-10" />
+                                <div className="w-1/2 h-full flex items-center justify-start pl-[1px]">
+                                  {isSurplus && (
+                                    <div
+                                      className="h-3.5 bg-emerald-600 dark:bg-emerald-500 rounded-r-sm"
+                                      style={{ width: `${halfBarPct}%` }}
+                                    />
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="md:col-span-3 text-left md:text-right font-mono tabular-nums">
+                              <div
+                                className={`text-xs font-bold ${
+                                  isSurplus
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : isDeviasi
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                {formatSignedRupiah(diff)} ({pct.diffLabel})
+                              </div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                {pct.realLabel} terpasang
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                    {activeJob.items.map((it) => {
+                      const cVal = it.contractQty * it.unitPrice;
+                      const iVal = it.installedQty * it.unitPrice;
+                      const diff = iVal - cVal;
+                      const isSurplus = diff > 0.5;
+                      const isDeviasi = diff < -0.5;
+                      const pct = calcItemPercentages(cVal, iVal);
+                      const cW = Math.max(cVal > 0 ? 3 : 0, (cVal / maxItemBarValue) * 100);
+                      const iW = Math.max(iVal > 0 ? 3 : 0, (iVal / maxItemBarValue) * 100);
+
+                      return (
+                        <div
+                          key={it.id}
+                          className="rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 bg-slate-50/40 dark:bg-slate-950/40"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1.5">
+                            <div className="min-w-0 flex items-center gap-2">
+                              <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                {it.materialName}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                                {formatNumber(it.installedQty)}/{formatNumber(it.contractQty)}{' '}
+                                {it.unit}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-3 text-[11px] font-mono tabular-nums shrink-0">
+                              <span className="text-slate-500 dark:text-slate-400">
+                                Kontrak: {formatRupiah(cVal)}
+                              </span>
+                              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                Terpasang: {formatRupiah(iVal)}
+                              </span>
+                              <span
+                                className={`font-bold ${
+                                  isSurplus
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : isDeviasi
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                {pct.realLabel} ({pct.diffLabel}) · {formatSignedRupiah(diff)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-900 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-slate-300 dark:bg-slate-600 rounded-full"
+                                style={{ width: `${Math.min(100, cW)}%` }}
+                              />
+                            </div>
+                            <div className="w-full h-2 bg-slate-100 dark:bg-slate-900 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  isSurplus
+                                    ? 'bg-emerald-600 dark:bg-emerald-500'
+                                    : isDeviasi
+                                    ? 'bg-rose-500'
+                                    : 'bg-slate-700 dark:bg-slate-300'
+                                }`}
+                                style={{ width: `${Math.min(100, iW)}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {viewMode === 'live-paper' ? (
-            <div className="bg-white text-slate-900 rounded-2xl border border-slate-300 p-6 sm:p-8 shadow-2xl space-y-6">
+            <div className="bg-white text-slate-900 rounded-xl border border-slate-300 p-5 sm:p-7 shadow-sm space-y-5">
               {/* Formal Letterhead */}
-              <div className="border-b-2 border-[#1e3a8a] pb-5 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+              <div className="border-b-2 border-slate-800 pb-4 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
                 <div>
-                  <span className="text-[10px] font-bold text-[#1e3a8a] tracking-widest uppercase block mb-1">
+                  <span className="text-[10px] font-bold text-slate-600 tracking-widest uppercase block mb-0.5">
                     PT SAPTA MANUNGGAL KARYA
                   </span>
-                  <h2 className="text-xl sm:text-2xl font-black text-slate-900 uppercase tracking-tight">
+                  <h2 className="text-lg sm:text-xl font-bold text-slate-900 uppercase tracking-tight">
                     Kertas Kerja Perhitungan Manual — {activeJob.jobName}
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Acuan Deviasi / Surplus Nilai Kontrak Berdasarkan Material Terpasang &amp; Jumlah Harga
+                    Acuan Deviasi / Surplus Nilai Kontrak Berdasarkan Material Terpasang
                     {activeJob.spbjNumber ? ` · No. SPBJ: ${activeJob.spbjNumber}` : ''} · Update:{' '}
                     {activeJob.updatedAt}
                   </p>
@@ -1277,7 +2138,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                     type="button"
                     onClick={handleDownloadPdf}
                     disabled={isExportingPdf}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-1.5 cursor-pointer"
+                    className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>{isExportingPdf ? 'Menyusun PDF...' : 'Download PDF'}</span>
@@ -1285,15 +2146,15 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="px-4 py-2 bg-[#1e3a8a] hover:bg-blue-900 text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-1.5 cursor-pointer"
+                    className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    <span>Cetak / Print Live Paper</span>
+                    <span>Cetak</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setViewMode('table')}
-                    className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold rounded-xl cursor-pointer"
+                    className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg cursor-pointer"
                   >
                     Kembali ke Tabel
                   </button>
@@ -1303,23 +2164,23 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
               {/* Paper Summary Strip */}
               <div className="border border-slate-300 rounded-lg overflow-hidden text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-300">
-                  <div className="p-3 bg-blue-50">
+                  <div className="p-3 bg-slate-50">
                     <span className="text-[10px] font-bold text-slate-500 uppercase block">
                       Nilai Kontrak Acuan
                     </span>
-                    <strong className="text-sm font-black font-mono text-blue-900">
+                    <strong className="text-sm font-bold font-mono text-slate-900">
                       {formatRupiah(summary.effectiveContractValue)}
                     </strong>
                   </div>
-                  <div className="p-3 bg-slate-50">
+                  <div className="p-3 bg-white">
                     <span className="text-[10px] font-bold text-slate-500 uppercase block">
                       Total Material Terpasang ({summary.realizationPct.toFixed(2)}%)
                     </span>
-                    <strong className="text-sm font-black font-mono text-slate-900">
+                    <strong className="text-sm font-bold font-mono text-slate-900">
                       {formatRupiah(summary.sumInstalledItems)}
                     </strong>
                   </div>
-                  <div className="p-3 bg-amber-50">
+                  <div className="p-3 bg-slate-50">
                     <span className="text-[10px] font-bold text-slate-500 uppercase block">
                       Surplus (+) / Deviasi (-) Item
                     </span>
@@ -1329,7 +2190,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                   </div>
                   <div
                     className={`p-3 ${
-                      summary.netVariance >= 0 ? 'bg-emerald-50' : 'bg-rose-50'
+                      summary.netVariance >= 0 ? 'bg-emerald-50/70' : 'bg-rose-50/70'
                     }`}
                   >
                     <span className="text-[10px] font-bold text-slate-500 uppercase block">
@@ -1338,7 +2199,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                         : 'Netto Deviasi Keseluruhan'}
                     </span>
                     <strong
-                      className={`text-sm font-black font-mono ${
+                      className={`text-sm font-bold font-mono ${
                         summary.netVariance >= 0 ? 'text-emerald-700' : 'text-rose-700'
                       }`}
                     >
@@ -1353,19 +2214,19 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
               <div className="overflow-x-auto border border-slate-300 rounded-lg">
                 <table className="w-full text-left border-collapse text-[11px]">
                   <thead>
-                    <tr className="bg-[#1e3a8a] text-white uppercase font-bold">
-                      <th className="px-2.5 py-2.5 border-r border-blue-800 text-center w-9">NO</th>
-                      <th className="px-3 py-2.5 border-r border-blue-800">MATERIAL / PEKERJAAN</th>
-                      <th className="px-2.5 py-2.5 border-r border-blue-800 text-center">SAT</th>
-                      <th className="px-2.5 py-2.5 border-r border-blue-800 text-right">HARGA SATUAN</th>
-                      <th className="px-2.5 py-2.5 border-r border-blue-800 text-right">VOL KONTRAK</th>
-                      <th className="px-2.5 py-2.5 border-r border-blue-800 text-right">JML HARGA KONTRAK</th>
-                      <th className="px-2.5 py-2.5 border-r border-blue-800 text-right">VOL TERPASANG</th>
-                      <th className="px-2.5 py-2.5 border-r border-blue-800 text-right">JML HARGA TERPASANG</th>
-                      <th className="px-2.5 py-2.5 border-r border-blue-800 text-right">SELISIH VOL</th>
-                      <th className="px-2.5 py-2.5 border-r border-blue-800 text-right">DEVIASI / SURPLUS (RP)</th>
-                      <th className="px-2.5 py-2.5 border-r border-blue-800 text-center">% ITEM</th>
-                      <th className="px-2.5 py-2.5 text-center">STATUS</th>
+                    <tr className="bg-slate-800 text-white uppercase font-semibold">
+                      <th className="px-2.5 py-2 border-r border-slate-700 text-center w-9">NO</th>
+                      <th className="px-3 py-2 border-r border-slate-700">MATERIAL / PEKERJAAN</th>
+                      <th className="px-2.5 py-2 border-r border-slate-700 text-center">SAT</th>
+                      <th className="px-2.5 py-2 border-r border-slate-700 text-right">HARGA SATUAN</th>
+                      <th className="px-2.5 py-2 border-r border-slate-700 text-right">VOL KONTRAK</th>
+                      <th className="px-2.5 py-2 border-r border-slate-700 text-right">JML HARGA KONTRAK</th>
+                      <th className="px-2.5 py-2 border-r border-slate-700 text-right">VOL TERPASANG</th>
+                      <th className="px-2.5 py-2 border-r border-slate-700 text-right">JML HARGA TERPASANG</th>
+                      <th className="px-2.5 py-2 border-r border-slate-700 text-right">SELISIH VOL</th>
+                      <th className="px-2.5 py-2 border-r border-slate-700 text-right">DEVIASI / SURPLUS (RP)</th>
+                      <th className="px-2.5 py-2 border-r border-slate-700 text-center">% ITEM</th>
+                      <th className="px-2.5 py-2 text-center">STATUS</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
@@ -1448,20 +2309,20 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                     })}
                   </tbody>
                   <tfoot>
-                    <tr className="bg-slate-100 font-black border-t-2 border-slate-400">
-                      <td colSpan={5} className="px-3 py-2.5 text-right border-r border-slate-300">
+                    <tr className="bg-slate-100 font-bold border-t-2 border-slate-400">
+                      <td colSpan={5} className="px-3 py-2 text-right border-r border-slate-300">
                         TOTAL KESELURUHAN:
                       </td>
-                      <td className="px-2.5 py-2.5 text-right font-mono border-r border-slate-300">
+                      <td className="px-2.5 py-2 text-right font-mono border-r border-slate-300">
                         {formatRupiah(summary.sumContractItems)}
                       </td>
-                      <td className="px-2.5 py-2.5 border-r border-slate-300" />
-                      <td className="px-2.5 py-2.5 text-right font-mono border-r border-slate-300">
+                      <td className="px-2.5 py-2 border-r border-slate-300" />
+                      <td className="px-2.5 py-2 text-right font-mono border-r border-slate-300">
                         {formatRupiah(summary.sumInstalledItems)}
                       </td>
-                      <td className="px-2.5 py-2.5 border-r border-slate-300" />
+                      <td className="px-2.5 py-2 border-r border-slate-300" />
                       <td
-                        className={`px-2.5 py-2.5 text-right font-mono border-r border-slate-300 ${
+                        className={`px-2.5 py-2 text-right font-mono border-r border-slate-300 ${
                           summary.sumInstalledItems - summary.sumContractItems >= 0
                             ? 'text-emerald-700'
                             : 'text-rose-700'
@@ -1469,7 +2330,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                       >
                         {formatSignedRupiah(summary.sumInstalledItems - summary.sumContractItems)}
                       </td>
-                      <td className="px-2.5 py-2.5 text-center font-mono border-r border-slate-300">
+                      <td className="px-2.5 py-2 text-center font-mono border-r border-slate-300">
                         <div className="text-slate-900">{summary.realizationPct.toFixed(1)}%</div>
                         <div
                           className={`text-[10px] ${
@@ -1480,7 +2341,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                           {summary.variancePct.toFixed(2)}%
                         </div>
                       </td>
-                      <td className="px-2.5 py-2.5 text-center">
+                      <td className="px-2.5 py-2 text-center">
                         {summary.netVariance > 0.5
                           ? 'SURPLUS'
                           : summary.netVariance < -0.5
@@ -1493,8 +2354,8 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
               </div>
 
               {/* Signature Block */}
-              <div className="grid grid-cols-2 gap-8 pt-6 text-xs text-center">
-                <div className="space-y-14">
+              <div className="grid grid-cols-2 gap-8 pt-4 text-xs text-center">
+                <div className="space-y-12">
                   <div>
                     <p className="font-bold text-slate-700">Disusun Oleh,</p>
                     <p className="text-slate-500 text-[11px]">Estimator / Pelaksana Lapangan</p>
@@ -1503,7 +2364,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                     {activeJob.createdBy || currentUser?.name || 'Tim Teknik ME'}
                   </div>
                 </div>
-                <div className="space-y-14">
+                <div className="space-y-12">
                   <div>
                     <p className="font-bold text-slate-700">Diperiksa &amp; Disetujui,</p>
                     <p className="text-slate-500 text-[11px]">Project Manager PT Sapta Manunggal Karya</p>
@@ -1516,21 +2377,21 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
             </div>
           ) : (
             <>
-              {/* Action & Filter Toolbar */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2.5 flex-1">
-                  <div className="relative flex-1 min-w-[200px] max-w-sm">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              {/* Compact Neutral Filter & Action Toolbar */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2 flex-1">
+                  <div className="relative flex-1 min-w-[200px] max-w-xs">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
                       placeholder="Cari material, kode, kategori..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-slate-500"
                     />
                   </div>
 
-                  <div className="flex flex-wrap bg-slate-950 border border-slate-800 p-1 rounded-xl text-[11px] font-semibold">
+                  <div className="flex flex-wrap bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-0.5 rounded-lg text-[11px] font-medium">
                     {(
                       [
                         { id: 'ALL', label: `Semua (${activeJob.items.length})` },
@@ -1543,10 +2404,10 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                         key={tab.id}
                         type="button"
                         onClick={() => setStatusFilter(tab.id)}
-                        className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                        className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
                           statusFilter === tab.id
-                            ? 'bg-amber-400 text-slate-950 font-black'
-                            : 'text-slate-400 hover:text-white'
+                            ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
                         {tab.label}
@@ -1562,78 +2423,93 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                       setImportSourceSpbjId(activeJob.spbjId || spbjList[0]?.id || '');
                       setIsImportBoqOpen(true);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
                   >
                     <Import className="w-3.5 h-3.5" />
-                    <span>Impor Item dari BOQ</span>
+                    <span>Impor dari BOQ</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={openAddItemModal}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-lg shadow-emerald-600/20 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 rounded-lg text-xs font-semibold cursor-pointer"
                   >
-                    <Plus className="w-4 h-4" />
-                    <span>+ Tambah Material</span>
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Material</span>
                   </button>
                 </div>
               </div>
 
-              {/* Calculation Table */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-                <div className="bg-[#1e3a8a] text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-black text-xs sm:text-sm tracking-wide uppercase">
+              {/* Neutral Compact Calculation Table */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                <div className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white uppercase tracking-tight">
                     {activeJob.jobName}
                   </span>
-                  <span className="text-[11px] font-mono text-blue-100">
-                    Edit angka Harga Satuan, Vol. Kontrak &amp; Vol. Terpasang langsung di tabel — selisih otomatis dihitung
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Edit harga &amp; volume langsung di tabel — selisih &amp; grafik otomatis dihitung
                   </span>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="bg-slate-950 text-slate-300 uppercase text-[10px] font-bold border-b border-slate-800">
-                        <th className="px-3 py-3 text-center border-r border-slate-800/70 w-10">NO</th>
-                        <th className="px-3 py-3 border-r border-slate-800/70 min-w-[210px]">
+                      <tr className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 uppercase text-[10px] font-bold border-b border-slate-200 dark:border-slate-700">
+                        <th className="px-2.5 py-2.5 text-center border-r border-slate-200 dark:border-slate-700/70 w-9">
+                          NO
+                        </th>
+                        <th className="px-3 py-2.5 border-r border-slate-200 dark:border-slate-700/70 min-w-[200px]">
                           MATERIAL / URAIAN PEKERJAAN
                         </th>
-                        <th className="px-2.5 py-3 text-center border-r border-slate-800/70">SAT</th>
-                        <th className="px-3 py-3 text-right border-r border-slate-800/70 min-w-[130px]">
-                          HARGA SATUAN (RP)
+                        <th className="px-2 py-2.5 text-center border-r border-slate-200 dark:border-slate-700/70">
+                          SAT
                         </th>
-                        <th className="px-3 py-3 text-right border-r border-slate-800/70 min-w-[105px]">
+                        <th className="px-2.5 py-2.5 text-right border-r border-slate-200 dark:border-slate-700/70 min-w-[115px]">
+                          HARGA SATUAN
+                        </th>
+                        <th className="px-2.5 py-2.5 text-right border-r border-slate-200 dark:border-slate-700/70 min-w-[90px]">
                           VOL. KONTRAK
                         </th>
-                        <th className="px-3 py-3 text-right border-r border-slate-800/70 whitespace-nowrap">
-                          JML HARGA KONTRAK
+                        <th className="px-3 py-2.5 text-right border-r border-slate-200 dark:border-slate-700/70 whitespace-nowrap">
+                          JML KONTRAK
                         </th>
-                        <th className="px-3 py-3 text-right border-r border-slate-800/70 min-w-[105px]">
+                        <th className="px-2.5 py-2.5 text-right border-r border-slate-200 dark:border-slate-700/70 min-w-[90px]">
                           VOL. TERPASANG
                         </th>
-                        <th className="px-3 py-3 text-right border-r border-slate-800/70 whitespace-nowrap">
-                          JML HARGA TERPASANG
+                        <th className="px-3 py-2.5 text-right border-r border-slate-200 dark:border-slate-700/70 whitespace-nowrap">
+                          JML TERPASANG
                         </th>
-                        <th className="px-3 py-3 text-right border-r border-slate-800/70 whitespace-nowrap">
+                        <th className="px-2.5 py-2.5 text-right border-r border-slate-200 dark:border-slate-700/70 whitespace-nowrap">
                           SELISIH VOL
                         </th>
-                        <th className="px-3 py-3 text-right border-r border-slate-800/70 whitespace-nowrap">
-                          DEVIASI / SURPLUS (RP)
+                        <th className="px-3 py-2.5 text-right border-r border-slate-200 dark:border-slate-700/70 whitespace-nowrap">
+                          DEVIASI / SURPLUS
                         </th>
-                        <th className="px-3 py-3 text-center border-r border-slate-800/70 whitespace-nowrap">
-                          % ITEM
+                        <th className="px-3 py-2.5 text-center border-r border-slate-200 dark:border-slate-700/70 whitespace-nowrap min-w-[105px]">
+                          GRAFIK &amp; %
                         </th>
-                        <th className="px-3 py-3 text-center border-r border-slate-800/70">STATUS</th>
-                        <th className="px-3 py-3 text-center">AKSI</th>
+                        <th className="px-2.5 py-2.5 text-center border-r border-slate-200 dark:border-slate-700/70">
+                          STATUS
+                        </th>
+                        <th className="px-2.5 py-2.5 text-center">AKSI</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800">
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                       {filteredItems.length === 0 ? (
                         <tr>
-                          <td colSpan={13} className="text-center py-10 text-slate-400">
+                          <td
+                            colSpan={13}
+                            className="text-center py-8 text-slate-500 dark:text-slate-400"
+                          >
                             Belum ada material dalam daftar ini. Klik{' '}
-                            <strong className="text-emerald-400">+ Tambah Material</strong> atau{' '}
-                            <strong className="text-blue-400">Impor Item dari BOQ</strong>.
+                            <strong className="text-slate-800 dark:text-white">
+                              Tambah Material
+                            </strong>{' '}
+                            atau{' '}
+                            <strong className="text-slate-800 dark:text-white">
+                              Impor dari BOQ
+                            </strong>
+                            .
                           </td>
                         </tr>
                       ) : (
@@ -1645,32 +2521,32 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                           const isSurplus = priceDiff > 0.5;
                           const isDeviasi = priceDiff < -0.5;
                           const pct = calcItemPercentages(cTotal, iTotal);
+                          const barWidthPct = Math.min(100, Math.max(0, pct.realPct));
 
                           return (
-                            <tr key={it.id} className="hover:bg-slate-800/40 transition-colors">
-                              <td className="px-3 py-2.5 text-center font-mono text-slate-400 border-r border-slate-800/70">
+                            <tr
+                              key={it.id}
+                              className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                            >
+                              <td className="px-2.5 py-2 text-center font-mono text-slate-500 dark:text-slate-400 border-r border-slate-200 dark:border-slate-800/70">
                                 {idx + 1}
                               </td>
-                              <td className="px-3 py-2.5 border-r border-slate-800/70">
-                                <div className="font-semibold text-white">{it.materialName}</div>
-                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px]">
-                                  <span className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold border border-slate-700">
-                                    {it.category}
-                                  </span>
+                              <td className="px-3 py-2 border-r border-slate-200 dark:border-slate-800/70">
+                                <div className="font-semibold text-slate-900 dark:text-white leading-snug">
+                                  {it.materialName}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-[280px]">
+                                  <span>{it.category}</span>
                                   {it.itemCode && (
-                                    <span className="font-mono text-slate-400">{it.itemCode}</span>
+                                    <span className="font-mono"> · {it.itemCode}</span>
                                   )}
-                                  {it.notes && (
-                                    <span className="text-slate-400 truncate max-w-[220px]">
-                                      · {it.notes}
-                                    </span>
-                                  )}
+                                  {it.notes && <span> · {it.notes}</span>}
                                 </div>
                               </td>
-                              <td className="px-2.5 py-2.5 text-center font-mono text-slate-300 border-r border-slate-800/70">
+                              <td className="px-2 py-2 text-center font-mono text-slate-600 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800/70">
                                 {it.unit}
                               </td>
-                              <td className="px-2.5 py-2 border-r border-slate-800/70">
+                              <td className="px-2 py-1.5 border-r border-slate-200 dark:border-slate-800/70">
                                 <input
                                   type="number"
                                   min={0}
@@ -1680,10 +2556,10 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                                     handleInlineItemChange(it.id, 'unitPrice', e.target.value)
                                   }
                                   aria-label={`Harga satuan ${it.materialName}`}
-                                  className="w-full min-w-[110px] text-right bg-slate-950 border border-slate-800 hover:border-slate-600 focus:border-amber-400 rounded-lg px-2 py-1.5 font-mono text-white focus:outline-none"
+                                  className="w-full min-w-[100px] text-right bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 hover:border-slate-400 focus:border-slate-600 dark:focus:border-slate-400 rounded-md px-2 py-1 font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none"
                                 />
                               </td>
-                              <td className="px-2.5 py-2 border-r border-slate-800/70">
+                              <td className="px-2 py-1.5 border-r border-slate-200 dark:border-slate-800/70">
                                 <input
                                   type="number"
                                   min={0}
@@ -1693,13 +2569,13 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                                     handleInlineItemChange(it.id, 'contractQty', e.target.value)
                                   }
                                   aria-label={`Volume kontrak ${it.materialName}`}
-                                  className="w-full min-w-[85px] text-right bg-slate-950 border border-slate-800 hover:border-slate-600 focus:border-blue-400 rounded-lg px-2 py-1.5 font-mono text-blue-300 focus:outline-none"
+                                  className="w-full min-w-[78px] text-right bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 hover:border-slate-400 focus:border-slate-600 dark:focus:border-slate-400 rounded-md px-2 py-1 font-mono tabular-nums text-slate-800 dark:text-slate-200 focus:outline-none"
                                 />
                               </td>
-                              <td className="px-3 py-2.5 text-right font-mono font-bold text-blue-300 border-r border-slate-800/70 whitespace-nowrap">
+                              <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800/70 whitespace-nowrap">
                                 {formatRupiah(cTotal)}
                               </td>
-                              <td className="px-2.5 py-2 border-r border-slate-800/70">
+                              <td className="px-2 py-1.5 border-r border-slate-200 dark:border-slate-800/70">
                                 <input
                                   type="number"
                                   min={0}
@@ -1709,72 +2585,86 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                                     handleInlineItemChange(it.id, 'installedQty', e.target.value)
                                   }
                                   aria-label={`Volume terpasang ${it.materialName}`}
-                                  className="w-full min-w-[85px] text-right bg-slate-950 border border-slate-800 hover:border-slate-600 focus:border-amber-400 rounded-lg px-2 py-1.5 font-mono text-amber-300 font-bold focus:outline-none"
+                                  className="w-full min-w-[78px] text-right bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 hover:border-slate-400 focus:border-slate-600 dark:focus:border-slate-400 rounded-md px-2 py-1 font-mono tabular-nums text-slate-900 dark:text-white font-semibold focus:outline-none"
                                 />
                               </td>
-                              <td className="px-3 py-2.5 text-right font-mono font-bold text-white border-r border-slate-800/70 whitespace-nowrap">
+                              <td className="px-3 py-2 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800/70 whitespace-nowrap">
                                 {formatRupiah(iTotal)}
                               </td>
                               <td
-                                className={`px-3 py-2.5 text-right font-mono font-semibold border-r border-slate-800/70 whitespace-nowrap ${
+                                className={`px-2.5 py-2 text-right font-mono tabular-nums font-semibold border-r border-slate-200 dark:border-slate-800/70 whitespace-nowrap ${
                                   isSurplus
-                                    ? 'text-emerald-400'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
                                     : isDeviasi
-                                    ? 'text-rose-400'
-                                    : 'text-slate-400'
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-slate-500 dark:text-slate-400'
                                 }`}
                               >
                                 {qtyDiff > 0 ? '+' : ''}
                                 {formatNumber(qtyDiff)}
                               </td>
                               <td
-                                className={`px-3 py-2.5 text-right font-mono font-black border-r border-slate-800/70 whitespace-nowrap ${
+                                className={`px-3 py-2 text-right font-mono tabular-nums font-bold border-r border-slate-200 dark:border-slate-800/70 whitespace-nowrap ${
                                   isSurplus
-                                    ? 'text-emerald-400'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
                                     : isDeviasi
-                                    ? 'text-rose-400'
-                                    : 'text-slate-300'
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-slate-600 dark:text-slate-300'
                                 }`}
                               >
                                 {formatSignedRupiah(priceDiff)}
                               </td>
-                              <td className="px-3 py-2.5 text-center border-r border-slate-800/70 whitespace-nowrap">
-                                <div className="font-mono font-bold text-white text-xs">
-                                  {pct.realLabel}
+                              <td className="px-3 py-2 border-r border-slate-200 dark:border-slate-800/70 whitespace-nowrap">
+                                <div className="flex items-center justify-between gap-1.5 font-mono tabular-nums text-[11px] mb-1">
+                                  <span className="font-bold text-slate-900 dark:text-white">
+                                    {pct.realLabel}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-semibold ${
+                                      isSurplus
+                                        ? 'text-emerald-600 dark:text-emerald-400'
+                                        : isDeviasi
+                                        ? 'text-rose-600 dark:text-rose-400'
+                                        : 'text-slate-500 dark:text-slate-400'
+                                    }`}
+                                  >
+                                    {pct.diffLabel}
+                                  </span>
                                 </div>
-                                <div
-                                  className={`font-mono font-bold text-[10px] ${
-                                    isSurplus
-                                      ? 'text-emerald-400'
-                                      : isDeviasi
-                                      ? 'text-rose-400'
-                                      : 'text-slate-400'
-                                  }`}
-                                >
-                                  {pct.diffLabel}
+                                <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${
+                                      isSurplus
+                                        ? 'bg-emerald-600 dark:bg-emerald-500'
+                                        : isDeviasi
+                                        ? 'bg-rose-500'
+                                        : 'bg-slate-700 dark:bg-slate-300'
+                                    }`}
+                                    style={{ width: `${barWidthPct}%` }}
+                                  />
                                 </div>
                               </td>
-                              <td className="px-3 py-2.5 text-center border-r border-slate-800/70 whitespace-nowrap">
+                              <td className="px-2.5 py-2 text-center border-r border-slate-200 dark:border-slate-800/70 whitespace-nowrap">
                                 {isSurplus ? (
-                                  <span className="inline-block px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold text-[10px]">
+                                  <span className="text-emerald-600 dark:text-emerald-400 font-bold text-[10px] tracking-wide">
                                     SURPLUS (+)
                                   </span>
                                 ) : isDeviasi ? (
-                                  <span className="inline-block px-2 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 font-bold text-[10px]">
+                                  <span className="text-rose-600 dark:text-rose-400 font-bold text-[10px] tracking-wide">
                                     DEVIASI (-)
                                   </span>
                                 ) : (
-                                  <span className="inline-block px-2 py-1 rounded-lg bg-slate-800 text-slate-300 border border-slate-700 font-bold text-[10px]">
+                                  <span className="text-slate-500 dark:text-slate-400 font-semibold text-[10px] tracking-wide">
                                     SESUAI
                                   </span>
                                 )}
                               </td>
-                              <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                                <div className="inline-flex items-center gap-1.5">
+                              <td className="px-2.5 py-2 text-center whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1">
                                   <button
                                     type="button"
                                     onClick={() => openEditItemModal(it)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-bold cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2 py-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-md text-[11px] font-medium cursor-pointer"
                                   >
                                     <Pencil className="w-3 h-3" />
                                     <span>Edit</span>
@@ -1782,10 +2672,9 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteMaterialItem(it.id)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg text-[11px] font-bold cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2 py-1 bg-slate-50 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 hover:text-rose-600 dark:text-slate-300 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 rounded-md text-[11px] font-medium cursor-pointer"
                                   >
                                     <Trash2 className="w-3 h-3" />
-                                    <span>Hapus</span>
                                   </button>
                                 </div>
                               </td>
@@ -1796,52 +2685,60 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                     </tbody>
                     {activeJob.items.length > 0 && (
                       <tfoot>
-                        <tr className="bg-slate-950 border-t-2 border-slate-700 font-black text-xs">
-                          <td colSpan={5} className="px-4 py-3 text-right text-slate-300 border-r border-slate-800">
-                            TOTAL KESELURUHAN ({activeJob.items.length} Baris):
+                        <tr className="bg-slate-50 dark:bg-slate-950 border-t-2 border-slate-300 dark:border-slate-700 font-bold text-xs">
+                          <td
+                            colSpan={5}
+                            className="px-3 py-2.5 text-right text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800"
+                          >
+                            TOTAL ({activeJob.items.length} Baris):
                           </td>
-                          <td className="px-3 py-3 text-right font-mono text-blue-400 border-r border-slate-800 whitespace-nowrap">
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
                             {formatRupiah(summary.sumContractItems)}
                           </td>
-                          <td className="px-3 py-3 border-r border-slate-800" />
-                          <td className="px-3 py-3 text-right font-mono text-white border-r border-slate-800 whitespace-nowrap">
+                          <td className="px-2.5 py-2.5 border-r border-slate-200 dark:border-slate-800" />
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
                             {formatRupiah(summary.sumInstalledItems)}
                           </td>
-                          <td className="px-3 py-3 border-r border-slate-800" />
+                          <td className="px-2.5 py-2.5 border-r border-slate-200 dark:border-slate-800" />
                           <td
-                            className={`px-3 py-3 text-right font-mono border-r border-slate-800 whitespace-nowrap ${
+                            className={`px-3 py-2.5 text-right font-mono tabular-nums border-r border-slate-200 dark:border-slate-800 whitespace-nowrap ${
                               summary.sumInstalledItems - summary.sumContractItems >= 0
-                                ? 'text-emerald-400'
-                                : 'text-rose-400'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
                             }`}
                           >
                             {formatSignedRupiah(summary.sumInstalledItems - summary.sumContractItems)}
                           </td>
-                          <td className="px-3 py-3 text-center font-mono border-r border-slate-800 whitespace-nowrap">
-                            <div className="text-amber-300">{summary.itemLevelRealPct.toFixed(1)}%</div>
+                          <td className="px-3 py-2.5 text-center font-mono tabular-nums border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
+                            <div className="text-slate-900 dark:text-white">
+                              {summary.itemLevelRealPct.toFixed(1)}%
+                            </div>
                             <div
                               className={`text-[10px] ${
-                                summary.itemLevelDiffPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                                summary.itemLevelDiffPct >= 0
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-rose-600 dark:text-rose-400'
                               }`}
                             >
                               {summary.itemLevelDiffPct >= 0 ? '+' : ''}
                               {summary.itemLevelDiffPct.toFixed(2)}%
                             </div>
                           </td>
-                          <td colSpan={2} className="px-3 py-3 text-center text-[11px] text-slate-300">
+                          <td colSpan={2} className="px-3 py-2.5 text-center text-[11px] text-slate-600 dark:text-slate-300">
                             <div>
-                              Keseluruhan:{' '}
+                              Netto:{' '}
                               <span
-                                className={`font-mono font-black ${
-                                  summary.netVariance >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                                className={`font-mono font-bold ${
+                                  summary.netVariance >= 0
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-rose-600 dark:text-rose-400'
                                 }`}
                               >
                                 {formatSignedRupiah(summary.netVariance)}
                               </span>
                             </div>
-                            <div className="text-[10px] font-mono text-slate-400">
-                              Realisasi {summary.realizationPct.toFixed(2)}% ({summary.variancePct >= 0 ? '+' : ''}
-                              {summary.variancePct.toFixed(2)}%)
+                            <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                              Realisasi {summary.realizationPct.toFixed(2)}%
                             </div>
                           </td>
                         </tr>
@@ -1857,33 +2754,33 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
 
       {/* Modal: Create / Edit Pekerjaan */}
       {isJobModalOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden">
-            <div className="bg-slate-950 px-6 py-4 border-b border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <Calculator className="w-5 h-5 text-amber-400" />
-                <h3 className="font-bold text-white text-sm sm:text-base">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="bg-slate-50 dark:bg-slate-950 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Calculator className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+                <h3 className="font-bold text-slate-900 dark:text-white text-sm">
                   {editingJobMeta ? 'Edit Informasi Pekerjaan' : 'Buat Perhitungan Pekerjaan Baru'}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsJobModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitJobModal} className="p-6 space-y-4 overflow-y-auto text-xs">
+            <form onSubmit={handleSubmitJobModal} className="p-5 space-y-3.5 overflow-y-auto text-xs">
               <div>
-                <label className="block font-semibold text-amber-300 mb-1.5">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   No. SPBJ (Koneksi dari Daftar SPBJ · {spbjList.length} Kontrak)
                 </label>
                 <select
                   value={jobSpbjIdInput}
                   onChange={(e) => handleSelectSpbjInModal(e.target.value)}
-                  className="w-full bg-slate-950 border border-amber-500/40 rounded-xl px-3.5 py-2.5 text-white font-mono focus:outline-none focus:border-amber-400"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-slate-500"
                 >
                   <option value="">-- Input Pekerjaan Manual Tanpa SPBJ --</option>
                   {spbjList.map((s) => (
@@ -1896,11 +2793,11 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                   const chosen = spbjList.find((s) => s.id === jobSpbjIdInput);
                   if (!chosen) return null;
                   return (
-                    <div className="mt-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="mt-1.5 p-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-200 flex flex-wrap items-center justify-between gap-2">
                       <span>
                         <strong className="font-mono">{chosen.spbjNumber}</strong> · {chosen.up3Name}
                       </span>
-                      <span className="font-mono font-bold text-emerald-300">
+                      <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
                         Nilai: {chosen.contractValue}
                       </span>
                     </div>
@@ -1909,7 +2806,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-300 mb-1.5">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Nama Pekerjaan *
                 </label>
                 <input
@@ -1918,13 +2815,13 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                   value={jobNameInput}
                   onChange={(e) => setJobNameInput(e.target.value)}
                   placeholder="Contoh: Pembangunan Jaringan Lisdes Desa Tamangil"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1.5">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Lokasi / Unit
                   </label>
                   <input
@@ -1932,12 +2829,12 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                     value={jobLocationInput}
                     onChange={(e) => setJobLocationInput(e.target.value)}
                     placeholder="Contoh: UP3 Tual / Desa Tamangil"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1.5">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Acuan Nilai Kontrak
                   </label>
                   <select
@@ -1945,7 +2842,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                     onChange={(e) =>
                       setJobContractModeInput(e.target.value as 'auto_items' | 'manual_override')
                     }
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                   >
                     <option value="auto_items">Otomatis Total Harga Item Kontrak</option>
                     <option value="manual_override">Input Manual Nilai Kontrak (Rp)</option>
@@ -1955,7 +2852,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
 
               {jobContractModeInput === 'manual_override' && (
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1.5">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Nilai Kontrak Manual / SPBJ (Rp)
                   </label>
                   <input
@@ -1964,50 +2861,52 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                     step={1}
                     value={jobManualContractInput}
                     onChange={(e) => setJobManualContractInput(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white font-mono focus:outline-none focus:border-amber-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-slate-500"
                   />
-                  <span className="text-[11px] text-amber-400 font-mono mt-1 block">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono mt-1 block">
                     {formatRupiah(Number(jobManualContractInput) || 0)}
                   </span>
                 </div>
               )}
 
               <div>
-                <label className="block font-semibold text-slate-300 mb-1.5">Catatan</label>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Catatan
+                </label>
                 <input
                   type="text"
                   value={jobNotesInput}
                   onChange={(e) => setJobNotesInput(e.target.value)}
                   placeholder="Keterangan tambahan opname / CCO..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                 />
               </div>
 
               {!editingJobMeta && jobSpbjIdInput && (
-                <label className="flex items-center gap-2.5 bg-slate-950 border border-slate-800 rounded-xl p-3 cursor-pointer">
+                <label className="flex items-center gap-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={importBoqOnCreate}
                     onChange={(e) => setImportBoqOnCreate(e.target.checked)}
-                    className="w-4 h-4 accent-amber-400 rounded"
+                    className="w-4 h-4 accent-slate-800 dark:accent-slate-200 rounded"
                   />
-                  <span className="text-slate-200 font-semibold">
+                  <span className="text-slate-700 dark:text-slate-200 font-medium">
                     Otomatis impor item BOQ dari SPBJ terpilih sebagai daftar awal
                   </span>
                 </label>
               )}
 
-              <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsJobModalOpen(false)}
-                  className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold cursor-pointer"
+                  className="px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-lg font-semibold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black rounded-xl cursor-pointer"
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-semibold rounded-lg cursor-pointer"
                 >
                   {editingJobMeta ? 'Simpan Perubahan' : 'Simpan Pekerjaan'}
                 </button>
@@ -2019,34 +2918,34 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
 
       {/* Modal: Add / Edit Material Item */}
       {isItemModalOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden">
-            <div className="bg-slate-950 px-6 py-4 border-b border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <PackageCheck className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-bold text-white text-sm sm:text-base">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="bg-slate-50 dark:bg-slate-950 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <PackageCheck className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+                <h3 className="font-bold text-slate-900 dark:text-white text-sm">
                   {editingItem ? 'Edit Material Perhitungan' : 'Tambah Material / Item Pekerjaan'}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsItemModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitItemModal} className="p-6 space-y-4 overflow-y-auto text-xs">
+            <form onSubmit={handleSubmitItemModal} className="p-5 space-y-3.5 overflow-y-auto text-xs">
               {activeJob && (
-                <div className="p-3 rounded-xl bg-slate-950 border border-amber-500/30 space-y-1.5">
-                  <label className="block text-[11px] font-bold text-amber-300 uppercase tracking-wider">
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                  <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                     No. SPBJ (Terkoneksi dari Daftar SPBJ)
                   </label>
                   <select
                     value={linkedSpbjFromList?.id || activeJob.spbjId || ''}
                     onChange={(e) => handleConnectSpbjDirect(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono font-bold text-amber-300 focus:outline-none focus:border-amber-400"
+                    className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                   >
                     <option value="">-- Tanpa Koneksi SPBJ --</option>
                     {spbjList.map((s) => (
@@ -2058,13 +2957,15 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1.5">Kategori</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Kategori
+                  </label>
                   <select
                     value={itemCategoryInput}
                     onChange={(e) => setItemCategoryInput(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                   >
                     {MATERIAL_CATEGORIES.map((cat) => (
                       <option key={cat} value={cat}>
@@ -2075,7 +2976,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1.5">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Kode Item (Opsional)
                   </label>
                   <input
@@ -2083,13 +2984,13 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                     value={itemCodeInput}
                     onChange={(e) => setItemCodeInput(e.target.value)}
                     placeholder="Contoh: JTM-01"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white font-mono focus:outline-none focus:border-amber-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-slate-500"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-300 mb-1.5">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Nama Material / Uraian Pekerjaan *
                 </label>
                 <input
@@ -2098,17 +2999,19 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                   value={itemNameInput}
                   onChange={(e) => setItemNameInput(e.target.value)}
                   placeholder="Contoh: Tiang Besi 12 Meter 200 daN"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1.5">Satuan *</label>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Satuan *
+                  </label>
                   <select
                     value={itemUnitInput}
                     onChange={(e) => setItemUnitInput(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                   >
                     {UNIT_OPTIONS.map((u) => (
                       <option key={u} value={u}>
@@ -2119,7 +3022,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1.5">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Harga Satuan (Rp) *
                   </label>
                   <input
@@ -2129,17 +3032,17 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                     required
                     value={itemUnitPriceInput}
                     onChange={(e) => setItemUnitPriceInput(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white font-mono focus:outline-none focus:border-amber-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-slate-500"
                   />
-                  <span className="text-[11px] text-amber-400 font-mono mt-1 block">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono mt-1 block">
                     {formatRupiah(Number(itemUnitPriceInput) || 0)}
                   </span>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block font-semibold text-blue-300 mb-1.5">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Volume Kontrak (Acuan) *
                   </label>
                   <input
@@ -2149,10 +3052,10 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                     required
                     value={itemContractQtyInput}
                     onChange={(e) => setItemContractQtyInput(e.target.value)}
-                    className="w-full bg-slate-950 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-white font-mono focus:outline-none focus:border-blue-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-slate-500"
                   />
-                  <span className="text-[11px] text-blue-300 font-mono mt-1 block">
-                    Jml Harga Kontrak:{' '}
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono mt-1 block">
+                    Kontrak:{' '}
                     {formatRupiah(
                       (Number(itemContractQtyInput) || 0) * (Number(itemUnitPriceInput) || 0)
                     )}
@@ -2160,7 +3063,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-amber-300 mb-1.5">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Volume Material Terpasang *
                   </label>
                   <input
@@ -2170,10 +3073,10 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                     required
                     value={itemInstalledQtyInput}
                     onChange={(e) => setItemInstalledQtyInput(e.target.value)}
-                    className="w-full bg-slate-950 border border-amber-500/30 rounded-xl px-3.5 py-2.5 text-white font-mono focus:outline-none focus:border-amber-400"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-slate-500"
                   />
-                  <span className="text-[11px] text-amber-300 font-mono mt-1 block">
-                    Jml Harga Terpasang:{' '}
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono mt-1 block">
+                    Terpasang:{' '}
                     {formatRupiah(
                       (Number(itemInstalledQtyInput) || 0) * (Number(itemUnitPriceInput) || 0)
                     )}
@@ -2190,25 +3093,38 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                 const previewDiff = iTotalPreview - cTotalPreview;
                 const pctPreview = calcItemPercentages(cTotalPreview, iTotalPreview);
                 return (
-                  <div
-                    className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
-                      previewDiff > 0.5
-                        ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
-                        : previewDiff < -0.5
-                        ? 'bg-rose-950/40 border-rose-500/40 text-rose-300'
-                        : 'bg-slate-950 border-slate-800 text-slate-300'
-                    }`}
-                  >
+                  <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <span className="font-bold block">
-                        Estimasi {previewDiff > 0.5 ? 'SURPLUS (+)' : previewDiff < -0.5 ? 'DEVIASI (-)' : 'SESUAI KONTRAK'}
+                      <span
+                        className={`font-bold block ${
+                          previewDiff > 0.5
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : previewDiff < -0.5
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        Estimasi{' '}
+                        {previewDiff > 0.5
+                          ? 'SURPLUS (+)'
+                          : previewDiff < -0.5
+                          ? 'DEVIASI (-)'
+                          : 'SESUAI KONTRAK'}
                       </span>
-                      <span className="text-[11px] font-mono opacity-90">
-                        Realisasi Item: <strong>{pctPreview.realLabel}</strong> · Selisih:{' '}
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        Realisasi: <strong>{pctPreview.realLabel}</strong> · Selisih:{' '}
                         <strong>{pctPreview.diffLabel}</strong>
                       </span>
                     </div>
-                    <span className="font-mono font-black text-sm">
+                    <span
+                      className={`font-mono font-bold text-sm ${
+                        previewDiff > 0.5
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : previewDiff < -0.5
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-900 dark:text-white'
+                      }`}
+                    >
                       {formatSignedRupiah(previewDiff)}
                     </span>
                   </div>
@@ -2216,7 +3132,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
               })()}
 
               <div>
-                <label className="block font-semibold text-slate-300 mb-1.5">
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Catatan Lapangan (Opsional)
                 </label>
                 <input
@@ -2224,21 +3140,21 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                   value={itemNotesInput}
                   onChange={(e) => setItemNotesInput(e.target.value)}
                   placeholder="Contoh: Tambahan 2 tiang karena kondisi jalur"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
                 />
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsItemModalOpen(false)}
-                  className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-semibold cursor-pointer"
+                  className="px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-lg font-semibold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl cursor-pointer"
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-semibold rounded-lg cursor-pointer"
                 >
                   {editingItem ? 'Simpan Perubahan' : 'Tambahkan Material'}
                 </button>
@@ -2250,28 +3166,30 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
 
       {/* Modal: Import from BOQ */}
       {isImportBoqOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
-                <Import className="w-5 h-5 text-blue-400" />
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl w-full max-w-md p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Import className="w-4 h-4 text-slate-600 dark:text-slate-300" />
                 <span>Impor Material dari BOQ Kontrak</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setIsImportBoqOpen(false)}
-                className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-2 text-xs">
-              <label className="block font-semibold text-slate-300">Pilih Kontrak SPBJ Sumber</label>
+              <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                Pilih Kontrak SPBJ Sumber
+              </label>
               <select
                 value={importSourceSpbjId}
                 onChange={(e) => setImportSourceSpbjId(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-amber-400"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-slate-500"
               >
                 {spbjList.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -2279,23 +3197,23 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                   </option>
                 ))}
               </select>
-              <p className="text-slate-400 text-[11px]">
+              <p className="text-slate-500 dark:text-slate-400 text-[11px]">
                 Item BOQ yang belum ada di daftar akan ditambahkan beserta volume kontrak, realisasi terpasang, dan harga satuannya.
               </p>
             </div>
 
-            <div className="flex justify-end gap-2.5 pt-2">
+            <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setIsImportBoqOpen(false)}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl cursor-pointer"
+                className="px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-xs font-semibold rounded-lg cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
                 onClick={handleImportBoqToActiveJob}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl cursor-pointer"
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 text-xs font-semibold rounded-lg cursor-pointer"
               >
                 Impor Item Sekarang
               </button>
@@ -2306,17 +3224,19 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
 
       {/* Modal: Confirm Delete Job */}
       {confirmDeleteJobId && (
-        <div className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-slate-900 rounded-2xl max-w-sm w-full p-6 border border-slate-800 shadow-2xl space-y-4">
-            <h3 className="text-base font-bold text-white">Hapus Perhitungan Pekerjaan?</h3>
-            <p className="text-xs text-slate-400">
+        <div className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-xl max-w-sm w-full p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Hapus Perhitungan Pekerjaan?
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               Seluruh rincian material pada pekerjaan ini akan dihapus permanen.
             </p>
-            <div className="flex justify-end gap-2.5">
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setConfirmDeleteJobId(null)}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl cursor-pointer"
+                className="px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-xs font-semibold rounded-lg cursor-pointer"
               >
                 Batal
               </button>
@@ -2327,7 +3247,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                   setConfirmDeleteJobId(null);
                   notify('Perhitungan pekerjaan dihapus.');
                 }}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl cursor-pointer"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg cursor-pointer"
               >
                 Ya, Hapus
               </button>
@@ -2338,18 +3258,18 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
 
       {/* Modal: Download / Share PDF untuk Android & HP */}
       {showPdfModal && readyPdf && (
-        <div className="fixed inset-0 z-[70] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
+        <div className="fixed inset-0 z-[70] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-full max-w-xl p-5 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
-                  <FileText className="w-5 h-5" />
+                <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0">
+                  <FileText className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm sm:text-base font-bold text-white">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                     PDF Perhitungan Manual Siap
                   </h3>
-                  <p className="text-[11px] text-slate-400 font-mono break-all">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono break-all">
                     {readyPdf.filename} · {Math.max(1, Math.round(readyPdf.sizeBytes / 1024))} KB
                   </p>
                 </div>
@@ -2357,18 +3277,18 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowPdfModal(false)}
-                className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5">
+            <div className="grid grid-cols-1 gap-2">
               {readyPdf.httpDownloadUrl && (
                 <a
                   href={readyPdf.httpDownloadUrl}
                   download={readyPdf.filename}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl shadow-lg shadow-blue-600/20 text-center"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 font-semibold text-xs sm:text-sm rounded-lg text-center"
                 >
                   <Download className="w-4 h-4 shrink-0" />
                   <span>Unduh File PDF (Android / Download Manager)</span>
@@ -2380,7 +3300,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                   href={readyPdf.chromeIntentUrl || readyPdf.httpDownloadUrl || '#'}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs sm:text-sm rounded-xl text-center"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 font-semibold text-xs sm:text-sm rounded-lg text-center"
                 >
                   <Download className="w-4 h-4 shrink-0" />
                   <span>Buka & Unduh via Chrome / Browser HP</span>
@@ -2391,18 +3311,18 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                 <button
                   type="button"
                   onClick={() => sharePdfFile(readyPdf.file, readyPdf.filename)}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm rounded-xl cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm rounded-lg cursor-pointer"
                 >
                   <Share2 className="w-4 h-4 shrink-0" />
                   <span>Bagikan / Simpan ke Files, WhatsApp, Drive</span>
                 </button>
               )}
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setShowInlinePreview((prev) => !prev)}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-bold text-xs rounded-xl cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-semibold text-xs rounded-lg cursor-pointer"
                 >
                   <Eye className="w-4 h-4 shrink-0" />
                   <span>{showInlinePreview ? 'Tutup Preview' : 'Lihat Preview PDF'}</span>
@@ -2411,7 +3331,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
                 <button
                   type="button"
                   onClick={() => triggerAnchorDownload(readyPdf.dataUrl || readyPdf.blobUrl, readyPdf.filename)}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-xs rounded-xl cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-semibold text-xs rounded-lg cursor-pointer"
                 >
                   <Download className="w-4 h-4 shrink-0" />
                   <span>Unduh Offline</span>
@@ -2420,7 +3340,7 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
             </div>
 
             {showInlinePreview && (
-              <div className="border border-slate-700 rounded-xl overflow-hidden bg-white">
+              <div className="border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden bg-white">
                 <iframe
                   title="Preview PDF Perhitungan Manual"
                   src={readyPdf.httpInlineUrl || readyPdf.blobUrl}
@@ -2429,11 +3349,11 @@ export const ManualCalculationView: React.FC<ManualCalculationViewProps> = ({
               </div>
             )}
 
-            <div className="flex justify-end pt-1 border-t border-slate-800">
+            <div className="flex justify-end pt-1 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setShowPdfModal(false)}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl cursor-pointer"
+                className="px-3.5 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-xs font-semibold rounded-lg cursor-pointer"
               >
                 Tutup
               </button>
