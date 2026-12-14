@@ -42,6 +42,8 @@ import {
   PenTool,
   Table2,
   MapPin,
+  Scissors,
+  AlertTriangle,
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import {
@@ -78,6 +80,7 @@ import {
   buildSmoothSvgPath,
   sampleSmoothPolyline,
   sortNodesByNearestNeighbor,
+  metersPerPixel,
   LatLngPoint,
 } from '../utils/geoUtils';
 import {
@@ -452,6 +455,374 @@ function inferInitialCoords(
   if (hay.includes('MASOHI') || hay.includes('SERAM')) return { lat: -3.3065, lng: 128.9602, zoom: 16 };
   if (hay.includes('BANDA')) return { lat: -4.5245, lng: 129.8998, zoom: 16 };
   return { lat: -3.6954, lng: 128.1814, zoom: 16 };
+}
+
+const STANDARD_CAD_SCALES = [
+  100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000,
+  20000, 25000, 50000,
+];
+const NICE_SCALE_BAR_METERS = [
+  5, 10, 20, 25, 40, 50, 100, 150, 200, 250, 400, 500, 1000, 2000, 5000,
+];
+
+interface SheetScaleInfo {
+  label: string;
+  ratio: number;
+  mPerSvgUnit: number;
+  barMeters: number;
+  barSvgPx: number;
+  isAuto: boolean;
+  isNts: boolean;
+  hasRealScale: boolean;
+}
+
+function computeSheetScaleInfo(
+  sheet: AsbuiltDrawingSheet,
+  anchor: { centerLat: number; centerLng: number; zoom: number } | null | undefined,
+  boxSize: { w: number; h: number }
+): SheetScaleInfo {
+  const cw = Math.max(1, sheet.canvasWidth || 1000);
+  const paperDrawWidthMm = 223;
+  let mPerSvgUnit = 0;
+  let hasRealScale = false;
+
+  if (anchor && Number.isFinite(anchor.centerLat) && Number.isFinite(anchor.zoom)) {
+    const mPerCssPx = metersPerPixel(anchor.centerLat, anchor.zoom);
+    mPerSvgUnit = (mPerCssPx * Math.max(100, boxSize.w || 920)) / cw;
+    if (Number.isFinite(mPerSvgUnit) && mPerSvgUnit > 0.001) {
+      hasRealScale = true;
+    }
+  }
+
+  if (!hasRealScale) {
+    const samples: number[] = [];
+    for (const line of sheet.lines || []) {
+      if (line.lengthMeters && line.lengthMeters > 0) {
+        const svgLen = Math.hypot(line.x2 - line.x1, line.y2 - line.y1);
+        if (svgLen >= 8) {
+          samples.push(line.lengthMeters / svgLen);
+        }
+      }
+    }
+    if (samples.length > 0) {
+      samples.sort((a, b) => a - b);
+      mPerSvgUnit = samples[Math.floor(samples.length / 2)];
+      hasRealScale = true;
+    }
+  }
+
+  if (!hasRealScale) {
+    mPerSvgUnit = (1000 * paperDrawWidthMm) / (1000 * cw);
+  }
+
+  const rawRatio = (mPerSvgUnit * 1000 * cw) / paperDrawWidthMm;
+  let snappedRatio = STANDARD_CAD_SCALES[0];
+  let bestDiff = Infinity;
+  for (const s of STANDARD_CAD_SCALES) {
+    const diff = Math.abs(Math.log(Math.max(1, rawRatio) / s));
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      snappedRatio = s;
+    }
+  }
+
+  const rawOverride = (sheet.drawingScale || '').trim();
+  const isAuto = !rawOverride || rawOverride.toLowerCase() === 'auto';
+  const isNts = rawOverride.toUpperCase() === 'NTS';
+
+  let label = `1 : ${snappedRatio}`;
+  let effectiveRatio = snappedRatio;
+
+  if (!isAuto) {
+    label = rawOverride;
+    const match = /1\s*:\s*([\d.,]+)/.exec(rawOverride);
+    if (match) {
+      const parsed = Number(match[1].replace(/\./g, '').replace(/,/g, ''));
+      if (Number.isFinite(parsed) && parsed > 0) {
+        effectiveRatio = parsed;
+        if (!hasRealScale) {
+          mPerSvgUnit = (parsed * paperDrawWidthMm) / (1000 * cw);
+        }
+      }
+    }
+  }
+
+  const targetBarSvgPx = 105;
+  let bestBarMeters = 50;
+  let bestBarScore = Infinity;
+  for (const mVal of NICE_SCALE_BAR_METERS) {
+    const px = mVal / Math.max(0.001, mPerSvgUnit);
+    if (px >= 48 && px <= 180) {
+      const score = Math.abs(px - targetBarSvgPx);
+      if (score < bestBarScore) {
+        bestBarScore = score;
+        bestBarMeters = mVal;
+      }
+    }
+  }
+  if (!Number.isFinite(bestBarScore) || bestBarScore === Infinity) {
+    const approxM = targetBarSvgPx * mPerSvgUnit;
+    bestBarMeters = Math.max(5, Math.round(approxM / 10) * 10 || 50);
+  }
+  const barSvgPx = Math.max(48, Math.min(180, bestBarMeters / Math.max(0.001, mPerSvgUnit)));
+
+  return {
+    label,
+    ratio: effectiveRatio,
+    mPerSvgUnit,
+    barMeters: bestBarMeters,
+    barSvgPx,
+    isAuto,
+    isNts,
+    hasRealScale,
+  };
+}
+
+function orderNodesAlongCorridor(nodes: AsbuiltNode[], lines: AsbuiltLine[]): AsbuiltNode[] {
+  if (nodes.length <= 2) return [...nodes];
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const adj = new Map<string, string[]>();
+  nodes.forEach((n) => adj.set(n.id, []));
+  let edgeCount = 0;
+
+  for (const line of lines) {
+    if (
+      line.fromNodeId &&
+      line.toNodeId &&
+      line.fromNodeId !== line.toNodeId &&
+      nodeMap.has(line.fromNodeId) &&
+      nodeMap.has(line.toNodeId)
+    ) {
+      adj.get(line.fromNodeId)!.push(line.toNodeId);
+      adj.get(line.toNodeId)!.push(line.fromNodeId);
+      edgeCount++;
+    }
+  }
+
+  if (edgeCount >= Math.max(1, Math.floor(nodes.length * 0.45))) {
+    const visited = new Set<string>();
+    const ordered: AsbuiltNode[] = [];
+    const numericIdx = (n: AsbuiltNode) => {
+      const num = parseInt(String(n.poleIndex || '').replace(/\D+/g, ''), 10);
+      return Number.isFinite(num) ? num : Number.MAX_SAFE_INTEGER;
+    };
+
+    const pickStart = (candidates: AsbuiltNode[]): AsbuiltNode => {
+      const endpoints = candidates.filter((n) => (adj.get(n.id)?.length || 0) === 1);
+      const pool = endpoints.length > 0 ? endpoints : candidates;
+      return [...pool].sort((a, b) => {
+        const na = numericIdx(a);
+        const nb = numericIdx(b);
+        if (na !== nb) return na - nb;
+        return a.x - b.x;
+      })[0];
+    };
+
+    while (visited.size < nodes.length) {
+      const remaining = nodes.filter((n) => !visited.has(n.id));
+      let current: AsbuiltNode | undefined;
+      if (ordered.length > 0) {
+        const tail = ordered[ordered.length - 1];
+        current = [...remaining].sort(
+          (a, b) => Math.hypot(a.x - tail.x, a.y - tail.y) - Math.hypot(b.x - tail.x, b.y - tail.y)
+        )[0];
+        const connectedRemaining = remaining.filter((n) => (adj.get(n.id)?.length || 0) > 0);
+        if (connectedRemaining.length > 0 && (adj.get(current.id)?.length || 0) === 0) {
+          current = pickStart(connectedRemaining);
+        }
+      } else {
+        current = pickStart(remaining);
+      }
+
+      while (current && !visited.has(current.id)) {
+        visited.add(current.id);
+        ordered.push(current);
+        const curNode: AsbuiltNode = current;
+        const nextNeighbors: AsbuiltNode[] = (adj.get(curNode.id) || [])
+          .filter((nid) => !visited.has(nid))
+          .map((nid) => nodeMap.get(nid))
+          .filter((n): n is AsbuiltNode => Boolean(n))
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - curNode.x, a.y - curNode.y) -
+              Math.hypot(b.x - curNode.x, b.y - curNode.y)
+          );
+        current = nextNeighbors[0];
+      }
+    }
+    return ordered;
+  }
+
+  return sortNodesByNearestNeighbor(nodes);
+}
+
+function getEffectiveCalloutPos(
+  node: AsbuiltNode,
+  defaultStyle: AsbuiltCalloutStyle
+): { style: AsbuiltCalloutStyle; cx: number; cy: number } {
+  const style: AsbuiltCalloutStyle = node.calloutStyle || defaultStyle || 'kotak';
+  return {
+    style,
+    cx: node.x + (node.calloutDx ?? (style === 'balon' ? 0 : 28)),
+    cy: node.y + (node.calloutDy ?? (style === 'balon' ? -34 : 0)),
+  };
+}
+
+function spreadOverlappingBalloons(
+  nodes: AsbuiltNode[],
+  defaultStyle: AsbuiltCalloutStyle,
+  defaultSide: 'top' | 'bottom',
+  calloutScale: number,
+  canvasW: number,
+  canvasH: number
+): AsbuiltNode[] {
+  if (nodes.length === 0) return nodes;
+  const s = Math.max(0.55, Math.min(1.2, calloutScale || 1));
+  const stepS = Math.max(0.76, s);
+  const padMargin = Math.round(22 * s + 6);
+  const poleMinDist = 18 * s + 9;
+  const balonMinDist = 36 * s;
+  const kotakMinDist = 42 * s;
+
+  const topFirst = defaultSide !== 'bottom';
+  const rawOffsets: Array<[number, number]> = [
+    ...(topFirst ? ([[0, -34], [0, 34]] as Array<[number, number]>) : ([[0, 34], [0, -34]] as Array<[number, number]>)),
+    ...(topFirst
+      ? ([
+          [-22, -32],
+          [22, -32],
+          [-22, 32],
+          [22, 32],
+        ] as Array<[number, number]>)
+      : ([
+          [-22, 32],
+          [22, 32],
+          [-22, -32],
+          [22, -32],
+        ] as Array<[number, number]>)),
+    ...(topFirst
+      ? ([
+          [0, -56],
+          [0, 56],
+          [-34, -50],
+          [34, -50],
+          [-34, 50],
+          [34, 50],
+        ] as Array<[number, number]>)
+      : ([
+          [0, 56],
+          [0, -56],
+          [-34, 50],
+          [34, 50],
+          [-34, -50],
+          [34, -50],
+        ] as Array<[number, number]>)),
+    [-46, -16],
+    [46, -16],
+    [-46, 16],
+    [46, 16],
+    [0, -78],
+    [0, 78],
+    [-54, -46],
+    [54, -46],
+    [-54, 46],
+    [54, 46],
+    [-38, -72],
+    [38, -72],
+    [-38, 72],
+    [38, 72],
+    [-70, -28],
+    [70, -28],
+    [-70, 28],
+    [70, 28],
+    [-68, -62],
+    [68, -62],
+    [-68, 62],
+    [68, 62],
+    [0, -102],
+    [0, 102],
+    [-86, 0],
+    [86, 0],
+  ];
+  const candidates = rawOffsets.map(([dx, dy]) => [Math.round(dx * stepS), Math.round(dy * stepS)] as const);
+
+  const placed: Array<{ cx: number; cy: number; style: AsbuiltCalloutStyle }> = [];
+  const order = sortNodesByNearestNeighbor(nodes);
+  const resultMap = new Map<string, AsbuiltNode>();
+
+  for (const node of order) {
+    const isBuilding = node.kind === 'bangunan' || node.kind === 'power-house';
+    const hasCallout = isBuilding
+      ? Boolean(node.poleIndex || node.poleTotal || node.balloonBottomText)
+      : Boolean(node.code || node.poleIndex || node.poleTotal);
+    const effStyle: AsbuiltCalloutStyle = node.calloutStyle || defaultStyle || 'kotak';
+
+    if (!hasCallout) {
+      resultMap.set(node.id, node);
+      continue;
+    }
+
+    let bestDx = candidates[0][0];
+    let bestDy = candidates[0][1];
+    let bestScore = -Infinity;
+
+    for (let idx = 0; idx < candidates.length; idx++) {
+      const [cdx, cdy] = candidates[idx];
+      const cx = node.x + cdx;
+      const cy = node.y + cdy;
+      if (cx < padMargin || cx > canvasW - padMargin || cy < padMargin || cy > canvasH - padMargin) {
+        continue;
+      }
+
+      let minPlacedClearance = Infinity;
+      for (const p of placed) {
+        const reqDist = effStyle === 'balon' && p.style === 'balon' ? balonMinDist : kotakMinDist;
+        const gap = Math.hypot(cx - p.cx, cy - p.cy) - reqDist;
+        if (gap < minPlacedClearance) minPlacedClearance = gap;
+      }
+
+      let minPoleClearance = Infinity;
+      for (const other of nodes) {
+        if (other.id === node.id) continue;
+        const gap = Math.hypot(cx - other.x, cy - other.y) - poleMinDist;
+        if (gap < minPoleClearance) minPoleClearance = gap;
+      }
+
+      const worstGap = Math.min(minPlacedClearance, minPoleClearance);
+      if (worstGap >= 0) {
+        bestDx = cdx;
+        bestDy = cdy;
+        bestScore = worstGap;
+        break;
+      }
+      // Penalty prefers closer tier slightly if forced to overlap minimally
+      const penalized = worstGap - idx * 0.25;
+      if (penalized > bestScore) {
+        bestScore = penalized;
+        bestDx = cdx;
+        bestDy = cdy;
+      }
+    }
+
+    placed.push({ cx: node.x + bestDx, cy: node.y + bestDy, style: effStyle });
+    resultMap.set(node.id, {
+      ...node,
+      calloutStyle: effStyle,
+      poleTotal: effStyle === 'balon' && !node.poleTotal ? '12' : node.poleTotal,
+      balloonColor: effStyle === 'balon' ? node.balloonColor || '#B91C1C' : node.balloonColor,
+      calloutDx: bestDx,
+      calloutDy: bestDy,
+    });
+  }
+
+  return nodes.map((n) => resultMap.get(n.id) || n);
+}
+
+function stripPartSuffix(text: string): string {
+  return text
+    .replace(/\s*\(Bagian\s*\d+\/\d+\)\s*$/i, '')
+    .replace(/\s*-\s*BAGIAN\s*\d+\s*$/i, '')
+    .trim();
 }
 
 export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
@@ -2424,6 +2795,442 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     );
   };
 
+  const handleSpreadBalloons = (targetScale?: number) => {
+    if (!activeSheet) return;
+    const currentView = displaySheet || activeSheet;
+    const nextScale = targetScale ?? activeSheet.calloutScale ?? 1;
+    const cw = activeSheet.canvasWidth || 1000;
+    const ch = activeSheet.canvasHeight || 760;
+    const spreaded = spreadOverlappingBalloons(
+      currentView.nodes,
+      activeSheet.defaultCalloutStyle || 'balon',
+      defaultBalloonSide,
+      nextScale,
+      cw,
+      ch
+    );
+    commitSheet({
+      ...activeSheet,
+      calloutScale: nextScale,
+      nodes: spreaded,
+    });
+    flashNotice(
+      `Posisi ${spreaded.length} label/balon dirapikan otomatis${
+        nextScale < 1 ? ` (ukuran ${Math.round(nextScale * 100)}%)` : ''
+      } agar tidak bertumpuk.`
+    );
+  };
+
+  const handleSetCalloutScale = (nextScale: number) => {
+    if (!activeSheet) return;
+    commitSheet({
+      ...activeSheet,
+      calloutScale: nextScale,
+    });
+    flashNotice(`Ukuran balon/label diatur ke ${Math.round(nextScale * 100)}%.`);
+  };
+
+  const handleSplitSheetIntoTwoParts = () => {
+    if (!activeSheet) return;
+    const currentView = displaySheet || activeSheet;
+    if (currentView.nodes.length < 4) {
+      flashNotice('Minimal dibutuhkan 4 tiang/item di kanvas untuk membagi gambar menjadi 2 bagian.');
+      return;
+    }
+
+    const cw = activeSheet.canvasWidth || 1000;
+    const ch = activeSheet.canvasHeight || 760;
+
+    // Preserve/compute line lengths before splitting
+    const nodeViewMap = new Map(currentView.nodes.map((n) => [n.id, n]));
+    const linesWithMeters = currentView.lines.map((line) => {
+      if (line.lengthMeters && line.lengthMeters > 0) return line;
+      const fn = line.fromNodeId ? nodeViewMap.get(line.fromNodeId) : undefined;
+      const tn = line.toNodeId ? nodeViewMap.get(line.toNodeId) : undefined;
+      const m = computeLineSpanMeters(
+        { x: fn ? fn.x : line.x1, y: fn ? fn.y : line.y1 },
+        { x: tn ? tn.x : line.x2, y: tn ? tn.y : line.y2 },
+        fn,
+        tn,
+        effectiveAnchor,
+        cw,
+        ch
+      );
+      return m ? { ...line, lengthMeters: m } : line;
+    });
+
+    const ordered = orderNodesAlongCorridor(currentView.nodes, linesWithMeters);
+    const mid = Math.ceil(ordered.length / 2);
+    const tieNode = ordered[mid - 1];
+    // Include tieNode at end of Part 1 and start of Part 2 so span continuity is unbroken
+    const part1RawNodes = ordered.slice(0, mid);
+    const part2RawNodes = ordered.slice(mid - 1);
+
+    const p1Ids = new Set(part1RawNodes.map((n) => n.id));
+    const p2Ids = new Set(part2RawNodes.map((n) => n.id));
+
+    const centroidOf = (list: AsbuiltNode[]) => {
+      if (list.length === 0) return { x: cw / 2, y: ch / 2 };
+      return {
+        x: list.reduce((s, n) => s + n.x, 0) / list.length,
+        y: list.reduce((s, n) => s + n.y, 0) / list.length,
+      };
+    };
+    const c1 = centroidOf(part1RawNodes);
+    const c2 = centroidOf(part2RawNodes);
+
+    const part1Lines: AsbuiltLine[] = [];
+    const part2Lines: AsbuiltLine[] = [];
+    for (const line of linesWithMeters) {
+      const f1 = line.fromNodeId ? p1Ids.has(line.fromNodeId) : false;
+      const t1 = line.toNodeId ? p1Ids.has(line.toNodeId) : false;
+      const f2 = line.fromNodeId ? p2Ids.has(line.fromNodeId) : false;
+      const t2 = line.toNodeId ? p2Ids.has(line.toNodeId) : false;
+
+      if (f1 && t1) {
+        part1Lines.push(line);
+      } else if (f2 && t2) {
+        part2Lines.push(line);
+      } else {
+        const mx = (line.x1 + line.x2) / 2;
+        const my = (line.y1 + line.y2) / 2;
+        const d1 = Math.hypot(mx - c1.x, my - c1.y);
+        const d2 = Math.hypot(mx - c2.x, my - c2.y);
+        if (d1 <= d2) part1Lines.push(line);
+        else part2Lines.push(line);
+      }
+    }
+
+    const part1Stays: AsbuiltStay[] = [];
+    const part2Stays: AsbuiltStay[] = [];
+    for (const stay of currentView.stays) {
+      if (stay.nodeId) {
+        if (p1Ids.has(stay.nodeId)) part1Stays.push(stay);
+        if (p2Ids.has(stay.nodeId)) part2Stays.push(stay);
+      } else {
+        const d1 = Math.hypot(stay.x - c1.x, stay.y - c1.y);
+        const d2 = Math.hypot(stay.x - c2.x, stay.y - c2.y);
+        if (d1 <= d2) part1Stays.push(stay);
+        else part2Stays.push(stay);
+      }
+    }
+
+    const part1Anns: AsbuiltAnnotation[] = [];
+    const part2Anns: AsbuiltAnnotation[] = [];
+    for (const ann of currentView.annotations) {
+      if (
+        ann.text.includes('SAMBUNGAN KE BAGIAN') ||
+        ann.text.includes('LANJUTAN DARI BAGIAN')
+      ) {
+        continue;
+      }
+      const d1 = Math.hypot(ann.x - c1.x, ann.y - c1.y);
+      const d2 = Math.hypot(ann.x - c2.x, ann.y - c2.y);
+      if (d1 <= d2) part1Anns.push(ann);
+      else part2Anns.push(ann);
+    }
+
+    const filterRoadForHalf = (
+      road: AsbuiltRoadPath,
+      halfNodes: AsbuiltNode[],
+      otherNodes: AsbuiltNode[]
+    ): AsbuiltRoadPath | null => {
+      if (!road.points || road.points.length < 2) return null;
+      const keepFlags = road.points.map((pt) => {
+        const dHalf = halfNodes.reduce(
+          (best, n) => Math.min(best, Math.hypot(pt.x - n.x, pt.y - n.y)),
+          Infinity
+        );
+        const dOther = otherNodes.reduce(
+          (best, n) => Math.min(best, Math.hypot(pt.x - n.x, pt.y - n.y)),
+          Infinity
+        );
+        const dTie = Math.hypot(pt.x - tieNode.x, pt.y - tieNode.y);
+        return dHalf <= 165 && (dHalf <= dOther + 35 || dTie <= 95);
+      });
+      // Pad by 1 point at segment boundaries so the road covers the tie pole cleanly
+      const padded = [...keepFlags];
+      for (let i = 0; i < keepFlags.length; i++) {
+        if (keepFlags[i]) {
+          if (i > 0) padded[i - 1] = true;
+          if (i < keepFlags.length - 1) padded[i + 1] = true;
+        }
+      }
+      // Take longest contiguous run of kept points to prevent cross-gap bridging
+      let bestStart = -1;
+      let bestEnd = -1;
+      let curStart = -1;
+      for (let i = 0; i <= padded.length; i++) {
+        if (i < padded.length && padded[i]) {
+          if (curStart === -1) curStart = i;
+        } else if (curStart !== -1) {
+          const curEnd = i - 1;
+          if (curEnd - curStart > bestEnd - bestStart) {
+            bestStart = curStart;
+            bestEnd = curEnd;
+          }
+          curStart = -1;
+        }
+      }
+      if (bestStart === -1 || bestEnd - bestStart + 1 < 2) return null;
+      return {
+        ...road,
+        points: road.points.slice(bestStart, bestEnd + 1),
+      };
+    };
+
+    const part1Roads = (currentView.roads || [])
+      .map((r) => filterRoadForHalf(r, part1RawNodes, part2RawNodes))
+      .filter((r): r is AsbuiltRoadPath => Boolean(r));
+    const part2Roads = (currentView.roads || [])
+      .map((r) => filterRoadForHalf(r, part2RawNodes, part1RawNodes))
+      .filter((r): r is AsbuiltRoadPath => Boolean(r));
+
+    const fitHalfViewport = (
+      baseHalf: AsbuiltDrawingSheet,
+      matchLabelText: string
+    ): AsbuiltDrawingSheet => {
+      const geoNodes = baseHalf.nodes.filter((n) => n.lat !== undefined && n.lng !== undefined);
+      const hasGeo = Boolean(effectiveAnchor?.enabled) || geoNodes.length >= 2;
+      const desiredCalloutScale =
+        baseHalf.calloutScale ?? (baseHalf.nodes.length >= 16 ? 0.8 : 0.9);
+
+      if (hasGeo) {
+        const allGeoPts: LatLngPoint[] = [
+          ...geoNodes.map((n) => ({ lat: n.lat!, lng: n.lng! })),
+          ...(baseHalf.roads || []).flatMap((r) =>
+            r.points
+              .filter((p) => p.lat !== undefined && p.lng !== undefined)
+              .map((p) => ({ lat: p.lat!, lng: p.lng! }))
+          ),
+        ];
+
+        const fallbackPts =
+          allGeoPts.length >= 2
+            ? allGeoPts
+            : effectiveAnchor
+              ? baseHalf.nodes.map((n) =>
+                  svgToLatLng(n.x, n.y, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch)
+                )
+              : [];
+
+        if (fallbackPts.length >= 2) {
+          const minLat = Math.min(...fallbackPts.map((p) => p.lat));
+          const maxLat = Math.max(...fallbackPts.map((p) => p.lat));
+          const minLng = Math.min(...fallbackPts.map((p) => p.lng));
+          const maxLng = Math.max(...fallbackPts.map((p) => p.lng));
+          const centerLat = (minLat + maxLat) / 2;
+          const centerLng = (minLng + maxLng) / 2;
+
+          const pMin = latLngToWorldPixel(maxLat, minLng, 0);
+          const pMax = latLngToWorldPixel(minLat, maxLng, 0);
+          const spanX0 = Math.max(1e-6, Math.abs(pMax.x - pMin.x));
+          const spanY0 = Math.max(1e-6, Math.abs(pMax.y - pMin.y));
+          const targetBoxW = Math.max(240, canvasBoxSize.w * 0.72);
+          const targetBoxH = Math.max(200, canvasBoxSize.h * 0.68);
+          const zoomX = Math.log2(targetBoxW / spanX0);
+          const zoomY = Math.log2(targetBoxH / spanY0);
+          const rawZoom = Math.min(zoomX, zoomY);
+          const optimalZoom = Number(Math.max(13, Math.min(19, Math.round(rawZoom * 4) / 4)).toFixed(2));
+
+          const halfAnchor: AsbuiltMapGeoAnchor = {
+            enabled: true,
+            showMap: activeSheet.mapAnchor?.showMap ?? true,
+            centerLat,
+            centerLng,
+            zoom: optimalZoom,
+            mapTypeId: activeSheet.mapAnchor?.mapTypeId || 'satellite',
+            mapOpacity: activeSheet.mapAnchor?.mapOpacity ?? 0.85,
+          };
+
+          // Ensure every node carries lat/lng before reprojecting
+          const geoReadyNodes = baseHalf.nodes.map((n) => {
+            if (n.lat !== undefined && n.lng !== undefined) return n;
+            if (!effectiveAnchor) return n;
+            const g = svgToLatLng(n.x, n.y, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch);
+            return {
+              ...n,
+              lat: Number(g.lat.toFixed(6)),
+              lng: Number(g.lng.toFixed(6)),
+            };
+          });
+
+          const reprojected = reprojectSheetFromAnchor(
+            { ...baseHalf, mapAnchor: halfAnchor, nodes: geoReadyNodes },
+            halfAnchor,
+            canvasBoxSize.w,
+            canvasBoxSize.h
+          );
+
+          const tieProjected =
+            reprojected.nodes.find((n) => n.id === tieNode.id) || reprojected.nodes[0];
+          const spreadNodes = spreadOverlappingBalloons(
+            reprojected.nodes,
+            reprojected.defaultCalloutStyle || 'balon',
+            defaultBalloonSide,
+            desiredCalloutScale,
+            cw,
+            ch
+          );
+          const matchAnn: AsbuiltAnnotation = {
+            id: `A-SPLIT-${Date.now().toString().slice(-4)}-${Math.floor(Math.random() * 90 + 10)}`,
+            x: Math.max(30, Math.min(cw - 190, tieProjected.x - 65)),
+            y:
+              tieProjected.y > ch - 95
+                ? Math.max(40, tieProjected.y - 54)
+                : Math.min(ch - 48, tieProjected.y + 56),
+            text: `${matchLabelText} (${tieProjected.code || ''}${tieProjected.poleIndex ? ' #' + tieProjected.poleIndex : ''})`.trim(),
+            fontSize: 10.5,
+            color: '#B91C1C',
+            bold: true,
+          };
+
+          return {
+            ...reprojected,
+            drawingScale: 'Auto',
+            calloutScale: desiredCalloutScale,
+            nodes: spreadNodes,
+            annotations: [...reprojected.annotations, matchAnn],
+          };
+        }
+      }
+
+      // Pure SVG coordinate fit & zoom when not geo-anchored
+      const xs = [
+        ...baseHalf.nodes.map((n) => n.x),
+        ...(baseHalf.roads || []).flatMap((r) => r.points.map((p) => p.x)),
+      ];
+      const ys = [
+        ...baseHalf.nodes.map((n) => n.y),
+        ...(baseHalf.roads || []).flatMap((r) => r.points.map((p) => p.y)),
+      ];
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const spanW = Math.max(40, maxX - minX);
+      const spanH = Math.max(40, maxY - minY);
+      const scale = Math.min(2.3, (cw - 170) / spanW, (ch - 170) / spanH);
+      const cx0 = (minX + maxX) / 2;
+      const cy0 = (minY + maxY) / 2;
+      const tx = (px: number) => Math.round(cw / 2 + (px - cx0) * scale);
+      const ty = (py: number) => Math.round(ch / 2 + (py - cy0) * scale);
+
+      const scaledNodes = baseHalf.nodes.map((n) => ({
+        ...n,
+        x: tx(n.x),
+        y: ty(n.y),
+      }));
+      const scaledNodeMap = new Map(scaledNodes.map((n) => [n.id, n]));
+      const scaledLines = baseHalf.lines.map((l) => {
+        const fn = l.fromNodeId ? scaledNodeMap.get(l.fromNodeId) : undefined;
+        const tn = l.toNodeId ? scaledNodeMap.get(l.toNodeId) : undefined;
+        return {
+          ...l,
+          x1: fn ? fn.x : tx(l.x1),
+          y1: fn ? fn.y : ty(l.y1),
+          x2: tn ? tn.x : tx(l.x2),
+          y2: tn ? tn.y : ty(l.y2),
+        };
+      });
+      const scaledStays = baseHalf.stays.map((st) => {
+        const host = st.nodeId ? scaledNodeMap.get(st.nodeId) : undefined;
+        return {
+          ...st,
+          x: host ? host.x : tx(st.x),
+          y: host ? host.y : ty(st.y),
+        };
+      });
+      const scaledRoads = (baseHalf.roads || []).map((r) => ({
+        ...r,
+        points: r.points.map((p) => ({ ...p, x: tx(p.x), y: ty(p.y) })),
+      }));
+      const scaledAnns = baseHalf.annotations.map((a) => ({
+        ...a,
+        x: Math.max(20, Math.min(cw - 160, tx(a.x))),
+        y: Math.max(25, Math.min(ch - 30, ty(a.y))),
+      }));
+
+      const tieScaled = scaledNodes.find((n) => n.id === tieNode.id) || scaledNodes[0];
+      const spreadNodes = spreadOverlappingBalloons(
+        scaledNodes,
+        baseHalf.defaultCalloutStyle || 'kotak',
+        defaultBalloonSide,
+        desiredCalloutScale,
+        cw,
+        ch
+      );
+      const matchAnn: AsbuiltAnnotation = {
+        id: `A-SPLIT-${Date.now().toString().slice(-4)}-${Math.floor(Math.random() * 90 + 10)}`,
+        x: Math.max(30, Math.min(cw - 190, tieScaled.x - 65)),
+        y:
+          tieScaled.y > ch - 95
+            ? Math.max(40, tieScaled.y - 54)
+            : Math.min(ch - 48, tieScaled.y + 56),
+        text: `${matchLabelText} (${tieScaled.code || ''}${tieScaled.poleIndex ? ' #' + tieScaled.poleIndex : ''})`.trim(),
+        fontSize: 10.5,
+        color: '#B91C1C',
+        bold: true,
+      };
+
+      return {
+        ...baseHalf,
+        drawingScale: baseHalf.drawingScale || 'Auto',
+        calloutScale: desiredCalloutScale,
+        nodes: spreadNodes,
+        lines: scaledLines,
+        stays: scaledStays,
+        roads: scaledRoads,
+        annotations: [...scaledAnns, matchAnn],
+      };
+    };
+
+    const baseSheetTitle = stripPartSuffix(activeSheet.sheetTitle || 'As-Built Drawing');
+    const baseDrawTitle = stripPartSuffix(activeSheet.drawingTitle || 'AS-BUILT DRAWING');
+    const todayStr = new Date().toISOString().split('T')[0];
+    const part2Id = `ABD-${Date.now() + 1}`;
+
+    const part1Raw: AsbuiltDrawingSheet = {
+      ...activeSheet,
+      sheetTitle: `${baseSheetTitle} (Bagian 1/2)`,
+      drawingTitle: `${baseDrawTitle} - BAGIAN 1`,
+      nodes: part1RawNodes,
+      lines: part1Lines,
+      stays: part1Stays,
+      roads: part1Roads,
+      annotations: part1Anns,
+    };
+    const part2Raw: AsbuiltDrawingSheet = {
+      ...activeSheet,
+      id: part2Id,
+      sheetTitle: `${baseSheetTitle} (Bagian 2/2)`,
+      drawingTitle: `${baseDrawTitle} - BAGIAN 2`,
+      nodes: part2RawNodes,
+      lines: part2Lines,
+      stays: part2Stays,
+      roads: part2Roads,
+      annotations: part2Anns,
+      updatedAt: todayStr,
+    };
+
+    const fittedPart1 = fitHalfViewport(part1Raw, 'SAMBUNGAN KE BAGIAN 2');
+    const fittedPart2 = fitHalfViewport(part2Raw, 'LANJUTAN DARI BAGIAN 1');
+
+    commitSheet(fittedPart1);
+    onUpsertDrawing(fittedPart2);
+    setSelectedEntity(null);
+    if (fittedPart1.mapAnchor?.enabled) {
+      setLiveCamera({
+        centerLat: fittedPart1.mapAnchor.centerLat,
+        centerLng: fittedPart1.mapAnchor.centerLng,
+        zoom: fittedPart1.mapAnchor.zoom,
+      });
+    }
+    flashNotice(
+      `Gambar berhasil dibagi 2: Bagian 1/2 (${fittedPart1.nodes.length} titik) & Bagian 2/2 (${fittedPart2.nodes.length} titik). Pilih sheet di dropdown atas untuk berpindah bagian.`
+    );
+  };
+
   const getSmartStayAngle = (node: AsbuiltNode, existingStaysOnNode: AsbuiltStay[]): number => {
     const effectiveStyle: AsbuiltCalloutStyle =
       node.calloutStyle || activeSheet?.defaultCalloutStyle || 'kotak';
@@ -3377,11 +4184,12 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           : Boolean(node.code || node.poleIndex || node.poleTotal || node.balloonBottomText);
         if (hasCalloutContent) {
           const effectiveStyle = node.calloutStyle || targetSheet.defaultCalloutStyle || 'kotak';
+          const cScale = Math.max(0.55, Math.min(1.2, targetSheet.calloutScale || 1));
           const boxCx = mapX(node.x + (node.calloutDx ?? (effectiveStyle === 'balon' ? 0 : 28)));
           const boxCy = mapY(node.y + (node.calloutDy ?? (effectiveStyle === 'balon' ? -35 : 0)));
 
           if (effectiveStyle === 'balon') {
-            const br = 4.0;
+            const br = 4.0 * cScale;
             const bRgb = hexToRgb(node.balloonColor || '#B91C1C');
             // Subtle leader line
             doc.setDrawColor(bRgb[0], bRgb[1], bRgb[2]);
@@ -3391,53 +4199,63 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             // Balloon Circle
             doc.setFillColor(255, 255, 255);
             doc.setDrawColor(bRgb[0], bRgb[1], bRgb[2]);
-            doc.setLineWidth(0.32);
+            doc.setLineWidth(0.32 * cScale);
             doc.circle(boxCx, boxCy, br, 'FD');
 
             // Horizontal middle divider & Top vertical divider
-            doc.setLineWidth(0.25);
+            doc.setLineWidth(0.25 * cScale);
             doc.line(boxCx - br, boxCy, boxCx + br, boxCy);
             doc.line(boxCx, boxCy - br, boxCx, boxCy);
 
             doc.setFont('helvetica', 'bold');
-            doc.setFontSize(5.4);
+            doc.setFontSize(Math.max(3.6, 5.4 * cScale));
             doc.setTextColor(15, 23, 42);
             const leftVal = (node.poleIndex || node.code || '').slice(0, 4);
             const rightVal = (node.poleTotal || '12').slice(0, 4);
-            doc.text(leftVal, boxCx - br * 0.45, boxCy - 0.9, { align: 'center' });
+            doc.text(leftVal, boxCx - br * 0.45, boxCy - 0.9 * cScale, { align: 'center' });
             doc.setFont('helvetica', 'normal');
-            doc.text(rightVal, boxCx + br * 0.45, boxCy - 0.9, { align: 'center' });
+            doc.text(rightVal, boxCx + br * 0.45, boxCy - 0.9 * cScale, { align: 'center' });
 
             if (node.balloonBottomText) {
-              doc.setFontSize(4.4);
-              doc.text(node.balloonBottomText.slice(0, 8), boxCx, boxCy + 2.4, { align: 'center' });
+              doc.setFontSize(Math.max(3.2, 4.4 * cScale));
+              doc.text(node.balloonBottomText.slice(0, 8), boxCx, boxCy + 2.4 * cScale, {
+                align: 'center',
+              });
             }
           } else {
             const hasParts = Boolean(node.poleIndex || node.poleTotal);
-            const pillW = hasParts ? 11.4 : 6.6;
-            const pillH = 4.0;
+            const pillW = (hasParts ? 11.4 : 6.6) * cScale;
+            const pillH = 4.0 * cScale;
             const rx = boxCx - pillW / 2;
             const ry = boxCy - pillH / 2;
 
             doc.setFillColor(255, 255, 255);
             doc.setDrawColor(0, 0, 0);
             doc.setLineWidth(0.22);
-            doc.roundedRect(rx, ry, pillW, pillH, 1.3, 1.3, 'FD');
+            doc.roundedRect(rx, ry, pillW, pillH, 1.3 * cScale, 1.3 * cScale, 'FD');
 
             doc.setFont('helvetica', 'normal');
-            doc.setFontSize(5.2);
+            doc.setFontSize(Math.max(3.5, 5.2 * cScale));
             doc.setTextColor(0, 0, 0);
 
             if (hasParts) {
-              const c1 = rx + 5.2;
-              const c2 = rx + 8.1;
+              const c1 = rx + 5.2 * cScale;
+              const c2 = rx + 8.1 * cScale;
               doc.line(c1, ry, c1, ry + pillH);
               doc.line(c2, ry, c2, ry + pillH);
-              doc.text((node.code || '').slice(0, 6), rx + 2.6, boxCy + 0.7, { align: 'center' });
-              doc.text((node.poleIndex || '').slice(0, 3), rx + 6.65, boxCy + 0.7, { align: 'center' });
-              doc.text((node.poleTotal || '').slice(0, 3), rx + 9.75, boxCy + 0.7, { align: 'center' });
+              doc.text((node.code || '').slice(0, 6), rx + 2.6 * cScale, boxCy + 0.7 * cScale, {
+                align: 'center',
+              });
+              doc.text((node.poleIndex || '').slice(0, 3), rx + 6.65 * cScale, boxCy + 0.7 * cScale, {
+                align: 'center',
+              });
+              doc.text((node.poleTotal || '').slice(0, 3), rx + 9.75 * cScale, boxCy + 0.7 * cScale, {
+                align: 'center',
+              });
             } else {
-              doc.text((node.code || '').slice(0, 8), boxCx, boxCy + 0.7, { align: 'center' });
+              doc.text((node.code || '').slice(0, 8), boxCx, boxCy + 0.7 * cScale, {
+                align: 'center',
+              });
             }
           }
         }
@@ -3521,61 +4339,100 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         });
       }
 
+      // 5b. Graphic Scale Bar in Bottom-Left of PDF Drawing Canvas
+      const pdfScaleInfo = computeSheetScaleInfo(
+        targetSheet,
+        targetSheet.mapAnchor?.enabled ? targetSheet.mapAnchor : null,
+        canvasBoxSize
+      );
+      const sbX = m + 5;
+      const sbY = m + frameH - 8.5;
+      const sbW = Math.max(14, Math.min(44, mapLen(pdfScaleInfo.barSvgPx)));
+      const sbSegW = sbW / 4;
+
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.2);
+      doc.roundedRect(sbX - 2, sbY - 5.2, Math.max(25, sbW + 8), 9.6, 0.8, 0.8, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(5.6);
+      doc.setTextColor(15, 23, 42);
+      doc.text(`SKALA ${pdfScaleInfo.label}`, sbX, sbY - 2.1);
+
+      for (let sIdx = 0; sIdx < 4; sIdx++) {
+        if (sIdx % 2 === 0) doc.setFillColor(15, 23, 42);
+        else doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(15, 23, 42);
+        doc.setLineWidth(0.2);
+        doc.rect(sbX + sIdx * sbSegW, sbY - 1.0, sbSegW, 1.8, 'FD');
+      }
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(4.6);
+      doc.setTextColor(51, 65, 85);
+      doc.text('0', sbX, sbY + 3.1, { align: 'center' });
+      doc.text(`${Math.round(pdfScaleInfo.barMeters / 2)}m`, sbX + sbW / 2, sbY + 3.1, {
+        align: 'center',
+      });
+      doc.text(`${pdfScaleInfo.barMeters} m`, sbX + sbW, sbY + 3.1, { align: 'center' });
+
       // 6. Right Side Etiket / Title Block
       let ey = m;
       doc.setDrawColor(0, 0, 0);
       doc.setLineWidth(0.32);
 
-      // Company Header Box (34mm tall)
-      const compBoxH = 34;
+      // Company Header Box (33mm tall)
+      const compBoxH = 33;
       doc.rect(etiketX, ey, etiketW, compBoxH, 'S');
       if (targetSheet.showLogo !== false) {
         const logoDataUrl = await loadImageDataUrl(companyLogoPng);
         if (logoDataUrl) {
-          doc.addImage(logoDataUrl, 'PNG', etiketX + (etiketW - 22) / 2, ey + 2.5, 22, 16);
+          doc.addImage(logoDataUrl, 'PNG', etiketX + (etiketW - 22) / 2, ey + 2.2, 22, 15.5);
         }
       }
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.5);
       doc.setTextColor(0, 0, 0);
-      doc.text(targetSheet.companyName || 'PT. SAPTA MANUNGGAL KARYA', etiketX + etiketW / 2, ey + 24.5, {
+      doc.text(targetSheet.companyName || 'PT. SAPTA MANUNGGAL KARYA', etiketX + etiketW / 2, ey + 23.8, {
         align: 'center',
         maxWidth: etiketW - 4,
       });
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.2);
-      doc.text(targetSheet.companyAddress || '', etiketX + etiketW / 2, ey + 28.5, {
+      doc.text(targetSheet.companyAddress || '', etiketX + etiketW / 2, ey + 27.6, {
         align: 'center',
         maxWidth: etiketW - 4,
       });
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.2);
-      doc.text(targetSheet.companyCity || '', etiketX + etiketW / 2, ey + 32.2, {
+      doc.text(targetSheet.companyCity || '', etiketX + etiketW / 2, ey + 31.2, {
         align: 'center',
       });
       ey += compBoxH;
 
-      // Etiket Rows (JUDUL GAMBAR, LOKASI, DIGAMBAR OLEH, DIPERIKSA OLEH, DISETUJUI OLEH, TANGGAL)
+      // Etiket Rows (JUDUL GAMBAR, LOKASI, DIGAMBAR OLEH, DIPERIKSA OLEH, DISETUJUI OLEH, TANGGAL, SKALA)
       const fields: Array<{ label: string; value: string; h: number }> = [
-        { label: 'JUDUL GAMBAR', value: targetSheet.drawingTitle || '', h: 16 },
-        { label: 'LOKASI', value: targetSheet.locationName || '', h: 16 },
-        { label: 'DIGAMBAR OLEH', value: targetSheet.drawnBy || '', h: 16 },
-        { label: 'DIPERIKSA OLEH', value: targetSheet.checkedBy || '', h: 16 },
-        { label: 'DISETUJUI OLEH', value: targetSheet.approvedBy || '', h: 16 },
-        { label: 'TANGGAL', value: targetSheet.drawingDate || '', h: 12 },
+        { label: 'JUDUL GAMBAR', value: targetSheet.drawingTitle || '', h: 14.5 },
+        { label: 'LOKASI', value: targetSheet.locationName || '', h: 14.5 },
+        { label: 'DIGAMBAR OLEH', value: targetSheet.drawnBy || '', h: 14.5 },
+        { label: 'DIPERIKSA OLEH', value: targetSheet.checkedBy || '', h: 14.5 },
+        { label: 'DISETUJUI OLEH', value: targetSheet.approvedBy || '', h: 14.5 },
+        { label: 'TANGGAL', value: targetSheet.drawingDate || '', h: 10.5 },
+        { label: 'SKALA', value: pdfScaleInfo.label, h: 9.5 },
       ];
 
       for (const f of fields) {
         doc.rect(etiketX, ey, etiketW, f.h, 'S');
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(5.5);
+        doc.setFontSize(5.4);
         doc.setTextColor(40, 40, 40);
-        doc.text(f.label, etiketX + 1.5, ey + 3.2);
+        doc.text(f.label, etiketX + 1.5, ey + 3.0);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7);
+        doc.setFontSize(6.8);
         doc.setTextColor(0, 0, 0);
         if (f.value) {
-          doc.text(f.value, etiketX + etiketW / 2, ey + f.h - 3.2, {
+          doc.text(f.value, etiketX + etiketW / 2, ey + f.h - 2.6, {
             align: 'center',
             maxWidth: etiketW - 4,
           });
@@ -4653,6 +5510,42 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   const sheetView = displaySheet || activeSheet;
   const isMapConnected = Boolean(activeSheet?.mapAnchor?.enabled);
   const isMapVisible = Boolean(activeSheet?.mapAnchor?.enabled && activeSheet?.mapAnchor?.showMap);
+  const activeCalloutScale = activeSheet?.calloutScale || 1;
+
+  const scaleInfo = useMemo(() => {
+    if (!sheetView) return null;
+    return computeSheetScaleInfo(sheetView, effectiveAnchor, canvasBoxSize);
+  }, [sheetView, effectiveAnchor, canvasBoxSize]);
+
+  const crowdedMetrics = useMemo(() => {
+    if (!sheetView || sheetView.nodes.length < 4) {
+      return { overlappingBalloons: 0, tightPoles: 0, needsAttention: false };
+    }
+    const s = sheetView.calloutScale || 1;
+    const defStyle = sheetView.defaultCalloutStyle || 'kotak';
+    const positions = sheetView.nodes.map((n) => ({
+      n,
+      pos: getEffectiveCalloutPos(n, defStyle),
+    }));
+    let overlappingBalloons = 0;
+    let tightPoles = 0;
+    const reqDist = 33 * s;
+    for (let i = 0; i < positions.length; i++) {
+      for (let j = i + 1; j < positions.length; j++) {
+        const a = positions[i];
+        const b = positions[j];
+        if (Math.hypot(a.pos.cx - b.pos.cx, a.pos.cy - b.pos.cy) < reqDist) {
+          overlappingBalloons++;
+        }
+        if (Math.hypot(a.n.x - b.n.x, a.n.y - b.n.y) < 28) {
+          tightPoles++;
+        }
+      }
+    }
+    const needsAttention =
+      overlappingBalloons >= 2 || (sheetView.nodes.length >= 20 && tightPoles >= 3) || sheetView.nodes.length >= 28;
+    return { overlappingBalloons, tightPoles, needsAttention };
+  }, [sheetView]);
 
   const stencilGroups: Array<{
     title: string;
@@ -4982,6 +5875,40 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
               </div>
 
               <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <span className="px-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                  Uk:
+                </span>
+                {[
+                  { val: 1, label: '100%' },
+                  { val: 0.8, label: '80%' },
+                  { val: 0.65, label: '65%' },
+                ].map((opt) => (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    onClick={() => handleSetCalloutScale(opt.val)}
+                    title={`Atur ukuran balon/label menjadi ${opt.label}`}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                      Math.abs(activeCalloutScale - opt.val) < 0.05
+                        ? 'bg-white dark:bg-slate-900 shadow-xs text-slate-900 dark:text-white'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => handleSpreadBalloons()}
+                  disabled={activeSheet.nodes.length < 2}
+                  title="Sebarkan otomatis balon/label yang saling bertumpuk"
+                  className="ml-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-600 hover:bg-sky-700 text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                >
+                  Rapikan Balon
+                </button>
+              </div>
+
+              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                 <span className="px-1.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
                   Status:
                 </span>
@@ -5076,6 +6003,29 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 <Ruler className="w-3 h-3 text-emerald-600" />
                 <span>Jarak (m)</span>
               </button>
+              <button
+                type="button"
+                onClick={handleSplitSheetIntoTwoParts}
+                disabled={activeSheet.nodes.length < 4}
+                className="px-2 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-[10px] font-bold text-amber-800 dark:text-amber-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-45"
+                title="Bagi gambar jalur panjang menjadi 2 lembar (Bagian 1 & Bagian 2) dengan zoom dan balon rapi"
+              >
+                <Scissors className="w-3 h-3" />
+                <span>Bagi 2 Bagian</span>
+              </button>
+              {scaleInfo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowInspectorPane(true);
+                    setInspectorTab('etiket');
+                  }}
+                  title="Klik untuk ubah Skala Gambar pada Etiket"
+                  className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[10px] font-mono font-bold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
+                >
+                  Skala {scaleInfo.label}
+                </button>
+              )}
             </div>
 
             {/* Group 4: Visio Panels & History (Right aligned) */}
@@ -5886,6 +6836,38 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           </>
                         )
                       )}
+                    </div>
+                  </div>
+                )}
+
+                {crowdedMetrics.needsAttention && (
+                  <div className="px-3 py-1.5 bg-amber-50/95 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1.5 text-amber-900 dark:text-amber-200 font-semibold">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>
+                        Jalur panjang / balon berdekatan ({sheetView?.nodes.length || 0} titik
+                        {crowdedMetrics.overlappingBalloons > 0
+                          ? `, ${crowdedMetrics.overlappingBalloons} pasang balon bertumpuk`
+                          : ''}
+                        ). Rapikan balon atau bagi menjadi 2 bagian agar skala lebih lega.
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleSpreadBalloons(activeCalloutScale > 0.8 ? 0.75 : activeCalloutScale)}
+                        className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-100 font-bold cursor-pointer"
+                      >
+                        Rapikan &amp; Kecilkan Balon
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSplitSheetIntoTwoParts}
+                        className="px-2.5 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Scissors className="w-3 h-3" />
+                        <span>Bagi Menjadi 2 Bagian</span>
+                      </button>
                     </div>
                   </div>
                 )}
@@ -7333,7 +8315,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                       {/* PLN Callout Box / Circular Balon Tiang (Draggable) */}
                       {showExternalCallout && (
                         <>
-                          {calloutDist > 18 && (
+                          {calloutDist > 17 * activeCalloutScale + 1 && (
                             <line
                               x1={node.x}
                               y1={node.y}
@@ -7346,7 +8328,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           )}
                           {effectiveStyle === 'balon' ? (
                             <g
-                              transform={`translate(${boxCx}, ${boxCy})`}
+                              transform={`translate(${boxCx}, ${boxCy}) scale(${activeCalloutScale})`}
                               onPointerDown={(e) => {
                                 if (toolMode !== 'select') return;
                                 e.stopPropagation();
@@ -7424,7 +8406,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                             </g>
                           ) : (
                             <g
-                              transform={`translate(${boxCx - pillW / 2}, ${boxCy - pillH / 2})`}
+                              transform={`translate(${boxCx}, ${boxCy}) scale(${activeCalloutScale}) translate(${-pillW / 2}, ${-pillH / 2})`}
                               onPointerDown={(e) => {
                                 if (toolMode !== 'select') return;
                                 e.stopPropagation();
@@ -7724,6 +8706,78 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                     </g>
                   );
                 })}
+
+                {/* 5. CAD Graphic Scale Bar in Bottom-Left */}
+                {scaleInfo && (
+                  <g
+                    transform={`translate(20, ${activeSheet.canvasHeight - 40})`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowInspectorPane(true);
+                      setInspectorTab('etiket');
+                    }}
+                    className="cursor-pointer"
+                  >
+                    <rect
+                      x="-8"
+                      y="-16"
+                      width={Math.max(96, scaleInfo.barSvgPx + 26)}
+                      height="36"
+                      rx="4"
+                      fill="#FFFFFF"
+                      fillOpacity={isMapVisible ? '0.92' : '0.95'}
+                      stroke="#CBD5E1"
+                      strokeWidth="0.9"
+                    />
+                    <text
+                      x="0"
+                      y="-4"
+                      fontSize="9.5"
+                      fontWeight="700"
+                      fill="#0F172A"
+                    >
+                      SKALA {scaleInfo.label}
+                    </text>
+                    {[0, 1, 2, 3].map((segIdx) => {
+                      const segW = scaleInfo.barSvgPx / 4;
+                      return (
+                        <rect
+                          key={segIdx}
+                          x={segIdx * segW}
+                          y="1"
+                          width={segW}
+                          height="5.5"
+                          fill={segIdx % 2 === 0 ? '#0F172A' : '#FFFFFF'}
+                          stroke="#0F172A"
+                          strokeWidth="0.8"
+                        />
+                      );
+                    })}
+                    <text x="0" y="15.5" fontSize="8" fontWeight="600" textAnchor="middle" fill="#334155">
+                      0
+                    </text>
+                    <text
+                      x={scaleInfo.barSvgPx / 2}
+                      y="15.5"
+                      fontSize="8"
+                      fontWeight="600"
+                      textAnchor="middle"
+                      fill="#334155"
+                    >
+                      {Math.round(scaleInfo.barMeters / 2)}m
+                    </text>
+                    <text
+                      x={scaleInfo.barSvgPx}
+                      y="15.5"
+                      fontSize="8"
+                      fontWeight="700"
+                      textAnchor="middle"
+                      fill="#0F172A"
+                    >
+                      {scaleInfo.barMeters} m
+                    </text>
+                  </g>
+                )}
               </svg>
             </div>
 
@@ -7760,11 +8814,12 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 { label: 'DIPERIKSA OLEH', value: activeSheet.checkedBy },
                 { label: 'DISETUJUI OLEH', value: activeSheet.approvedBy },
                 { label: 'TANGGAL', value: activeSheet.drawingDate },
+                { label: 'SKALA', value: scaleInfo?.label || '1 : 1000' },
               ].map((field) => (
                 <div
                   key={field.label}
                   onClick={() => setInspectorTab('etiket')}
-                  className="border-b-[1.5px] border-black px-2 py-1.5 min-h-[44px] flex flex-col justify-between cursor-pointer hover:bg-slate-50 transition-colors"
+                  className="border-b-[1.5px] border-black px-2 py-1 min-h-[38px] flex flex-col justify-between cursor-pointer hover:bg-slate-50 transition-colors"
                   title={`Klik untuk edit ${field.label}`}
                 >
                   <span className="text-[8px] font-semibold text-slate-700">{field.label}</span>
@@ -9240,6 +10295,77 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                               }
                               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                             />
+                          </div>
+                        </div>
+
+                        <div className="pt-1 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                SKALA GAMBAR
+                              </label>
+                              {scaleInfo && (
+                                <span className="text-[10px] font-mono font-bold text-sky-600 dark:text-sky-400">
+                                  Aktif: {scaleInfo.label}
+                                </span>
+                              )}
+                            </div>
+                            <input
+                              type="text"
+                              value={activeSheet.drawingScale || 'Auto'}
+                              onChange={(e) =>
+                                commitSheet({ ...activeSheet, drawingScale: e.target.value }, false)
+                              }
+                              placeholder="Auto atau 1 : 1000"
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono font-semibold text-xs"
+                            />
+                            <div className="flex flex-wrap gap-1 mt-1.5">
+                              {['Auto', '1 : 500', '1 : 1000', '1 : 2000', '1 : 5000', 'NTS'].map(
+                                (preset) => (
+                                  <button
+                                    key={preset}
+                                    type="button"
+                                    onClick={() =>
+                                      commitSheet({ ...activeSheet, drawingScale: preset })
+                                    }
+                                    className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${
+                                      (activeSheet.drawingScale || 'Auto') === preset
+                                        ? 'bg-sky-600 border-sky-600 text-white'
+                                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {preset}
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                              Ukuran Balon / Label Tiang
+                            </label>
+                            <div className="grid grid-cols-4 gap-1">
+                              {[
+                                { v: 1, l: '100%' },
+                                { v: 0.85, l: '85%' },
+                                { v: 0.75, l: '75%' },
+                                { v: 0.65, l: '65%' },
+                              ].map((opt) => (
+                                <button
+                                  key={opt.v}
+                                  type="button"
+                                  onClick={() => handleSetCalloutScale(opt.v)}
+                                  className={`px-2 py-1 rounded border text-[10px] font-bold cursor-pointer ${
+                                    Math.abs(activeCalloutScale - opt.v) < 0.05
+                                      ? 'bg-sky-600 border-sky-600 text-white'
+                                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                                  }`}
+                                >
+                                  {opt.l}
+                                </button>
+                              ))}
+                            </div>
                           </div>
                         </div>
                       </div>

@@ -674,6 +674,8 @@ export interface AsbuiltDrawingSheet {
   drawingDate: string;
   northAngle: number;
   northLabel?: string;
+  drawingScale?: string;
+  calloutScale?: number;
   canvasWidth: number;
   canvasHeight: number;
   defaultCalloutStyle?: AsbuiltCalloutStyle;
