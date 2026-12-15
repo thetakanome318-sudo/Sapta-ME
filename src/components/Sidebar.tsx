@@ -36,7 +36,8 @@ import {
   PenTool,
   ClipboardList,
   BarChart3,
-  FolderOpen
+  FolderOpen,
+  CreditCard
 } from 'lucide-react';
 import { UserAccount } from '../types';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -108,6 +109,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ]
     },
     { id: 'mandor', label: 'Database Mandor & Man Power', icon: Users },
+    { id: 'pembayaran-mandor', label: 'Pembayaran Mandor', icon: CreditCard },
     { 
       id: 'bop', 
       label: 'BOP (Biaya Operasional)', 
@@ -210,6 +212,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id === 'operasional-pm' ||
       id === 'operasional-pm-input' ||
       id === 'operasional-pm-laporan' ||
+      id === 'pembayaran-mandor' ||
       id === 'perhitungan-manual' ||
       id === 'alokasi-material' ||
       id === 'monitoring-alat' ||

@@ -1,4 +1,4 @@
-import { Worker, Project, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, WageAdvance, LogisticsLaborCost, ManpowerRecord, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet, WorkPreparationItem, SCurveProject } from '../types';
+import { Worker, Project, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, WageAdvance, LogisticsLaborCost, ManpowerRecord, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet, WorkPreparationItem, SCurveProject, MandorPaymentSheet } from '../types';
 
 export const INITIAL_SPBJ_CONTRACTS: SpbjContract[] = [
   {
@@ -2222,7 +2222,59 @@ export const INITIAL_WORK_REALIZATION_SHEETS: import('../types').WorkRealization
   },
 ];
 
-
-
-
-
+export const INITIAL_MANDOR_PAYMENTS: MandorPaymentSheet[] = [
+  {
+    id: 'MPAY-KEYPOINT-TUAL-01',
+    headerTitle: 'HARGA SATUAN',
+    clauseText: '1. Harga BORONGAN yang disepakati kedua belah pihak untuk :',
+    jobDescription:
+      'Pekerjaan Rehabilitasi Keypoint Tersebar UP3 Tual, Lokasi: PT.PLN (Persero) UP3 Tual - ULP TUAL KOTA.',
+    mandorName: 'Tim Mandor UP3 Tual',
+    mandorPhone: '',
+    spbjNumber: 'UP3 Tual - ULP TUAL KOTA',
+    paymentStatus: 'Disepakati',
+    panjarAmount: 0,
+    paymentDate: '2026-12-14',
+    sections: [
+      {
+        id: 'SEC-PEMASANGAN',
+        title: 'PEMASANGAN',
+        items: [
+          { id: 'MPI-01', description: 'Pemasangan isolator tumpu', volume: 1, unit: 'bh', unitPrice: 21905 },
+          { id: 'MPI-02', description: 'Pemasangan isolator tarik', volume: 6, unit: 'set', unitPrice: 50550 },
+          { id: 'MPI-03', description: 'Pemasangan Konstruksi TM-5', volume: 1, unit: 'set', unitPrice: 391065 },
+          {
+            id: 'MPI-04',
+            description: 'Pemasangan A3C-S 70 mm2',
+            volume: 15,
+            unit: 'mtr',
+            unitPrice: 2554,
+            customTotalPrice: 38303,
+          },
+          { id: 'MPI-05', description: 'Pemasangan Jooint Sleeve AL 70 mm2', volume: 6, unit: 'bh', unitPrice: 21905 },
+          { id: 'MPI-06', description: 'Pemasangan CCO AL 70 - 150 mm2', volume: 16, unit: 'bh', unitPrice: 21905 },
+          { id: 'MPI-07', description: 'Pemasangan L Arrester 20 kV 5 kA', volume: 6, unit: 'set', unitPrice: 131400 },
+          { id: 'MPI-08', description: 'Pemasangan PMCB', volume: 1, unit: 'set', unitPrice: 1678050 },
+          { id: 'MPI-09', description: 'Pengecatan', volume: 2, unit: 'btg', unitPrice: 80730 },
+        ],
+      },
+      {
+        id: 'SEC-PEMBONGKARAN',
+        title: 'PEMBONGKARAN',
+        items: [
+          { id: 'MPB-01', description: 'Pembongkaran isolator tumpu', volume: 1, unit: 'bh', unitPrice: 10550 },
+          { id: 'MPB-02', description: 'Pembongkaran isolator tarik', volume: 6, unit: 'set', unitPrice: 22920 },
+          { id: 'MPB-03', description: 'Pembongkaran Konstruksi TM-5', volume: 1, unit: 'set', unitPrice: 191475 },
+          { id: 'MPB-04', description: 'Pembongkaran A3C-S 70 mm2', volume: 15, unit: 'mtr', unitPrice: 1293 },
+          { id: 'MPB-05', description: 'Pembongkaran L Arrester 20 kV 5 kA', volume: 6, unit: 'set', unitPrice: 56345 },
+          { id: 'MPB-06', description: 'Pembongkaran Grounding Arrester Trafo', volume: 2, unit: 'set', unitPrice: 87250 },
+          { id: 'MPB-07', description: 'Pembongkaran Body Trafo', volume: 2, unit: 'set', unitPrice: 70915 },
+          { id: 'MPB-08', description: 'Pembongkaran Netral Trafo', volume: 2, unit: 'set', unitPrice: 59757 },
+        ],
+      },
+    ],
+    notes: 'Daftar harga borongan pemasangan dan pembongkaran Rehabilitasi Keypoint Tersebar UP3 Tual.',
+    updatedAt: '2026-12-14',
+    createdBy: 'Kayum Umarella',
+  },
+];

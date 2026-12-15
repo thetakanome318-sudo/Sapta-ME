@@ -46,6 +46,9 @@ interface OperationalPmViewProps {
   onUpdateItem: (item: OperationalPmItem) => void;
   onDeleteItem: (id: string) => void;
   onBulkDeleteItems?: (ids: string[]) => void;
+  titlePrefix?: string;
+  defaultCategory?: string;
+  isMandorPayment?: boolean;
 }
 
 const formatRupiah = (val: number) => {
@@ -332,6 +335,9 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
   onUpdateItem,
   onDeleteItem,
   onBulkDeleteItems,
+  titlePrefix,
+  defaultCategory = 'Operasional',
+  isMandorPayment = false,
 }) => {
   const userKey = currentUser?.id || 'guest';
   const reportsStorageKey = `sm_opm_reports_${userKey}_v1`;
@@ -426,7 +432,7 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
   const [txType, setTxType] = useState<'Debet' | 'Kredit'>('Kredit');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState<string>('50000');
-  const [pekerjaan, setPekerjaan] = useState('Operasional');
+  const [pekerjaan, setPekerjaan] = useState(defaultCategory);
   const [keterangan, setKeterangan] = useState('NOTA');
   const [spbjId, setSpbjId] = useState('');
   const [photoUrls, setPhotoUrls] = useState<string[]>([]);
@@ -1527,7 +1533,7 @@ export const OperationalPmView: React.FC<OperationalPmViewProps> = ({
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           <div className="space-y-1.5 flex-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span>Buku Kas Operasional PM</span>
+              <span>{titlePrefix || 'Buku Kas Operasional PM'}</span>
               <span aria-hidden="true">·</span>
               <span>
                 Akun <strong className="font-semibold text-slate-700 dark:text-slate-200">{currentUser?.name || 'User'}</strong> ({currentUser?.role || '-'})

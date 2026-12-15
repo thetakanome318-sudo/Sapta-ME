@@ -796,3 +796,37 @@ export interface WorkRealizationSheet {
   createdBy?: string;
 }
 
+export interface MandorPaymentItem {
+  id: string;
+  description: string;
+  volume: number;
+  unit: string;
+  unitPrice: number;
+  customTotalPrice?: number;
+}
+
+export interface MandorPaymentSection {
+  id: string;
+  title: string;
+  items: MandorPaymentItem[];
+}
+
+export interface MandorPaymentSheet {
+  id: string;
+  headerTitle: string;
+  clauseText: string;
+  jobDescription: string;
+  mandorId?: string;
+  mandorName: string;
+  mandorPhone?: string;
+  spbjId?: string;
+  spbjNumber?: string;
+  paymentStatus: 'Draft' | 'Disepakati' | 'Panjar Dibayar' | 'Lunas';
+  panjarAmount: number;
+  paymentDate?: string;
+  sections: MandorPaymentSection[];
+  notes?: string;
+  updatedAt: string;
+  createdBy?: string;
+}
+

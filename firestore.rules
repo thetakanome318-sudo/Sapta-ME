@@ -372,6 +372,33 @@ service cloud.firestore {
       allow delete: if isValidId(fileId);
     }
 
+    function isValidMandorPaymentSheet(data) {
+      return data.keys().hasAll(['id', 'headerTitle', 'clauseText', 'jobDescription', 'mandorName', 'paymentStatus', 'panjarAmount', 'sections', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'headerTitle', 'clauseText', 'jobDescription', 'mandorId', 'mandorName', 'mandorPhone', 'spbjId', 'spbjNumber', 'paymentStatus', 'panjarAmount', 'paymentDate', 'sections', 'notes', 'updatedAt', 'createdBy'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.headerTitle is string && data.headerTitle.size() >= 1 && data.headerTitle.size() <= 200
+        && data.clauseText is string && data.clauseText.size() <= 400
+        && data.jobDescription is string && data.jobDescription.size() >= 1 && data.jobDescription.size() <= 600
+        && (!('mandorId' in data) || (data.mandorId is string && data.mandorId.size() <= 128))
+        && data.mandorName is string && data.mandorName.size() <= 150
+        && (!('mandorPhone' in data) || (data.mandorPhone is string && data.mandorPhone.size() <= 64))
+        && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))
+        && (!('spbjNumber' in data) || (data.spbjNumber is string && data.spbjNumber.size() <= 128))
+        && data.paymentStatus in ['Draft', 'Disepakati', 'Panjar Dibayar', 'Lunas']
+        && data.panjarAmount is number && data.panjarAmount >= 0
+        && (!('paymentDate' in data) || (data.paymentDate is string && data.paymentDate.size() <= 32))
+        && data.sections is list && data.sections.size() <= 30 && (data.sections.size() == 0 || data.sections[0] is map)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 32
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128));
+    }
+
+    match /mandorPayments/{paymentId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(paymentId) && isValidMandorPaymentSheet(request.resource.data);
+      allow delete: if isValidId(paymentId);
+    }
+
     match /test/{docId} {
       allow read, write: if true;
     }

@@ -26,9 +26,10 @@ import {
   INITIAL_WORK_PREPARATIONS,
   INITIAL_SCURVE_PROJECTS,
   INITIAL_WORK_REALIZATION_SHEETS,
-  INITIAL_WAGE_ADVANCES
+  INITIAL_WAGE_ADVANCES,
+  INITIAL_MANDOR_PAYMENTS
 } from './data/mockData';
-import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet, WorkPreparationItem, SCurveProject, WorkRealizationSheet, MaterialFileRecord, WageAdvance, PlanItem } from './types';
+import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet, WorkPreparationItem, SCurveProject, WorkRealizationSheet, MaterialFileRecord, WageAdvance, PlanItem, MandorPaymentSheet } from './types';
 import { testFirestoreConnection } from './firebase';
 import {
   subscribeSpbjContracts,
@@ -92,6 +93,9 @@ import {
   subscribeMaterialFiles,
   upsertMaterialFile,
   deleteMaterialFile,
+  subscribeMandorPayments,
+  upsertMandorPayment,
+  deleteMandorPayment,
   subscribePlanItems
 } from './services/firestoreSync';
 
@@ -120,6 +124,7 @@ import { VehicleLeaseView } from './components/VehicleLeaseView';
 import { LogisticsLaborCostView } from './components/LogisticsLaborCostView';
 import { BopView } from './components/BopView';
 import { OperationalPmView } from './components/OperationalPmView';
+import { MandorPaymentView } from './components/MandorPaymentView';
 import { WarehouseView } from './components/WarehouseView';
 import { WarehouseAmbonView } from './components/WarehouseAmbonView';
 import { WarehouseTualView } from './components/WarehouseTualView';
@@ -351,6 +356,18 @@ export default function App() {
     }
     return [];
   });
+  const [mandorPayments, setMandorPayments] = useState<MandorPaymentSheet[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_mandor_payments_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return INITIAL_MANDOR_PAYMENTS;
+  });
   const [locationTags, setLocationTags] = useState<LocationTag[]>([]);
   const [selectedSummarySpbjId, setSelectedSummarySpbjId] = useState<string>('');
   const [selectedSCurveSpbjId, setSelectedSCurveSpbjId] = useState<string>('');
@@ -561,6 +578,17 @@ export default function App() {
       }
     });
 
+    const unsubMandorPayments = subscribeMandorPayments((data) => {
+      if (data) {
+        setMandorPayments(data);
+        try {
+          localStorage.setItem('sm_mandor_payments_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
+    });
+
     const unsubPlanItems = subscribePlanItems((data) => {
       if (data) setPlanItems(data);
     });
@@ -588,6 +616,7 @@ export default function App() {
       unsubSCurveProjects();
       unsubWorkRealizations();
       unsubMaterialFiles();
+      unsubMandorPayments();
       unsubPlanItems();
     };
   }, []);
@@ -620,6 +649,7 @@ export default function App() {
         activeTab === 'monitoring-tagging' ||
         activeTab === 'operasional-pm' ||
         activeTab === 'operasional-pm-laporan' ||
+        activeTab === 'pembayaran-mandor' ||
         activeTab === 'perhitungan-manual' ||
         activeTab === 'alokasi-material' ||
         activeTab === 'monitoring-alat' ||
@@ -1088,6 +1118,41 @@ export default function App() {
     });
     deleteWorkPreparation(id).catch((err) =>
       console.error('Delete WorkPreparation error:', err)
+    );
+  };
+
+  // Pembayaran Mandor (Harga Satuan Borongan) Actions (Cloud Synchronized)
+  const syncMandorPaymentsCache = (next: MandorPaymentSheet[]) => {
+    try {
+      localStorage.setItem('sm_mandor_payments_cache_v1', JSON.stringify(next));
+      localStorage.setItem('sm_mandor_payments_seeded_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleUpsertMandorPayment = (sheet: MandorPaymentSheet) => {
+    setMandorPayments((prev) => {
+      const exists = prev.some((p) => p.id === sheet.id);
+      const next = exists
+        ? prev.map((p) => (p.id === sheet.id ? sheet : p))
+        : [sheet, ...prev];
+      syncMandorPaymentsCache(next);
+      return next;
+    });
+    upsertMandorPayment(sheet).catch((err) =>
+      console.error('Upsert MandorPayment error:', err)
+    );
+  };
+
+  const handleDeleteMandorPayment = (id: string) => {
+    setMandorPayments((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      syncMandorPaymentsCache(next);
+      return next;
+    });
+    deleteMandorPayment(id).catch((err) =>
+      console.error('Delete MandorPayment error:', err)
     );
   };
 
@@ -2010,6 +2075,19 @@ export default function App() {
               onUpdateItem={handleUpdateOperationalPmItem}
               onDeleteItem={handleDeleteOperationalPmItem}
               onBulkDeleteItems={handleBulkDeleteOperationalPmItems}
+            />
+          )}
+
+          {activeTab === 'pembayaran-mandor' && (
+            <MandorPaymentView
+              payments={mandorPayments}
+              mandors={mandors}
+              spbjList={spbjContracts}
+              boqItems={boqItems}
+              wageAdvances={wageAdvances}
+              currentUser={currentUser}
+              onUpsertPayment={handleUpsertMandorPayment}
+              onDeletePayment={handleDeleteMandorPayment}
             />
           )}
 

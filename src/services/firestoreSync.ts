@@ -33,7 +33,8 @@ import {
   WorkPreparationItem,
   SCurveProject,
   WorkRealizationSheet,
-  MaterialFileRecord
+  MaterialFileRecord,
+  MandorPaymentSheet
 } from '../types';
 import { 
   INITIAL_SPBJ_CONTRACTS, 
@@ -53,7 +54,8 @@ import {
   INITIAL_ASBUILT_DRAWINGS,
   INITIAL_WORK_PREPARATIONS,
   INITIAL_SCURVE_PROJECTS,
-  INITIAL_WORK_REALIZATION_SHEETS
+  INITIAL_WORK_REALIZATION_SHEETS,
+  INITIAL_MANDOR_PAYMENTS
 } from '../data/mockData';
 
 // Helper to sanitize Firestore document data (remove undefined)
@@ -1613,7 +1615,120 @@ export async function deleteMaterialFile(id: string) {
   }
 }
 
+// 26. Pembayaran Mandor (Harga Satuan Borongan)
+const MANDOR_PAYMENT_SEEDED_KEY = 'sm_mandor_payments_seeded_v1';
 
+function sanitizeMandorPaymentSheet(sheet: MandorPaymentSheet): MandorPaymentSheet {
+  const allowedStatus: MandorPaymentSheet['paymentStatus'][] = [
+    'Draft',
+    'Disepakati',
+    'Panjar Dibayar',
+    'Lunas',
+  ];
+  const paymentStatus = allowedStatus.includes(sheet.paymentStatus)
+    ? sheet.paymentStatus
+    : 'Draft';
 
+  return {
+    id: (sheet.id || `MPAY-${Date.now()}`).slice(0, 128),
+    headerTitle: (sheet.headerTitle || 'HARGA SATUAN').slice(0, 200),
+    clauseText: (sheet.clauseText || '1. Harga BORONGAN yang disepakati kedua belah pihak untuk :').slice(0, 400),
+    jobDescription: (sheet.jobDescription || 'Pekerjaan Borongan Lapangan').slice(0, 600),
+    mandorId: sheet.mandorId ? sheet.mandorId.slice(0, 128) : undefined,
+    mandorName: (sheet.mandorName || '-').slice(0, 150),
+    mandorPhone: sheet.mandorPhone ? sheet.mandorPhone.slice(0, 64) : undefined,
+    spbjId: sheet.spbjId ? sheet.spbjId.slice(0, 128) : undefined,
+    spbjNumber: sheet.spbjNumber ? sheet.spbjNumber.slice(0, 128) : undefined,
+    paymentStatus,
+    panjarAmount: Math.max(0, Math.round(Number(sheet.panjarAmount) || 0)),
+    paymentDate: sheet.paymentDate ? sheet.paymentDate.slice(0, 32) : undefined,
+    sections: (sheet.sections || []).slice(0, 30).map((sec, sIdx) => ({
+      id: (sec.id || `SEC-${sIdx + 1}`).slice(0, 128),
+      title: (sec.title || 'BAGIAN').slice(0, 200),
+      items: (sec.items || []).slice(0, 150).map((item, iIdx) => ({
+        id: (item.id || `MPI-${sIdx + 1}-${iIdx + 1}`).slice(0, 128),
+        description: (item.description || '-').slice(0, 300),
+        volume: Math.max(0, Number(item.volume) || 0),
+        unit: (item.unit || 'bh').slice(0, 32),
+        unitPrice: Math.max(0, Number(item.unitPrice) || 0),
+        customTotalPrice:
+          item.customTotalPrice !== undefined && item.customTotalPrice !== null
+            ? Math.max(0, Math.round(Number(item.customTotalPrice) || 0))
+            : undefined,
+      })),
+    })),
+    notes: sheet.notes ? sheet.notes.slice(0, 1000) : undefined,
+    updatedAt: (sheet.updatedAt || new Date().toISOString().split('T')[0]).slice(0, 32),
+    createdBy: sheet.createdBy ? sheet.createdBy.slice(0, 128) : undefined,
+  };
+}
 
+export function subscribeMandorPayments(callback: (data: MandorPaymentSheet[]) => void) {
+  const path = 'mandorPayments';
+  return onSnapshot(
+    collection(db, path),
+    async (snapshot) => {
+      if (snapshot.empty) {
+        let alreadySeeded = false;
+        try {
+          alreadySeeded = localStorage.getItem(MANDOR_PAYMENT_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
+        }
 
+        if (!alreadySeeded) {
+          try {
+            const batch = writeBatch(db);
+            INITIAL_MANDOR_PAYMENTS.forEach((item) => {
+              batch.set(doc(db, path, item.id), cleanData(sanitizeMandorPaymentSheet(item)));
+            });
+            await batch.commit();
+            try {
+              localStorage.setItem(MANDOR_PAYMENT_SEEDED_KEY, '1');
+            } catch {
+              // Ignore storage error
+            }
+            callback(INITIAL_MANDOR_PAYMENTS);
+            return;
+          } catch (err) {
+            console.warn('Seed MandorPayments failed:', err);
+            callback(INITIAL_MANDOR_PAYMENTS);
+            return;
+          }
+        }
+
+        callback([]);
+        return;
+      }
+
+      try {
+        localStorage.setItem(MANDOR_PAYMENT_SEEDED_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      const items: MandorPaymentSheet[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as MandorPaymentSheet));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function upsertMandorPayment(sheet: MandorPaymentSheet) {
+  const path = 'mandorPayments';
+  const sanitized = sanitizeMandorPaymentSheet(sheet);
+  try {
+    await setDoc(doc(db, path, sanitized.id), cleanData(sanitized));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${sanitized.id}`);
+  }
+}
+
+export async function deleteMandorPayment(id: string) {
+  const path = 'mandorPayments';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
+  }
+}

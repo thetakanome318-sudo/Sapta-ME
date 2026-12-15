@@ -523,6 +523,40 @@
         "uploadedDate",
         "updatedAt"
       ]
+    },
+    "MandorPaymentSheet": {
+      "title": "MandorPaymentSheet",
+      "description": "Lembar harga satuan borongan pembayaran mandor lengkap dengan bagian Pemasangan, Pembongkaran, Jumlah, Panjar, Total, dan Terbilang",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "headerTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "clauseText": { "type": "string", "maxLength": 400 },
+        "jobDescription": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "mandorId": { "type": "string", "maxLength": 128 },
+        "mandorName": { "type": "string", "maxLength": 150 },
+        "mandorPhone": { "type": "string", "maxLength": 64 },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "spbjNumber": { "type": "string", "maxLength": 128 },
+        "paymentStatus": { "type": "string", "enum": ["Draft", "Disepakati", "Panjar Dibayar", "Lunas"] },
+        "panjarAmount": { "type": "number" },
+        "paymentDate": { "type": "string", "maxLength": 32 },
+        "sections": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": [
+        "id",
+        "headerTitle",
+        "clauseText",
+        "jobDescription",
+        "mandorName",
+        "paymentStatus",
+        "panjarAmount",
+        "sections",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -625,6 +659,10 @@
     "/materialFiles/{fileId}": {
       "schema": "MaterialFileRecord",
       "description": "Lampiran file material berformat PDF atau JPG per kontrak SPBJ"
+    },
+    "/mandorPayments/{paymentId}": {
+      "schema": "MandorPaymentSheet",
+      "description": "Daftar pembayaran borongan mandor beserta rincian harga satuan pemasangan, pembongkaran, panjar, dan total"
     }
   }
 }
