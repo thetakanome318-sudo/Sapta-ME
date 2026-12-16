@@ -401,8 +401,9 @@ service cloud.firestore {
 
     function isValidDataHitRow(data) {
       return data.keys().hasAll(['id', 'rowNumber', 'jobTitle', 'spbjNumber', 'rowHighlight', 'values', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'rowNumber', 'jobTitle', 'spbjId', 'spbjNumber', 'mandorName', 'periodText', 'rowHighlight', 'values', 'notes', 'updatedAt', 'createdBy'])
+        && data.keys().hasOnly(['id', 'category', 'rowNumber', 'jobTitle', 'spbjId', 'spbjNumber', 'mandorName', 'periodText', 'rowHighlight', 'values', 'notes', 'updatedAt', 'createdBy'])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && (!('category' in data) || data.category in ['spbj', 'emergency'])
         && data.rowNumber is number && data.rowNumber >= 0 && data.rowNumber <= 10000
         && data.jobTitle is string && data.jobTitle.size() >= 1 && data.jobTitle.size() <= 600
         && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))

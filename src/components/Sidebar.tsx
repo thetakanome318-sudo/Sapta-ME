@@ -38,7 +38,8 @@ import {
   BarChart3,
   FolderOpen,
   CreditCard,
-  Table2
+  Table2,
+  AlertTriangle
 } from 'lucide-react';
 import { UserAccount } from '../types';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -109,7 +110,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'monitoring-bongkar', label: 'Material Bongkar', icon: Package }
       ]
     },
-    { id: 'data-hit', label: 'Data Hit', icon: Table2 },
+    {
+      id: 'data-hit',
+      label: 'Data Hit',
+      icon: Table2,
+      subItems: [
+        { id: 'data-hit', label: 'Data Hit SPBJ', icon: Table2 },
+        { id: 'data-hit-emergency', label: 'Pekerjaan Emergency', icon: AlertTriangle }
+      ]
+    },
     { id: 'mandor', label: 'Database Mandor & Man Power', icon: Users },
     { id: 'pembayaran-mandor', label: 'Pembayaran Mandor', icon: CreditCard },
     { 
@@ -216,6 +225,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id === 'operasional-pm-laporan' ||
       id === 'pembayaran-mandor' ||
       id === 'data-hit' ||
+      id === 'data-hit-emergency' ||
       id === 'perhitungan-manual' ||
       id === 'alokasi-material' ||
       id === 'monitoring-alat' ||
@@ -321,8 +331,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               const isBoqFamily = item.id === 'boq' && ['boq', 'perhitungan-manual'].includes(activeTab);
               const isBopFamily = item.id === 'bop' && ['bop', 'bop-management', 'bop-angkutan', 'bop-buruh', 'wage-advance', 'bop-operasional', 'bop-sewa-mobil', 'vehicle-lease', 'logistics-labor'].includes(activeTab);
               const isAlokasiFamily = item.id === 'alokasi-material' && ['alokasi-material', 'pengambilan-material', 'file-material', 'monitoring-alat', 'monitoring-apd', 'monitoring-mdu', 'monitoring-nonmdu', 'monitoring-bongkar'].includes(activeTab);
+              const isDataHitFamily = item.id === 'data-hit' && ['data-hit', 'data-hit-emergency'].includes(activeTab);
               const isMapMakerFamily = item.id === 'map-maker' && ['map-maker', 'monitoring-tagging'].includes(activeTab);
-              const isParentActive = activeTab === item.id || isSpbjFamily || isBoqFamily || isBopFamily || isAlokasiFamily || isMapMakerFamily || (hasSubItems && allowedSubItems?.some(sub => activeTab === sub.id));
+              const isParentActive = activeTab === item.id || isSpbjFamily || isBoqFamily || isBopFamily || isAlokasiFamily || isDataHitFamily || isMapMakerFamily || (hasSubItems && allowedSubItems?.some(sub => activeTab === sub.id));
               const isExpanded = expandedMenus[item.id] !== undefined ? expandedMenus[item.id] : isParentActive;
 
               return (

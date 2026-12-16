@@ -58,7 +58,7 @@ import {
   INITIAL_WORK_REALIZATION_SHEETS,
   INITIAL_MANDOR_PAYMENTS
 } from '../data/mockData';
-import { INITIAL_DATA_HIT_ROWS } from '../data/dataHitData';
+import { INITIAL_DATA_HIT_ROWS, INITIAL_DATA_HIT_EMERGENCY_ROWS } from '../data/dataHitData';
 
 // Helper to sanitize Firestore document data (remove undefined)
 function cleanData<T extends Record<string, any>>(obj: T): T {
@@ -1735,12 +1735,16 @@ export async function deleteMandorPayment(id: string) {
   }
 }
 
-// 27. Data Hit (Matriks Material Kontrak / Realisasi / Selisih per SPBJ)
+// 27. Data Hit (Matriks Material Kontrak / Realisasi / Selisih per SPBJ & Emergency)
 const DATA_HIT_SEEDED_KEY = 'sm_data_hit_seeded_v1';
+const DATA_HIT_EMERGENCY_SEEDED_KEY = 'sm_data_hit_emergency_seeded_v1';
+let dataHitEmergencySeedInFlight = false;
 
 function sanitizeDataHitRow(row: DataHitRow): DataHitRow {
   const rowHighlight: DataHitRow['rowHighlight'] =
     row.rowHighlight === 'yellow' || row.rowHighlight === 'green' ? row.rowHighlight : 'none';
+  const category: DataHitRow['category'] =
+    row.category === 'emergency' ? 'emergency' : 'spbj';
 
   const sanitizedValues: DataHitRow['values'] = {};
   if (row.values && typeof row.values === 'object') {
@@ -1767,6 +1771,7 @@ function sanitizeDataHitRow(row: DataHitRow): DataHitRow {
 
   return {
     id: (row.id || `DHIT-${Date.now()}`).slice(0, 128),
+    category,
     rowNumber: Math.max(0, Math.min(10000, Math.round(Number(row.rowNumber) || 0))),
     jobTitle: (row.jobTitle || 'Pekerjaan').slice(0, 600),
     spbjId: row.spbjId ? String(row.spbjId).slice(0, 128) : undefined,
@@ -1795,22 +1800,24 @@ export function subscribeDataHitRows(callback: (data: DataHitRow[]) => void) {
         }
 
         if (!alreadySeeded) {
+          const allInitial = [...INITIAL_DATA_HIT_ROWS, ...INITIAL_DATA_HIT_EMERGENCY_ROWS];
           try {
             const batch = writeBatch(db);
-            INITIAL_DATA_HIT_ROWS.forEach((item) => {
+            allInitial.forEach((item) => {
               batch.set(doc(db, path, item.id), cleanData(sanitizeDataHitRow(item)));
             });
             await batch.commit();
             try {
               localStorage.setItem(DATA_HIT_SEEDED_KEY, '1');
+              localStorage.setItem(DATA_HIT_EMERGENCY_SEEDED_KEY, '1');
             } catch {
               // Ignore storage error
             }
-            callback(INITIAL_DATA_HIT_ROWS);
+            callback(allInitial);
             return;
           } catch (err) {
             console.warn('Seed DataHitRows failed:', err);
-            callback(INITIAL_DATA_HIT_ROWS);
+            callback(allInitial);
             return;
           }
         }
@@ -1826,6 +1833,45 @@ export function subscribeDataHitRows(callback: (data: DataHitRow[]) => void) {
       }
       const items: DataHitRow[] = [];
       snapshot.forEach((docSnap) => items.push(docSnap.data() as DataHitRow));
+
+      const hasEmergency = items.some((r) => r.category === 'emergency');
+      let alreadySeededEmergency = false;
+      try {
+        alreadySeededEmergency = localStorage.getItem(DATA_HIT_EMERGENCY_SEEDED_KEY) === '1';
+      } catch {
+        alreadySeededEmergency = false;
+      }
+
+      if (!hasEmergency && !alreadySeededEmergency && !dataHitEmergencySeedInFlight) {
+        dataHitEmergencySeedInFlight = true;
+        try {
+          localStorage.setItem(DATA_HIT_EMERGENCY_SEEDED_KEY, '1');
+        } catch {
+          // Ignore storage error
+        }
+        try {
+          const batch = writeBatch(db);
+          INITIAL_DATA_HIT_EMERGENCY_ROWS.forEach((item) => {
+            batch.set(doc(db, path, item.id), cleanData(sanitizeDataHitRow(item)));
+          });
+          await batch.commit();
+        } catch (err) {
+          console.warn('Seed DataHit Emergency rows failed:', err);
+        }
+        const merged = [...items, ...INITIAL_DATA_HIT_EMERGENCY_ROWS];
+        merged.sort((a, b) => (a.rowNumber || 0) - (b.rowNumber || 0));
+        callback(merged);
+        return;
+      }
+
+      if (hasEmergency && !alreadySeededEmergency) {
+        try {
+          localStorage.setItem(DATA_HIT_EMERGENCY_SEEDED_KEY, '1');
+        } catch {
+          // Ignore storage error
+        }
+      }
+
       items.sort((a, b) => (a.rowNumber || 0) - (b.rowNumber || 0));
       callback(items);
     },

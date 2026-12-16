@@ -29,7 +29,7 @@ import {
   INITIAL_WAGE_ADVANCES,
   INITIAL_MANDOR_PAYMENTS
 } from './data/mockData';
-import { INITIAL_DATA_HIT_ROWS } from './data/dataHitData';
+import { INITIAL_DATA_HIT_ROWS, INITIAL_DATA_HIT_EMERGENCY_ROWS } from './data/dataHitData';
 import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet, WorkPreparationItem, SCurveProject, WorkRealizationSheet, MaterialFileRecord, WageAdvance, PlanItem, MandorPaymentSheet, DataHitRow } from './types';
 import { testFirestoreConnection } from './firebase';
 import {
@@ -378,12 +378,19 @@ export default function App() {
       const cached = localStorage.getItem('sm_data_hit_cache_v1');
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) {
+          const hasEmergency = parsed.some((r: DataHitRow) => r?.category === 'emergency');
+          const emergencySeeded = localStorage.getItem('sm_data_hit_emergency_seeded_v1') === '1';
+          if (!hasEmergency && !emergencySeeded) {
+            return [...parsed, ...INITIAL_DATA_HIT_EMERGENCY_ROWS];
+          }
+          return parsed;
+        }
       }
     } catch {
       // Ignore cache read error
     }
-    return INITIAL_DATA_HIT_ROWS;
+    return [...INITIAL_DATA_HIT_ROWS, ...INITIAL_DATA_HIT_EMERGENCY_ROWS];
   });
   const [locationTags, setLocationTags] = useState<LocationTag[]>([]);
   const [selectedSummarySpbjId, setSelectedSummarySpbjId] = useState<string>('');
@@ -680,6 +687,7 @@ export default function App() {
         activeTab === 'operasional-pm-laporan' ||
         activeTab === 'pembayaran-mandor' ||
         activeTab === 'data-hit' ||
+        activeTab === 'data-hit-emergency' ||
         activeTab === 'perhitungan-manual' ||
         activeTab === 'alokasi-material' ||
         activeTab === 'monitoring-alat' ||
@@ -2157,8 +2165,12 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'data-hit' && (
+          {(activeTab === 'data-hit' || activeTab === 'data-hit-emergency') && (
             <DataHitView
+              mode={activeTab === 'data-hit-emergency' ? 'emergency' : 'spbj'}
+              onChangeMode={(m) =>
+                setActiveTab(m === 'emergency' ? 'data-hit-emergency' : 'data-hit')
+              }
               rows={dataHitRows}
               spbjList={spbjContracts}
               mandors={mandors}

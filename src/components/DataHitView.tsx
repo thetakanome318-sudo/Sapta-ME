@@ -18,6 +18,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import {
+  DataHitCategory,
   DataHitCellValue,
   DataHitGroupId,
   DataHitHighlight,
@@ -30,6 +31,8 @@ import { DATA_HIT_GROUPS, DATA_HIT_MATERIALS } from '../data/dataHitData';
 import { exportPdfCrossPlatform, triggerAnchorDownload } from '../utils/pdfDownload';
 
 interface DataHitViewProps {
+  mode?: DataHitCategory;
+  onChangeMode?: (mode: DataHitCategory) => void;
   rows: DataHitRow[];
   spbjList: SpbjContract[];
   mandors: Mandor[];
@@ -46,6 +49,8 @@ function formatNum(val: number): string {
 }
 
 export const DataHitView: React.FC<DataHitViewProps> = ({
+  mode = 'spbj',
+  onChangeMode,
   rows,
   spbjList,
   mandors,
@@ -53,6 +58,7 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
   onUpsertRow,
   onDeleteRow,
 }) => {
+  const isEmergency = mode === 'emergency';
   const [searchQuery, setSearchQuery] = useState('');
   const [groupFilter, setGroupFilter] = useState<'ALL' | DataHitGroupId>('ALL');
   const [highlightFilter, setHighlightFilter] = useState<'ALL' | DataHitHighlight>('ALL');
@@ -86,9 +92,15 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
   const [confirmDeleteRow, setConfirmDeleteRow] = useState<DataHitRow | null>(null);
   const [exportStatus, setExportStatus] = useState<string>('');
 
+  const modeRows = useMemo(() => {
+    return rows.filter((r) =>
+      isEmergency ? r.category === 'emergency' : r.category !== 'emergency'
+    );
+  }, [rows, isEmergency]);
+
   const sortedRows = useMemo(() => {
-    return [...rows].sort((a, b) => (a.rowNumber || 0) - (b.rowNumber || 0));
-  }, [rows]);
+    return [...modeRows].sort((a, b) => (a.rowNumber || 0) - (b.rowNumber || 0));
+  }, [modeRows]);
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -155,18 +167,18 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
     let yellowCount = 0;
     let greenCount = 0;
     let normalCount = 0;
-    rows.forEach((r) => {
+    modeRows.forEach((r) => {
       if (r.rowHighlight === 'yellow') yellowCount += 1;
       else if (r.rowHighlight === 'green') greenCount += 1;
       else normalCount += 1;
     });
     return {
-      totalRows: rows.length,
+      totalRows: modeRows.length,
       yellowCount,
       greenCount,
       normalCount,
     };
-  }, [rows]);
+  }, [modeRows]);
 
   const commitInlineEdit = () => {
     if (!editingCell) return;
@@ -221,16 +233,17 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
   };
 
   const openAddRowModal = () => {
-    const maxNo = rows.reduce((acc, r) => Math.max(acc, Number(r.rowNumber) || 0), 0);
+    const maxNo = modeRows.reduce((acc, r) => Math.max(acc, Number(r.rowNumber) || 0), 0);
     const nowDate = new Date().toISOString().split('T')[0];
     setRowModal({
       isNew: true,
       row: {
-        id: `DHIT-${Date.now().toString().slice(-6)}`,
+        id: `${isEmergency ? 'DHIT-EMG-' : 'DHIT-'}${Date.now().toString().slice(-6)}`,
+        category: mode,
         rowNumber: maxNo + 1,
         jobTitle: '',
         spbjId: '',
-        spbjNumber: '',
+        spbjNumber: isEmergency ? 'PEKERJAAN EMERGENCY UP3 AMBON' : '',
         mandorName: '',
         periodText: '',
         rowHighlight: 'none',
@@ -343,9 +356,14 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
     const bom = '\uFEFF' + csvLines.join('\r\n');
     const blob = new Blob([bom], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
-    triggerAnchorDownload(url, `Data_Hit_Material_${new Date().toISOString().slice(0, 10)}.csv`);
+    triggerAnchorDownload(
+      url,
+      `${isEmergency ? 'Data_Hit_Pekerjaan_Emergency' : 'Data_Hit_Material'}_${new Date().toISOString().slice(0, 10)}.csv`
+    );
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setExportStatus('File CSV Data Hit berhasil diunduh.');
+    setExportStatus(
+      `File CSV ${isEmergency ? 'Data Hit Pekerjaan Emergency' : 'Data Hit'} berhasil diunduh.`
+    );
     setTimeout(() => setExportStatus(''), 3000);
   };
 
@@ -359,7 +377,13 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
 
     docPdf.setFontSize(13);
     docPdf.setFont('helvetica', 'bold');
-    docPdf.text('DATA HIT — MONITORING MATERIAL KONTRAK (KON) VS REALISASI (REA) VS SELISIH (SEL)', 14, 14);
+    docPdf.text(
+      isEmergency
+        ? 'DATA HIT — PEKERJAAN EMERGENCY UP3 AMBON (KON / REA / SEL)'
+        : 'DATA HIT — MONITORING MATERIAL KONTRAK (KON) VS REALISASI (REA) VS SELISIH (SEL)',
+      14,
+      14
+    );
 
     docPdf.setFontSize(8.5);
     docPdf.setFont('helvetica', 'normal');
@@ -460,7 +484,7 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
       margin: { left: 10, right: 10 },
     });
 
-    const filename = `Data_Hit_${groupFilter}_${new Date().toISOString().slice(0, 10)}.pdf`;
+    const filename = `${isEmergency ? 'Data_Hit_Emergency' : 'Data_Hit'}_${groupFilter}_${new Date().toISOString().slice(0, 10)}.pdf`;
     await exportPdfCrossPlatform(docPdf, filename);
     setExportStatus('File PDF Data Hit berhasil diunduh.');
     setTimeout(() => setExportStatus(''), 3000);
@@ -477,9 +501,13 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
                 <FileSpreadsheet className="w-5 h-5" style={{ color: 'var(--app-accent)' }} />
               </div>
               <div>
-                <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-                  Data Hit — Matriks Material JTM, JTR &amp; Gardu Distribusi
-                </h1>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                    {isEmergency
+                      ? 'Data Hit — Pekerjaan Emergency UP3 Ambon'
+                      : 'Data Hit — Matriks Material JTM, JTR & Gardu Distribusi'}
+                  </h1>
+                </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Klik sel <span className="font-bold text-slate-700 dark:text-slate-200">KON</span> atau{' '}
                   <span className="font-bold text-emerald-700 dark:text-emerald-300">REA</span> untuk edit langsung ·{' '}
@@ -490,13 +518,40 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onChangeMode && (
+              <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => onChangeMode('spbj')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    !isEmergency
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                  }`}
+                >
+                  Data Hit SPBJ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeMode('emergency')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    isEmergency
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                  }`}
+                >
+                  Pekerjaan Emergency
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={openAddRowModal}
               className="app-accent-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Tambah SPBJ</span>
+              <span>{isEmergency ? 'Tambah Pekerjaan' : 'Tambah SPBJ'}</span>
             </button>
 
             <button
@@ -705,13 +760,36 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
             </thead>
 
             <tbody>
+              {isEmergency && (
+                <tr className="bg-white border-b-2 border-b-slate-500">
+                  <td className="sticky left-0 z-20 bg-white border border-slate-300 px-1.5 py-1.5" />
+                  <td className="sticky left-[44px] z-20 bg-white border border-slate-300 border-r-2 border-r-red-600 px-2.5 py-1.5 text-center font-extrabold tracking-wide text-slate-950 uppercase">
+                    PEKERJAAN EMERGENCY UP3 AMBON
+                  </td>
+                  {visibleMaterials.map((mat, idx) => {
+                    const nextMat = visibleMaterials[idx + 1];
+                    const isGroupBoundary = nextMat && nextMat.group !== mat.group;
+                    return (
+                      <td
+                        key={`emg-banner-${mat.key}`}
+                        colSpan={3}
+                        className={`bg-white border border-slate-300 ${
+                          isGroupBoundary ? 'border-r-2 border-r-red-600' : ''
+                        }`}
+                      />
+                    );
+                  })}
+                  <td className="bg-slate-50 border border-slate-300 px-1.5 py-1.5" />
+                </tr>
+              )}
+
               {filteredRows.length === 0 ? (
                 <tr>
                   <td
                     colSpan={3 + visibleMaterials.length * 3}
                     className="py-12 text-center text-slate-500 font-semibold border border-slate-300"
                   >
-                    Tidak ada baris DATA SPBJ yang cocok dengan pencarian atau filter.
+                    Tidak ada baris {isEmergency ? 'Pekerjaan Emergency' : 'DATA SPBJ'} yang cocok dengan pencarian atau filter.
                   </td>
                 </tr>
               ) : (
@@ -722,6 +800,10 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
                       : row.rowHighlight === 'green'
                       ? 'bg-[#00b050] text-white'
                       : 'bg-white text-slate-950';
+
+                  const showSpbjSubline =
+                    Boolean(row.spbjNumber) &&
+                    !(isEmergency && row.spbjNumber.trim().toUpperCase() === 'PEKERJAAN EMERGENCY UP3 AMBON');
 
                   return (
                     <tr key={row.id} className="group hover:brightness-[0.985]">
@@ -743,7 +825,7 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
                               <span className="font-extrabold"> ({row.mandorName})</span>
                             ) : null}
                           </div>
-                          {row.spbjNumber && (
+                          {showSpbjSubline && (
                             <div className="font-bold text-[10.5px] tracking-tight">
                               {row.spbjNumber}
                             </div>
@@ -995,7 +1077,7 @@ export const DataHitView: React.FC<DataHitViewProps> = ({
                   );
                 })}
                 <td className="bg-slate-100 border border-slate-400 px-2 py-2 text-center text-[10px] text-slate-500">
-                  {filteredRows.length} SPBJ
+                  {filteredRows.length} {isEmergency ? 'Pekerjaan' : 'SPBJ'}
                 </td>
               </tr>
             </tfoot>

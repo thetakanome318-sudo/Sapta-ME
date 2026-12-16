@@ -848,8 +848,11 @@ export interface DataHitCellValue {
   note?: string;
 }
 
+export type DataHitCategory = 'spbj' | 'emergency';
+
 export interface DataHitRow {
   id: string;
+  category?: DataHitCategory;
   rowNumber: number;
   jobTitle: string;
   spbjId?: string;

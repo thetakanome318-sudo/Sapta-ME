@@ -560,10 +560,11 @@
     },
     "DataHitRow": {
       "title": "DataHitRow",
-      "description": "Data Hit monitoring matriks material KON/REA/SEL per SPBJ (JTM, JTR, Gardu Distribusi)",
+      "description": "Data Hit monitoring matriks material KON/REA/SEL per SPBJ & Pekerjaan Emergency (JTM, JTR, Gardu Distribusi)",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["spbj", "emergency"] },
         "rowNumber": { "type": "number" },
         "jobTitle": { "type": "string", "maxLength": 600 },
         "spbjId": { "type": "string", "maxLength": 128 },
