@@ -557,6 +557,26 @@
         "sections",
         "updatedAt"
       ]
+    },
+    "DataHitRow": {
+      "title": "DataHitRow",
+      "description": "Data Hit monitoring matriks material KON/REA/SEL per SPBJ (JTM, JTR, Gardu Distribusi)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "rowNumber": { "type": "number" },
+        "jobTitle": { "type": "string", "maxLength": 600 },
+        "spbjId": { "type": "string", "maxLength": 128 },
+        "spbjNumber": { "type": "string", "maxLength": 128 },
+        "mandorName": { "type": "string", "maxLength": 150 },
+        "periodText": { "type": "string", "maxLength": 120 },
+        "rowHighlight": { "type": "string", "enum": ["none", "yellow", "green"] },
+        "values": { "type": "object" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "rowNumber", "jobTitle", "spbjNumber", "rowHighlight", "values", "updatedAt"]
     }
   },
   "firestore": {
@@ -663,6 +683,10 @@
     "/mandorPayments/{paymentId}": {
       "schema": "MandorPaymentSheet",
       "description": "Daftar pembayaran borongan mandor beserta rincian harga satuan pemasangan, pembongkaran, panjar, dan total"
+    },
+    "/dataHitRows/{rowId}": {
+      "schema": "DataHitRow",
+      "description": "Baris matriks Data Hit monitoring material kontrak vs realisasi vs selisih per SPBJ"
     }
   }
 }

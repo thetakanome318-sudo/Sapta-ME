@@ -35,15 +35,14 @@ import {
   SlidersHorizontal,
   Magnet,
   Ruler,
-  PanelLeft,
-  PanelRight,
   ChevronDown,
   FolderKanban,
   PenTool,
-  Table2,
   MapPin,
   Scissors,
   AlertTriangle,
+  Maximize2,
+  Hand,
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import {
@@ -421,19 +420,42 @@ function reprojectSheetFromAnchor(
   };
 }
 
+function isValidAsbuiltGeo(lat?: number, lng?: number): boolean {
+  if (lat === undefined || lng === undefined) return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -85.05 || lat > 85.05 || lng < -180 || lng > 180) return false;
+  if (Math.abs(lat) < 1e-4 && Math.abs(lng) < 1e-4) return false;
+  return true;
+}
+
 function inferInitialCoords(
   sheet: AsbuiltDrawingSheet,
   locationTags: LocationTag[]
 ): { lat: number; lng: number; zoom: number } {
-  const geoNodes = sheet.nodes.filter((n) => n.lat !== undefined && n.lng !== undefined);
+  const geoNodes = sheet.nodes.filter((n) => isValidAsbuiltGeo(n.lat, n.lng));
   if (geoNodes.length > 0) {
-    const avgLat = geoNodes.reduce((sum, n) => sum + (n.lat || 0), 0) / geoNodes.length;
-    const avgLng = geoNodes.reduce((sum, n) => sum + (n.lng || 0), 0) / geoNodes.length;
-    return { lat: avgLat, lng: avgLng, zoom: 17 };
+    const lats = geoNodes.map((n) => n.lat!);
+    const lngs = geoNodes.map((n) => n.lng!);
+    const minLat = Math.min(...lats);
+    const maxLat = Math.max(...lats);
+    const minLng = Math.min(...lngs);
+    const maxLng = Math.max(...lngs);
+    let fitZoom = 17;
+    if (geoNodes.length >= 2) {
+      const nw0 = latLngToWorldPixel(maxLat, minLng, 0);
+      const se0 = latLngToWorldPixel(minLat, maxLng, 0);
+      const spanX0 = Math.max(1e-7, Math.abs(se0.x - nw0.x));
+      const spanY0 = Math.max(1e-7, Math.abs(se0.y - nw0.y));
+      const rawFit = Math.min(Math.log2(680 / spanX0), Math.log2(500 / spanY0));
+      if (Number.isFinite(rawFit)) {
+        fitZoom = Math.max(12, Math.min(19, Number((Math.floor(rawFit * 4) / 4).toFixed(2))));
+      }
+    }
+    return { lat: (minLat + maxLat) / 2, lng: (minLng + maxLng) / 2, zoom: fitZoom };
   }
 
   for (const r of sheet.roads || []) {
-    const pt = r.points.find((p) => p.lat !== undefined && p.lng !== undefined);
+    const pt = r.points.find((p) => isValidAsbuiltGeo(p.lat, p.lng));
     if (pt && pt.lat !== undefined && pt.lng !== undefined) {
       return { lat: pt.lat, lng: pt.lng, zoom: 17 };
     }
@@ -441,7 +463,7 @@ function inferInitialCoords(
 
   if (sheet.spbjId) {
     const tag = locationTags.find((t) => t.spbjId === sheet.spbjId);
-    if (tag && Number.isFinite(tag.lat) && Number.isFinite(tag.lng)) {
+    if (tag && isValidAsbuiltGeo(tag.lat, tag.lng)) {
       return { lat: tag.lat, lng: tag.lng, zoom: 17 };
     }
   }
@@ -844,21 +866,8 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   const [toolMode, setToolMode] = useState<ToolMode>('select');
   const [activeWorkStatus, setActiveWorkStatus] = useState<AsbuiltWorkStatus>('baru');
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity>(null);
-  const [rightPaneTab, setRightPaneTab] = useState<'selected' | 'etiket' | 'legend'>('selected');
-  const [dataDrawerTab, setDataDrawerTab] = useState<'nodes' | 'lines' | 'roads' | 'stays-text'>('nodes');
-  const [showStencilPane, setShowStencilPane] = useState<boolean>(true);
-  const [showInspectorPane, setShowInspectorPane] = useState<boolean>(true);
-  const [showDataTableDrawer, setShowDataTableDrawer] = useState<boolean>(false);
-
-  const setInspectorTab = (tab: InspectorTab) => {
-    if (tab === 'selected' || tab === 'etiket' || tab === 'legend') {
-      setRightPaneTab(tab);
-      setShowInspectorPane(true);
-    } else {
-      setDataDrawerTab(tab);
-      setShowDataTableDrawer(true);
-    }
-  };
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('nodes');
+  const inspectorPanelRef = useRef<HTMLDivElement | null>(null);
   const [zoomPercent, setZoomPercent] = useState<number>(100);
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [showCoordsOnCanvas, setShowCoordsOnCanvas] = useState<boolean>(false);
@@ -883,11 +892,14 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   const canvasBoxRef = useRef<HTMLDivElement | null>(null);
   const [canvasBoxSize, setCanvasBoxSize] = useState<{ w: number; h: number }>({ w: 920, h: 700 });
   const mapBridgeRef = useRef<MapBridgeHandle | null>(null);
+  const [cameraJumpToken, setCameraJumpToken] = useState<number>(0);
+  const [isSpacePanning, setIsSpacePanning] = useState<boolean>(false);
   const [liveCamera, setLiveCamera] = useState<{
     centerLat: number;
     centerLng: number;
     zoom: number;
   } | null>(null);
+  const liveCameraSheetIdRef = useRef<string>(activeSheet?.id || '');
   const saveCameraTimerRef = useRef<number | null>(null);
   const [showMapDrawer, setShowMapDrawer] = useState<boolean>(false);
   const [roadOnlyStyle, setRoadOnlyStyle] = useState<boolean>(false);
@@ -992,12 +1004,18 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
   // Sync liveCamera when switching sheets or updating persisted mapAnchor
   useEffect(() => {
+    if (saveCameraTimerRef.current) {
+      window.clearTimeout(saveCameraTimerRef.current);
+      saveCameraTimerRef.current = null;
+    }
+    liveCameraSheetIdRef.current = activeSheet?.id || '';
     if (activeSheet?.mapAnchor?.enabled) {
       setLiveCamera({
         centerLat: activeSheet.mapAnchor.centerLat,
         centerLng: activeSheet.mapAnchor.centerLng,
         zoom: activeSheet.mapAnchor.zoom,
       });
+      setCameraJumpToken((t) => t + 1);
     } else {
       setLiveCamera(null);
       setToolMode((prev) => (prev === 'pan-map' ? 'select' : prev));
@@ -1020,7 +1038,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
   const effectiveAnchor = useMemo(() => {
     if (!activeSheet?.mapAnchor?.enabled) return null;
-    if (liveCamera) {
+    if (liveCamera && liveCameraSheetIdRef.current === activeSheet.id) {
       return {
         ...activeSheet.mapAnchor,
         centerLat: liveCamera.centerLat,
@@ -1029,7 +1047,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       };
     }
     return activeSheet.mapAnchor;
-  }, [activeSheet?.mapAnchor, liveCamera]);
+  }, [activeSheet?.id, activeSheet?.mapAnchor, liveCamera]);
 
   // Live re-projected sheet for smooth 60fps map panning & zooming without Firestore churn
   const displaySheet = useMemo(() => {
@@ -1058,13 +1076,21 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   };
 
   // Map <-> Canvas Connection Actions
-  const handleCameraChange = useCallback((center: LatLngPoint, zoom: number) => {
-    setLiveCamera({ centerLat: center.lat, centerLng: center.lng, zoom });
-  }, []);
+  const handleCameraChange = useCallback(
+    (center: LatLngPoint, zoom: number) => {
+      if (!activeSheet?.id) return;
+      liveCameraSheetIdRef.current = activeSheet.id;
+      setLiveCamera({ centerLat: center.lat, centerLng: center.lng, zoom });
+    },
+    [activeSheet?.id]
+  );
 
   const persistCameraToSheet = useCallback(
-    (cam: { centerLat: number; centerLng: number; zoom: number }) => {
+    (cam: { centerLat: number; centerLng: number; zoom: number }, sheetIdSnapshot: string) => {
       if (!activeSheet?.mapAnchor?.enabled) return;
+      if (activeSheet.id !== sheetIdSnapshot || liveCameraSheetIdRef.current !== sheetIdSnapshot) {
+        return;
+      }
       const prev = activeSheet.mapAnchor;
       const moved =
         Math.abs(prev.centerLat - cam.centerLat) > 1e-6 ||
@@ -1091,14 +1117,16 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
   const handleCameraIdle = useCallback(() => {
     if (!liveCamera || !activeSheet?.mapAnchor?.enabled) return;
+    if (liveCameraSheetIdRef.current !== activeSheet.id) return;
     if (saveCameraTimerRef.current) {
       window.clearTimeout(saveCameraTimerRef.current);
     }
     const camSnapshot = { ...liveCamera };
+    const sheetIdSnapshot = activeSheet.id;
     saveCameraTimerRef.current = window.setTimeout(() => {
-      persistCameraToSheet(camSnapshot);
+      persistCameraToSheet(camSnapshot, sheetIdSnapshot);
     }, 900);
-  }, [liveCamera, activeSheet?.mapAnchor?.enabled, persistCameraToSheet]);
+  }, [liveCamera, activeSheet?.id, activeSheet?.mapAnchor?.enabled, persistCameraToSheet]);
 
   const computeLineSpanMeters = useCallback(
     (
@@ -1144,6 +1172,10 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
   const handleConnectMap = () => {
     if (!activeSheet) return;
+    if (saveCameraTimerRef.current) {
+      window.clearTimeout(saveCameraTimerRef.current);
+      saveCameraTimerRef.current = null;
+    }
     const init = inferInitialCoords(activeSheet, locationTags);
     const nextAnchor: AsbuiltMapGeoAnchor = activeSheet.mapAnchor?.enabled
       ? { ...activeSheet.mapAnchor, showMap: true }
@@ -1156,11 +1188,13 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           mapTypeId: 'satellite',
           mapOpacity: 0.85,
         };
+    liveCameraSheetIdRef.current = activeSheet.id;
     setLiveCamera({
       centerLat: nextAnchor.centerLat,
       centerLng: nextAnchor.centerLng,
       zoom: nextAnchor.zoom,
     });
+    setCameraJumpToken((t) => t + 1);
     const projected = reprojectSheetFromAnchor(
       { ...activeSheet, mapAnchor: nextAnchor },
       nextAnchor,
@@ -1169,12 +1203,12 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     );
     commitSheet(projected);
     setShowMapDrawer(true);
-    setToolMode('pan-map');
+    setToolMode('select');
     if ((activeSheet.roads || []).length === 0 && activeSheet.nodes.length >= 2) {
       pendingAutoRoadSheetIdRef.current = activeSheet.id;
     }
     flashNotice(
-      'Kanvas terhubung ke Google Maps. Geser/zoom peta atau cari lokasi, lalu tancapkan tiang & garis jalan abu-abu fleksibel.'
+      'Kanvas terhubung ke Google Maps. Gunakan tombol Paskan Peta atau Space+Seret untuk menggeser peta dengan mudah.'
     );
   };
 
@@ -1183,6 +1217,10 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     if (!activeSheet.mapAnchor?.enabled) {
       if (show) handleConnectMap();
       return;
+    }
+    if (saveCameraTimerRef.current) {
+      window.clearTimeout(saveCameraTimerRef.current);
+      saveCameraTimerRef.current = null;
     }
     const anchorToSave: AsbuiltMapGeoAnchor = {
       ...activeSheet.mapAnchor,
@@ -1203,13 +1241,17 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       setToolMode((prev) => (prev === 'pan-map' ? 'select' : prev));
       flashNotice('Peta dihilangkan — tersisa bentangan garis jalan & jaringan As-Built');
     } else {
-      setShowMapDrawer(true);
+      setCameraJumpToken((t) => t + 1);
       flashNotice('Peta Google Maps ditampilkan kembali di bawah kanvas');
     }
   };
 
   const handleUpdateMapProps = (patch: Partial<AsbuiltMapGeoAnchor>) => {
     if (!activeSheet?.mapAnchor?.enabled) return;
+    if (saveCameraTimerRef.current) {
+      window.clearTimeout(saveCameraTimerRef.current);
+      saveCameraTimerRef.current = null;
+    }
     const nextAnchor: AsbuiltMapGeoAnchor = {
       ...activeSheet.mapAnchor,
       centerLat: liveCamera?.centerLat ?? activeSheet.mapAnchor.centerLat,
@@ -1217,24 +1259,157 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       zoom: Number((liveCamera?.zoom ?? activeSheet.mapAnchor.zoom).toFixed(2)),
       ...patch,
     };
-    const projected =
-      patch.centerLat !== undefined || patch.centerLng !== undefined || patch.zoom !== undefined
-        ? reprojectSheetFromAnchor(
-            { ...activeSheet, mapAnchor: nextAnchor },
-            nextAnchor,
-            canvasBoxSize.w,
-            canvasBoxSize.h
-          )
-        : { ...activeSheet, mapAnchor: nextAnchor };
-    if (patch.centerLat !== undefined || patch.centerLng !== undefined || patch.zoom !== undefined) {
+    const cameraMoved =
+      patch.centerLat !== undefined || patch.centerLng !== undefined || patch.zoom !== undefined;
+    const projected = cameraMoved
+      ? reprojectSheetFromAnchor(
+          { ...activeSheet, mapAnchor: nextAnchor },
+          nextAnchor,
+          canvasBoxSize.w,
+          canvasBoxSize.h
+        )
+      : { ...activeSheet, mapAnchor: nextAnchor };
+    if (cameraMoved) {
+      liveCameraSheetIdRef.current = activeSheet.id;
       setLiveCamera({
         centerLat: nextAnchor.centerLat,
         centerLng: nextAnchor.centerLng,
         zoom: nextAnchor.zoom,
       });
+      setCameraJumpToken((t) => t + 1);
     }
     commitSheet(projected, false);
   };
+
+  const handleFitMapToContent = useCallback(
+    (silent = false) => {
+      if (!activeSheet) return;
+      if (saveCameraTimerRef.current) {
+        window.clearTimeout(saveCameraTimerRef.current);
+        saveCameraTimerRef.current = null;
+      }
+
+      const nodeCoords = activeSheet.nodes
+        .filter((n) => isValidAsbuiltGeo(n.lat, n.lng))
+        .map((n) => ({ lat: n.lat!, lng: n.lng! }));
+      const roadCoords = (activeSheet.roads || []).flatMap((r) =>
+        r.points
+          .filter((p) => isValidAsbuiltGeo(p.lat, p.lng))
+          .map((p) => ({ lat: p.lat!, lng: p.lng! }))
+      );
+
+      let framingPts = nodeCoords.length > 0 ? nodeCoords : roadCoords;
+      // Include road points only when they belong near the pole cluster
+      if (nodeCoords.length >= 2 && roadCoords.length > 0) {
+        const sortedLat = [...nodeCoords].map((c) => c.lat).sort((a, b) => a - b);
+        const sortedLng = [...nodeCoords].map((c) => c.lng).sort((a, b) => a - b);
+        const med = {
+          lat: sortedLat[Math.floor(sortedLat.length / 2)],
+          lng: sortedLng[Math.floor(sortedLng.length / 2)],
+        };
+        const maxPoleDist = Math.max(
+          800,
+          ...nodeCoords.map((c) => calcDistanceMeters(med, c))
+        );
+        const nearRoads = roadCoords.filter(
+          (rc) => calcDistanceMeters(med, rc) <= maxPoleDist * 2.2
+        );
+        if (nearRoads.length > 0) {
+          framingPts = [...nodeCoords, ...nearRoads];
+        }
+      }
+
+      // Apply spatial outlier guard if stray point exists > 15km from median cluster
+      if (framingPts.length >= 4) {
+        const sortedLat = [...framingPts].map((c) => c.lat).sort((a, b) => a - b);
+        const sortedLng = [...framingPts].map((c) => c.lng).sort((a, b) => a - b);
+        const med = {
+          lat: sortedLat[Math.floor(sortedLat.length / 2)],
+          lng: sortedLng[Math.floor(sortedLng.length / 2)],
+        };
+        const dists = framingPts.map((c) => calcDistanceMeters(med, c));
+        const sortedDists = [...dists].sort((a, b) => a - b);
+        const q75 = sortedDists[Math.floor(sortedDists.length * 0.75)];
+        const radius = Math.max(15000, q75 * 6);
+        const clustered = framingPts.filter((_, i) => dists[i] <= radius);
+        if (clustered.length >= Math.max(2, Math.ceil(framingPts.length * 0.6))) {
+          framingPts = clustered;
+        }
+      }
+
+      let targetLat: number;
+      let targetLng: number;
+      let targetZoom: number;
+
+      if (framingPts.length >= 2) {
+        const minLat = Math.min(...framingPts.map((p) => p.lat));
+        const maxLat = Math.max(...framingPts.map((p) => p.lat));
+        const minLng = Math.min(...framingPts.map((p) => p.lng));
+        const maxLng = Math.max(...framingPts.map((p) => p.lng));
+        targetLat = (minLat + maxLat) / 2;
+        targetLng = (minLng + maxLng) / 2;
+        const nw0 = latLngToWorldPixel(maxLat, minLng, 0);
+        const se0 = latLngToWorldPixel(minLat, maxLng, 0);
+        const spanX0 = Math.max(1e-7, Math.abs(se0.x - nw0.x));
+        const spanY0 = Math.max(1e-7, Math.abs(se0.y - nw0.y));
+        const zoomX = Math.log2((Math.max(240, canvasBoxSize.w) * 0.74) / spanX0);
+        const zoomY = Math.log2((Math.max(180, canvasBoxSize.h) * 0.72) / spanY0);
+        const rawFit = Math.min(zoomX, zoomY);
+        targetZoom = Number.isFinite(rawFit)
+          ? Math.max(5, Math.min(19.5, Number((Math.floor(rawFit * 4) / 4).toFixed(2))))
+          : 17;
+      } else if (framingPts.length === 1) {
+        targetLat = framingPts[0].lat;
+        targetLng = framingPts[0].lng;
+        targetZoom = 18;
+      } else {
+        const init = inferInitialCoords(activeSheet, locationTags);
+        targetLat = init.lat;
+        targetLng = init.lng;
+        targetZoom = init.zoom;
+      }
+
+      const nextAnchor: AsbuiltMapGeoAnchor = {
+        enabled: true,
+        showMap: true,
+        centerLat: targetLat,
+        centerLng: targetLng,
+        zoom: targetZoom,
+        mapTypeId: activeSheet.mapAnchor?.mapTypeId || 'satellite',
+        mapOpacity: activeSheet.mapAnchor?.mapOpacity ?? 0.85,
+      };
+      liveCameraSheetIdRef.current = activeSheet.id;
+      setLiveCamera({
+        centerLat: nextAnchor.centerLat,
+        centerLng: nextAnchor.centerLng,
+        zoom: nextAnchor.zoom,
+      });
+      setCameraJumpToken((t) => t + 1);
+      const projected = reprojectSheetFromAnchor(
+        { ...activeSheet, mapAnchor: nextAnchor },
+        nextAnchor,
+        canvasBoxSize.w,
+        canvasBoxSize.h
+      );
+      commitSheet(projected, false);
+      if (!silent) {
+        flashNotice(
+          `Peta dipaskan ke jalur (${targetLat.toFixed(5)}, ${targetLng.toFixed(5)} · Zoom ${targetZoom.toFixed(1)}).`
+        );
+      }
+    },
+    [activeSheet, canvasBoxSize.w, canvasBoxSize.h, locationTags]
+  );
+
+  const handleZoomMapStep = useCallback(
+    (delta: number) => {
+      if (!activeSheet?.mapAnchor?.enabled) return;
+      const curZ = liveCamera?.zoom ?? activeSheet.mapAnchor.zoom;
+      const nextZoom = Math.max(5, Math.min(20, Number((curZ + delta).toFixed(2))));
+      handleUpdateMapProps({ zoom: nextZoom, showMap: true });
+    },
+    [activeSheet, liveCamera?.zoom]
+  );
 
   const handleAnchorCanvasToMap = () => {
     if (!activeSheet || !effectiveAnchor) return;
@@ -2720,17 +2895,50 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
   };
 
   useEffect(() => {
-    if (workspaceMode !== 'canvas') return;
+    if (workspaceMode !== 'canvas') {
+      setIsSpacePanning(false);
+      return;
+    }
+    const mapIsVisible = Boolean(activeSheet?.mapAnchor?.enabled && activeSheet?.mapAnchor?.showMap);
+    const mapIsConnected = Boolean(activeSheet?.mapAnchor?.enabled);
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
         return;
       }
+      if (e.code === 'Space' && mapIsVisible) {
+        e.preventDefault();
+        setIsSpacePanning(true);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        handleUndo();
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === 'v') {
+          setToolMode('select');
+          return;
+        }
+        if (lower === 'h' && mapIsVisible) {
+          setToolMode('pan-map');
+          return;
+        }
+        if (lower === 'f' && mapIsConnected) {
+          e.preventDefault();
+          handleFitMapToContent(false);
+          return;
+        }
+      }
       if (e.key === 'Escape') {
         setContextMenu(null);
         setPendingLineStart(null);
         setPendingRoadPoints([]);
+        setIsSpacePanning(false);
         if (toolMode !== 'select') {
           setToolMode('select');
         } else {
@@ -2743,9 +2951,48 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         handleDeleteEntity(selectedEntity);
       }
     };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        setIsSpacePanning(false);
+      }
+    };
+
+    const onWindowBlur = () => setIsSpacePanning(false);
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+    };
   });
+
+  useEffect(() => {
+    const mapIsVisible = Boolean(activeSheet?.mapAnchor?.enabled && activeSheet?.mapAnchor?.showMap);
+    const el = canvasBoxRef.current;
+    if (workspaceMode !== 'canvas' || !mapIsVisible || !el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      if (toolMode === 'pan-map' || isSpacePanning || e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        if (Math.abs(e.deltaY) < 1) return;
+        handleZoomMapStep(e.deltaY < 0 ? 0.5 : -0.5);
+      }
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [
+    workspaceMode,
+    activeSheet?.mapAnchor?.enabled,
+    activeSheet?.mapAnchor?.showMap,
+    toolMode,
+    isSpacePanning,
+    handleZoomMapStep,
+  ]);
 
   const applyCalloutStyleToAllNodes = (
     style: AsbuiltCalloutStyle,
@@ -2937,6 +3184,25 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     ): AsbuiltRoadPath | null => {
       if (!road.points || road.points.length < 2) return null;
       const keepFlags = road.points.map((pt) => {
+        if (isValidAsbuiltGeo(pt.lat, pt.lng)) {
+          const halfGeoNodes = halfNodes.filter((n) => isValidAsbuiltGeo(n.lat, n.lng));
+          const otherGeoNodes = otherNodes.filter((n) => isValidAsbuiltGeo(n.lat, n.lng));
+          if (halfGeoNodes.length > 0) {
+            const ptGeo = { lat: pt.lat!, lng: pt.lng! };
+            const dGeoHalf = halfGeoNodes.reduce(
+              (best, n) => Math.min(best, calcDistanceMeters(ptGeo, { lat: n.lat!, lng: n.lng! })),
+              Infinity
+            );
+            const dGeoOther = otherGeoNodes.reduce(
+              (best, n) => Math.min(best, calcDistanceMeters(ptGeo, { lat: n.lat!, lng: n.lng! })),
+              Infinity
+            );
+            const dGeoTie = isValidAsbuiltGeo(tieNode.lat, tieNode.lng)
+              ? calcDistanceMeters(ptGeo, { lat: tieNode.lat!, lng: tieNode.lng! })
+              : Infinity;
+            return dGeoHalf <= 220 && (dGeoHalf <= dGeoOther + 60 || dGeoTie <= 120);
+          }
+        }
         const dHalf = halfNodes.reduce(
           (best, n) => Math.min(best, Math.hypot(pt.x - n.x, pt.y - n.y)),
           Infinity
@@ -2946,7 +3212,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           Infinity
         );
         const dTie = Math.hypot(pt.x - tieNode.x, pt.y - tieNode.y);
-        return dHalf <= 165 && (dHalf <= dOther + 35 || dTie <= 95);
+        return dHalf <= 135 && (dHalf <= dOther + 30 || dTie <= 85);
       });
       // Pad by 1 point at segment boundaries so the road covers the tie pole cleanly
       const padded = [...keepFlags];
@@ -2990,20 +3256,32 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       baseHalf: AsbuiltDrawingSheet,
       matchLabelText: string
     ): AsbuiltDrawingSheet => {
-      const geoNodes = baseHalf.nodes.filter((n) => n.lat !== undefined && n.lng !== undefined);
+      const geoNodes = baseHalf.nodes.filter((n) => isValidAsbuiltGeo(n.lat, n.lng));
       const hasGeo = Boolean(effectiveAnchor?.enabled) || geoNodes.length >= 2;
       const desiredCalloutScale =
         baseHalf.calloutScale ?? (baseHalf.nodes.length >= 16 ? 0.8 : 0.9);
 
       if (hasGeo) {
-        const allGeoPts: LatLngPoint[] = [
-          ...geoNodes.map((n) => ({ lat: n.lat!, lng: n.lng! })),
-          ...(baseHalf.roads || []).flatMap((r) =>
-            r.points
-              .filter((p) => p.lat !== undefined && p.lng !== undefined)
-              .map((p) => ({ lat: p.lat!, lng: p.lng! }))
-          ),
-        ];
+        const nodePts: LatLngPoint[] = geoNodes.map((n) => ({ lat: n.lat!, lng: n.lng! }));
+        const roadPts: LatLngPoint[] = (baseHalf.roads || []).flatMap((r) =>
+          r.points
+            .filter((p) => isValidAsbuiltGeo(p.lat, p.lng))
+            .map((p) => ({ lat: p.lat!, lng: p.lng! }))
+        );
+        let allGeoPts: LatLngPoint[] = nodePts.length > 0 ? nodePts : roadPts;
+        if (nodePts.length >= 2 && roadPts.length > 0) {
+          const sLat = [...nodePts].map((p) => p.lat).sort((a, b) => a - b);
+          const sLng = [...nodePts].map((p) => p.lng).sort((a, b) => a - b);
+          const med = {
+            lat: sLat[Math.floor(sLat.length / 2)],
+            lng: sLng[Math.floor(sLng.length / 2)],
+          };
+          const maxPoleDist = Math.max(600, ...nodePts.map((p) => calcDistanceMeters(med, p)));
+          const nearRoads = roadPts.filter((rp) => calcDistanceMeters(med, rp) <= maxPoleDist * 2.2);
+          if (nearRoads.length > 0) {
+            allGeoPts = [...nodePts, ...nearRoads];
+          }
+        }
 
         const fallbackPts =
           allGeoPts.length >= 2
@@ -3024,14 +3302,16 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
 
           const pMin = latLngToWorldPixel(maxLat, minLng, 0);
           const pMax = latLngToWorldPixel(minLat, maxLng, 0);
-          const spanX0 = Math.max(1e-6, Math.abs(pMax.x - pMin.x));
-          const spanY0 = Math.max(1e-6, Math.abs(pMax.y - pMin.y));
+          const spanX0 = Math.max(1e-7, Math.abs(pMax.x - pMin.x));
+          const spanY0 = Math.max(1e-7, Math.abs(pMax.y - pMin.y));
           const targetBoxW = Math.max(240, canvasBoxSize.w * 0.72);
           const targetBoxH = Math.max(200, canvasBoxSize.h * 0.68);
           const zoomX = Math.log2(targetBoxW / spanX0);
           const zoomY = Math.log2(targetBoxH / spanY0);
           const rawZoom = Math.min(zoomX, zoomY);
-          const optimalZoom = Number(Math.max(13, Math.min(19, Math.round(rawZoom * 4) / 4)).toFixed(2));
+          const optimalZoom = Number.isFinite(rawZoom)
+            ? Number(Math.max(12, Math.min(19.5, Math.floor(rawZoom * 4) / 4)).toFixed(2))
+            : 17;
 
           const halfAnchor: AsbuiltMapGeoAnchor = {
             enabled: true,
@@ -3043,9 +3323,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             mapOpacity: activeSheet.mapAnchor?.mapOpacity ?? 0.85,
           };
 
-          // Ensure every node carries lat/lng before reprojecting
+          // Ensure every node carries valid lat/lng before reprojecting
           const geoReadyNodes = baseHalf.nodes.map((n) => {
-            if (n.lat !== undefined && n.lng !== undefined) return n;
+            if (isValidAsbuiltGeo(n.lat, n.lng)) return n;
             if (!effectiveAnchor) return n;
             const g = svgToLatLng(n.x, n.y, effectiveAnchor, canvasBoxSize.w, canvasBoxSize.h, cw, ch);
             return {
@@ -3216,15 +3496,21 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     const fittedPart1 = fitHalfViewport(part1Raw, 'SAMBUNGAN KE BAGIAN 2');
     const fittedPart2 = fitHalfViewport(part2Raw, 'LANJUTAN DARI BAGIAN 1');
 
+    if (saveCameraTimerRef.current) {
+      window.clearTimeout(saveCameraTimerRef.current);
+      saveCameraTimerRef.current = null;
+    }
     commitSheet(fittedPart1);
     onUpsertDrawing(fittedPart2);
     setSelectedEntity(null);
     if (fittedPart1.mapAnchor?.enabled) {
+      liveCameraSheetIdRef.current = fittedPart1.id;
       setLiveCamera({
         centerLat: fittedPart1.mapAnchor.centerLat,
         centerLng: fittedPart1.mapAnchor.centerLng,
         zoom: fittedPart1.mapAnchor.zoom,
       });
+      setCameraJumpToken((t) => t + 1);
     }
     flashNotice(
       `Gambar berhasil dibagi 2: Bagian 1/2 (${fittedPart1.nodes.length} titik) & Bagian 2/2 (${fittedPart2.nodes.length} titik). Pilih sheet di dropdown atas untuk berpindah bagian.`
@@ -3459,12 +3745,19 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
     e.preventDefault();
     if (!kmlPreview) return;
 
+    if (saveCameraTimerRef.current) {
+      window.clearTimeout(saveCameraTimerRef.current);
+      saveCameraTimerRef.current = null;
+    }
+
     const canvasW = activeSheet?.canvasWidth || 1000;
     const canvasH = activeSheet?.canvasHeight || 760;
 
     const converted = convertKmlPreviewToAsbuilt(kmlPreview, {
       canvasWidth: canvasW,
       canvasHeight: canvasH,
+      boxWidth: canvasBoxSize.w,
+      boxHeight: canvasBoxSize.h,
       workStatus: kmlWorkStatus,
       defaultNodeKind: kmlNodeKind,
       defaultLineKind: kmlLineKind,
@@ -3479,6 +3772,30 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       snapOffsetPx: kmlSnapOffset,
       showMapAfterImport: kmlShowMap,
     });
+
+    const desiredCalloutScale =
+      converted.nodes.length >= 22 ? 0.72 : converted.nodes.length >= 14 ? 0.8 : 0.9;
+
+    const hasStackedBalloons = converted.nodes.some((n, idx) => {
+      const cxA = n.x + (n.calloutDx ?? (kmlCalloutStyle === 'balon' ? 0 : 28));
+      const cyA = n.y + (n.calloutDy ?? (kmlCalloutStyle === 'balon' ? -34 : 0));
+      return converted.nodes.slice(idx + 1).some((m) => {
+        const cxB = m.x + (m.calloutDx ?? (kmlCalloutStyle === 'balon' ? 0 : 28));
+        const cyB = m.y + (m.calloutDy ?? (kmlCalloutStyle === 'balon' ? -34 : 0));
+        return Math.hypot(cxA - cxB, cyA - cyB) < 30;
+      });
+    });
+
+    const importedNodes = hasStackedBalloons
+      ? spreadOverlappingBalloons(
+          converted.nodes,
+          kmlCalloutStyle,
+          defaultBalloonSide,
+          desiredCalloutScale,
+          canvasW,
+          canvasH
+        )
+      : converted.nodes;
 
     const todayStr = new Date().toISOString().split('T')[0];
 
@@ -3506,9 +3823,10 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         canvasWidth: canvasW,
         canvasHeight: canvasH,
         defaultCalloutStyle: kmlCalloutStyle,
+        calloutScale: desiredCalloutScale,
         mapAnchor: converted.mapAnchor,
         roads: converted.roads,
-        nodes: converted.nodes,
+        nodes: importedNodes,
         lines: converted.lines,
         stays: [],
         annotations: [],
@@ -3517,9 +3835,19 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         createdBy: currentUser?.name || 'User',
         notes: `Diimpor dari ${kmlPreview.fileName}`,
       };
+      if (converted.mapAnchor?.enabled) {
+        liveCameraSheetIdRef.current = id;
+        setLiveCamera({
+          centerLat: converted.mapAnchor.centerLat,
+          centerLng: converted.mapAnchor.centerLng,
+          zoom: converted.mapAnchor.zoom,
+        });
+        setCameraJumpToken((t) => t + 1);
+      }
       onUpsertDrawing(newSheet);
       setSelectedSheetId(id);
       setSelectedEntity(null);
+      setToolMode('select');
       setKmlPreview(null);
       setKmlTargetSpbjId('');
       setWorkspaceMode('canvas');
@@ -3527,32 +3855,59 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         setShowMapDrawer(false);
       }
       flashNotice(
-        `Berhasil impor ${converted.nodes.length} tiang, ${converted.lines.length} bentangan (${converted.totalMeters} m), dan ${converted.roads.length} garis jalan`
+        `Berhasil impor ${importedNodes.length} tiang, ${converted.lines.length} bentangan (${converted.totalMeters} m), dan ${converted.roads.length} garis jalan`
       );
       return;
     }
 
     if (kmlImportTargetMode === 'replace') {
+      const nextAnchor = converted.mapAnchor || activeSheet.mapAnchor;
       commitSheet({
         ...activeSheet,
         defaultCalloutStyle: kmlCalloutStyle,
-        mapAnchor: converted.mapAnchor || activeSheet.mapAnchor,
+        calloutScale: desiredCalloutScale,
+        mapAnchor: nextAnchor,
         roads: converted.roads,
-        nodes: converted.nodes,
+        nodes: importedNodes,
         lines: converted.lines,
         stays: [],
       });
+      if (nextAnchor?.enabled) {
+        liveCameraSheetIdRef.current = activeSheet.id;
+        setLiveCamera({
+          centerLat: nextAnchor.centerLat,
+          centerLng: nextAnchor.centerLng,
+          zoom: nextAnchor.zoom,
+        });
+        setCameraJumpToken((t) => t + 1);
+      }
     } else {
-      commitSheet({
+      const mergedAnchor = activeSheet.mapAnchor?.enabled ? activeSheet.mapAnchor : converted.mapAnchor;
+      const mergedSheet: AsbuiltDrawingSheet = {
         ...activeSheet,
         defaultCalloutStyle: kmlCalloutStyle,
-        mapAnchor: activeSheet.mapAnchor || converted.mapAnchor,
+        mapAnchor: mergedAnchor,
         roads: [...(activeSheet.roads || []), ...converted.roads],
-        nodes: [...activeSheet.nodes, ...converted.nodes],
+        nodes: [...activeSheet.nodes, ...importedNodes],
         lines: [...activeSheet.lines, ...converted.lines],
-      });
+      };
+      const finalMerged =
+        mergedAnchor?.enabled && activeSheet.mapAnchor?.enabled
+          ? reprojectSheetFromAnchor(mergedSheet, mergedAnchor, canvasBoxSize.w, canvasBoxSize.h)
+          : mergedSheet;
+      commitSheet(finalMerged);
+      if (mergedAnchor?.enabled && !activeSheet.mapAnchor?.enabled) {
+        liveCameraSheetIdRef.current = activeSheet.id;
+        setLiveCamera({
+          centerLat: mergedAnchor.centerLat,
+          centerLng: mergedAnchor.centerLng,
+          zoom: mergedAnchor.zoom,
+        });
+        setCameraJumpToken((t) => t + 1);
+      }
     }
     setSelectedEntity(null);
+    setToolMode('select');
     setKmlPreview(null);
     setKmlTargetSpbjId('');
     setWorkspaceMode('canvas');
@@ -3560,7 +3915,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
       setShowMapDrawer(false);
     }
     flashNotice(
-      `Berhasil impor ${converted.nodes.length} tiang, ${converted.lines.length} bentangan, dan ${converted.roads.length} garis jalan`
+      `Berhasil impor ${importedNodes.length} tiang, ${converted.lines.length} bentangan, dan ${converted.roads.length} garis jalan`
     );
   };
 
@@ -4712,6 +5067,30 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           </div>
         </div>
 
+        <div className="px-3 py-2 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span className="font-semibold text-emerald-800 dark:text-emerald-300 inline-flex items-center gap-1.5">
+            <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            Pusat Peta KML: {kmlPreview.centerLat.toFixed(5)}, {kmlPreview.centerLng.toFixed(5)} · Zoom{' '}
+            {kmlPreview.suggestedZoom.toFixed(1)}
+          </span>
+          <span className="text-emerald-700 dark:text-emerald-400 tabular-nums">
+            Panjang Jalur: {Math.round(kmlPreview.totalTrackMeters)} m
+          </span>
+        </div>
+
+        {(kmlPreview.ignoredZeroCount > 0 || kmlPreview.outlierCount > 0) && (
+          <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+            <span>
+              Filter koordinat otomatis:{' '}
+              {kmlPreview.ignoredZeroCount > 0 &&
+                `${kmlPreview.ignoredZeroCount} koordinat kosong (0,0) diabaikan. `}
+              {kmlPreview.outlierCount > 0 &&
+                `${kmlPreview.outlierCount} titik jauh di luar klaster utama dikecualikan dari zoom otomatis agar peta tidak terlempar ke laut.`}
+            </span>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
           <div>
             <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -5623,7 +6002,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
         </div>
       )}
 
-      {/* VISIO TOP COMMAND BAR & WORKSPACE SWITCHER */}
+      {/* TOP HEADER & CLASSIC CAD TOOLBAR */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
         {/* Row 1: Mode Switcher + Sheet Picker + File Actions */}
         <div className="px-3 py-2 bg-slate-50/80 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
@@ -5639,7 +6018,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 }`}
               >
                 <PenTool className="w-3.5 h-3.5 text-sky-600" />
-                <span>Kanvas Gambar (Visio)</span>
+                <span>Kanvas Gambar</span>
               </button>
               <button
                 type="button"
@@ -5771,368 +6150,433 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
           </div>
         </div>
 
-        {/* Row 2: Compact Visio Ribbon Strip (Only in Canvas mode when a sheet is active) */}
+        {/* Row 2 & 3: Classic Horizontal CAD Drawing Tools + Controls (above full-width canvas) */}
         {workspaceMode === 'canvas' && activeSheet && (
-          <div className="px-3 py-1.5 flex flex-wrap items-center gap-2 text-[11px] bg-white dark:bg-slate-900">
-            {/* Group 1: Peta */}
-            <div className="flex items-center gap-1.5">
-              {!isMapConnected ? (
-                <button
-                  type="button"
-                  onClick={handleConnectMap}
-                  className="px-2.5 py-1 rounded-md font-semibold border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                >
-                  <MapIcon className="w-3.5 h-3.5" />
-                  <span>Hubungkan Peta</span>
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleShowMap(!isMapVisible)}
-                    className={`px-2.5 py-1 rounded-md font-semibold border inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
-                      isMapVisible
-                        ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
-                        : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
-                    }`}
-                  >
-                    {isMapVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    <span>{isMapVisible ? 'Sembunyikan Peta' : 'Tampilkan Peta'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowMapDrawer((s) => !s)}
-                    className={`px-2.5 py-1 rounded-md font-semibold border inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                      showMapDrawer
-                        ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-300 dark:border-sky-700 text-sky-700 dark:text-sky-300'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                    }`}
-                    title="Buka Pengaturan Peta, Cari Lokasi & Lompat ke Tagging"
-                  >
-                    <SlidersHorizontal className="w-3 h-3" />
-                    <span>Atur Peta</span>
-                    <ChevronDown
-                      className={`w-3 h-3 transition-transform ${showMapDrawer ? 'rotate-180' : ''}`}
-                    />
-                  </button>
-                </>
-              )}
-            </div>
-
-            <div className="hidden sm:block w-px h-5 bg-slate-200 dark:bg-slate-700" />
-
-            {/* Group 2: Gaya Label & Status Pekerjaan */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                <span className="px-1.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                  Label:
-                </span>
-                {(['kotak', 'balon'] as AsbuiltCalloutStyle[]).map((style) => {
-                  const isActive = (activeSheet.defaultCalloutStyle || 'kotak') === style;
+          <div className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-900">
+            {/* Horizontal Alat Gambar Toolbar */}
+            <div className="px-3 py-2 space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {stencilGroups.flatMap((g) => g.items).map((tool) => {
+                  const active = toolMode === tool.id;
                   return (
                     <button
-                      key={style}
+                      key={tool.id}
                       type="button"
-                      onClick={() => applyCalloutStyleToAllNodes(style)}
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold capitalize cursor-pointer ${
-                        isActive
-                          ? 'bg-white dark:bg-slate-900 shadow-xs text-slate-900 dark:text-white'
-                          : 'text-slate-500 dark:text-slate-400 hover:text-slate-900'
+                      onClick={() => {
+                        setToolMode(tool.id);
+                        setPendingLineStart(null);
+                        if (tool.id !== 'add-road') {
+                          setPendingRoadPoints([]);
+                        }
+                      }}
+                      title={tool.hint}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-500 text-sky-900 dark:text-sky-100 ring-1 ring-sky-500/40'
+                          : 'bg-slate-50/70 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
-                      {style}
+                      <span className="inline-flex items-center justify-center shrink-0">
+                        {renderToolStencilSvg(tool.id)}
+                      </span>
+                      <span>{tool.label}</span>
                     </button>
                   );
                 })}
-                {(activeSheet.defaultCalloutStyle || 'kotak') === 'balon' && (
-                  <div className="inline-flex items-center gap-0.5 pl-1 ml-0.5 border-l border-slate-300 dark:border-slate-600">
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-slate-600 dark:text-slate-300">
+                    Topang Otomatis Tiang:
+                  </span>
+                  {(
+                    [
+                      { id: 'none', label: 'Tanpa' },
+                      { id: 'topang-tarik', label: 'Topang Tarik' },
+                      { id: 'topang-tekan', label: 'Topang Tekan' },
+                      { id: 'kontramast', label: 'Kontramast' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setDefaultPoleStay(opt.id)}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                        defaultPoleStay === opt.id
+                          ? 'bg-sky-600 border-sky-600 text-white'
+                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                  {defaultPoleStay !== 'none' && (
+                    <div className="inline-flex items-center gap-1 pl-1.5 ml-0.5 border-l border-slate-200 dark:border-slate-700">
+                      <span className="text-[10px] text-slate-500 font-semibold">Arah:</span>
+                      {[
+                        { label: '↑', deg: -90, title: 'Atas (-90°)' },
+                        { label: '↓', deg: 90, title: 'Bawah (90°)' },
+                        { label: '←', deg: 180, title: 'Kiri (180°)' },
+                        { label: '→', deg: 0, title: 'Kanan (0°)' },
+                      ].map((dir) => (
+                        <button
+                          key={dir.deg}
+                          type="button"
+                          title={dir.title}
+                          onClick={() => setDefaultPoleStayAngle(dir.deg)}
+                          className={`w-5 h-5 rounded text-[10px] font-bold border cursor-pointer ${
+                            defaultPoleStayAngle === dir.deg
+                              ? 'bg-slate-900 dark:bg-sky-500 text-white border-slate-900 dark:border-sky-500'
+                              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {dir.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {activeStencilHint && (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {activeStencilHint}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Secondary Controls: Map, Label, Status, Snap/Scale, View */}
+            <div className="px-3 py-1.5 flex flex-wrap items-center gap-2 text-[11px] bg-slate-50/50 dark:bg-slate-950/30">
+              {/* Group 1: Peta */}
+              <div className="flex items-center gap-1.5">
+                {!isMapConnected ? (
+                  <button
+                    type="button"
+                    onClick={handleConnectMap}
+                    className="px-2.5 py-1 rounded-md font-semibold border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <MapIcon className="w-3.5 h-3.5" />
+                    <span>Hubungkan Peta</span>
+                  </button>
+                ) : (
+                  <>
                     <button
                       type="button"
-                      onClick={() => applyCalloutStyleToAllNodes('balon', 'top')}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
-                        defaultBalloonSide === 'top'
-                          ? 'bg-sky-600 text-white'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700'
+                      onClick={() => handleToggleShowMap(!isMapVisible)}
+                      className={`px-2.5 py-1 rounded-md font-semibold border inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                        isMapVisible
+                          ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                          : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                       }`}
-                      title="Tempatkan semua titik balon di bagian Atas tiang"
                     >
-                      ↑ Atas
+                      {isMapVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      <span>{isMapVisible ? 'Sembunyikan Peta' : 'Tampilkan Peta'}</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => applyCalloutStyleToAllNodes('balon', 'bottom')}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
-                        defaultBalloonSide === 'bottom'
-                          ? 'bg-sky-600 text-white'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700'
-                      }`}
-                      title="Tempatkan semua titik balon di bagian Bawah tiang"
+                      onClick={() => handleFitMapToContent(false)}
+                      className="px-2.5 py-1 rounded-md font-semibold border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      title="Paskan tampilan peta dan zoom otomatis ke titik tiang & jalur KML (Shortcut: F)"
                     >
-                      ↓ Bawah
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>Paskan Peta</span>
                     </button>
-                  </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowMapDrawer((s) => !s)}
+                      className={`px-2.5 py-1 rounded-md font-semibold border inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                        showMapDrawer
+                          ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-300 dark:border-sky-700 text-sky-700 dark:text-sky-300'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      }`}
+                      title="Buka Pengaturan Peta, Cari Lokasi & Lompat ke Tagging"
+                    >
+                      <SlidersHorizontal className="w-3 h-3" />
+                      <span>Atur Peta</span>
+                      <ChevronDown
+                        className={`w-3 h-3 transition-transform ${showMapDrawer ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                  </>
                 )}
               </div>
 
-              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                <span className="px-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                  Uk:
-                </span>
-                {[
-                  { val: 1, label: '100%' },
-                  { val: 0.8, label: '80%' },
-                  { val: 0.65, label: '65%' },
-                ].map((opt) => (
-                  <button
-                    key={opt.val}
-                    type="button"
-                    onClick={() => handleSetCalloutScale(opt.val)}
-                    title={`Atur ukuran balon/label menjadi ${opt.label}`}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
-                      Math.abs(activeCalloutScale - opt.val) < 0.05
-                        ? 'bg-white dark:bg-slate-900 shadow-xs text-slate-900 dark:text-white'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => handleSpreadBalloons()}
-                  disabled={activeSheet.nodes.length < 2}
-                  title="Sebarkan otomatis balon/label yang saling bertumpuk"
-                  className="ml-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-600 hover:bg-sky-700 text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
-                >
-                  Rapikan Balon
-                </button>
-              </div>
+              <div className="hidden sm:block w-px h-5 bg-slate-200 dark:bg-slate-700" />
 
-              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                <span className="px-1.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                  Status:
-                </span>
-                {(['baru', 'rehab', 'bongkar', 'existing'] as AsbuiltWorkStatus[]).map((st) => {
-                  const active = activeWorkStatus === st;
-                  return (
+              {/* Group 2: Gaya Label & Status Pekerjaan */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <span className="px-1.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                    Label:
+                  </span>
+                  {(['kotak', 'balon'] as AsbuiltCalloutStyle[]).map((style) => {
+                    const isActive = (activeSheet.defaultCalloutStyle || 'kotak') === style;
+                    return (
+                      <button
+                        key={style}
+                        type="button"
+                        onClick={() => applyCalloutStyleToAllNodes(style)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold capitalize cursor-pointer ${
+                          isActive
+                            ? 'bg-white dark:bg-slate-900 shadow-xs text-slate-900 dark:text-white'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900'
+                        }`}
+                      >
+                        {style}
+                      </button>
+                    );
+                  })}
+                  {(activeSheet.defaultCalloutStyle || 'kotak') === 'balon' && (
+                    <div className="inline-flex items-center gap-0.5 pl-1 ml-0.5 border-l border-slate-300 dark:border-slate-600">
+                      <button
+                        type="button"
+                        onClick={() => applyCalloutStyleToAllNodes('balon', 'top')}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                          defaultBalloonSide === 'top'
+                            ? 'bg-sky-600 text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700'
+                        }`}
+                        title="Tempatkan semua titik balon di bagian Atas tiang"
+                      >
+                        ↑ Atas
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applyCalloutStyleToAllNodes('balon', 'bottom')}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                          defaultBalloonSide === 'bottom'
+                            ? 'bg-sky-600 text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700'
+                        }`}
+                        title="Tempatkan semua titik balon di bagian Bawah tiang"
+                      >
+                        ↓ Bawah
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <span className="px-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                    Uk:
+                  </span>
+                  {[
+                    { val: 1, label: '100%' },
+                    { val: 0.8, label: '80%' },
+                    { val: 0.65, label: '65%' },
+                  ].map((opt) => (
                     <button
-                      key={st}
+                      key={opt.val}
                       type="button"
-                      onClick={() => setActiveWorkStatus(st)}
-                      title={WORK_STATUS_LABELS[st]}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-1 capitalize cursor-pointer ${
-                        active
+                      onClick={() => handleSetCalloutScale(opt.val)}
+                      title={`Atur ukuran balon/label menjadi ${opt.label}`}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                        Math.abs(activeCalloutScale - opt.val) < 0.05
                           ? 'bg-white dark:bg-slate-900 shadow-xs text-slate-900 dark:text-white'
                           : 'text-slate-500 dark:text-slate-400 hover:text-slate-900'
                       }`}
                     >
-                      <span
-                        className="w-2 h-2 rounded-xs border border-black/30 shrink-0"
-                        style={{ backgroundColor: WORK_STATUS_COLORS[st] }}
-                      />
-                      <span>{st}</span>
+                      {opt.label}
                     </button>
-                  );
-                })}
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => handleSpreadBalloons()}
+                    disabled={activeSheet.nodes.length < 2}
+                    title="Sebarkan otomatis balon/label yang saling bertumpuk"
+                    className="ml-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-600 hover:bg-sky-700 text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                  >
+                    Rapikan Balon
+                  </button>
+                </div>
+
+                <div className="inline-flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <span className="px-1.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                    Status:
+                  </span>
+                  {(['baru', 'rehab', 'bongkar', 'existing'] as AsbuiltWorkStatus[]).map((st) => {
+                    const active = activeWorkStatus === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setActiveWorkStatus(st)}
+                        title={WORK_STATUS_LABELS[st]}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold inline-flex items-center gap-1 capitalize cursor-pointer ${
+                          active
+                            ? 'bg-white dark:bg-slate-900 shadow-xs text-slate-900 dark:text-white'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900'
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-xs border border-black/30 shrink-0"
+                          style={{ backgroundColor: WORK_STATUS_COLORS[st] }}
+                        />
+                        <span>{st}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
 
-            <div className="hidden md:block w-px h-5 bg-slate-200 dark:bg-slate-700" />
+              <div className="hidden md:block w-px h-5 bg-slate-200 dark:bg-slate-700" />
 
-            {/* Group 3: Penyelarasan & Kalkulasi CAD */}
-            <div className="flex flex-wrap items-center gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setAutoSnapToRoad((v) => !v);
-                  flashNotice(
-                    !autoSnapToRoad
-                      ? 'Auto-Snap Jalan aktif: tiang otomatis menempel ke garis jalan'
-                      : 'Auto-Snap Jalan dimatikan'
-                  );
-                }}
-                className={`px-2 py-1 rounded-md text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer border ${
-                  autoSnapToRoad
-                    ? 'bg-sky-600 border-sky-600 text-white'
-                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                <Magnet className="w-3 h-3" />
-                <span>Snap: {autoSnapToRoad ? 'On' : 'Off'}</span>
-              </button>
-              <select
-                value={snapOffsetPx}
-                onChange={(e) => setSnapOffsetPx(Number(e.target.value))}
-                title="Posisi penyelarasan tiang terhadap garis jalan"
-                className="px-1.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-semibold cursor-pointer"
-              >
-                <option value={0}>Tepat Garis</option>
-                <option value={-10}>Bahu Kiri</option>
-                <option value={10}>Bahu Kanan</option>
-              </select>
-              <button
-                type="button"
-                onClick={handleSnapAllPolesToRoads}
-                className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
-                title="Selaraskan semua koordinat tiang ke garis jalan terdekat"
-              >
-                Selaraskan Tiang
-              </button>
-              {isMapConnected && (
-                <button
-                  type="button"
-                  onClick={() => void handleComputeRoadFromPolesRoute()}
-                  disabled={isComputingRoadRoute}
-                  className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
-                  title="Tarik garis jalan abu-abu otomatis mengikuti jalan peta"
-                >
-                  {isComputingRoadRoute ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                  ) : (
-                    <Route className="w-3 h-3 text-slate-500" />
-                  )}
-                  <span>Jalan Peta</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleRecalculateAllLineSpans}
-                className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                title="Hitung otomatis jarak antar tiang (meter)"
-              >
-                <Ruler className="w-3 h-3 text-emerald-600" />
-                <span>Jarak (m)</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSplitSheetIntoTwoParts}
-                disabled={activeSheet.nodes.length < 4}
-                className="px-2 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-[10px] font-bold text-amber-800 dark:text-amber-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-45"
-                title="Bagi gambar jalur panjang menjadi 2 lembar (Bagian 1 & Bagian 2) dengan zoom dan balon rapi"
-              >
-                <Scissors className="w-3 h-3" />
-                <span>Bagi 2 Bagian</span>
-              </button>
-              {scaleInfo && (
+              {/* Group 3: Penyelarasan & Kalkulasi CAD */}
+              <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
                   onClick={() => {
-                    setShowInspectorPane(true);
-                    setInspectorTab('etiket');
+                    setAutoSnapToRoad((v) => !v);
+                    flashNotice(
+                      !autoSnapToRoad
+                        ? 'Auto-Snap Jalan aktif: tiang otomatis menempel ke garis jalan'
+                        : 'Auto-Snap Jalan dimatikan'
+                    );
                   }}
-                  title="Klik untuk ubah Skala Gambar pada Etiket"
-                  className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[10px] font-mono font-bold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
+                  className={`px-2 py-1 rounded-md text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer border ${
+                    autoSnapToRoad
+                      ? 'bg-sky-600 border-sky-600 text-white'
+                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
                 >
-                  Skala {scaleInfo.label}
+                  <Magnet className="w-3 h-3" />
+                  <span>Snap: {autoSnapToRoad ? 'On' : 'Off'}</span>
                 </button>
-              )}
-            </div>
-
-            {/* Group 4: Visio Panels & History (Right aligned) */}
-            <div className="flex items-center gap-1 ml-auto">
-              <button
-                type="button"
-                onClick={() => setShowStencilPane((s) => !s)}
-                className={`px-2 py-1 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                  showStencilPane
-                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
-                title="Tampilkan / Sembunyikan Panel Shapes (Kiri)"
-              >
-                <PanelLeft className="w-3 h-3" />
-                <span className="hidden xl:inline">Shapes</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowInspectorPane((s) => !s)}
-                className={`px-2 py-1 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                  showInspectorPane
-                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
-                title="Tampilkan / Sembunyikan Panel Properti (Kanan)"
-              >
-                <PanelRight className="w-3 h-3" />
-                <span className="hidden xl:inline">Properti</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowCoordsOnCanvas((s) => !s)}
-                className={`px-2 py-1 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                  showCoordsOnCanvas
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
-                title="Tampilkan / Sembunyikan Label Koordinat GPS pada Gambar Kanvas"
-              >
-                <MapPin className="w-3 h-3" />
-                <span className="hidden xl:inline">Koordinat</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowDataTableDrawer((s) => !s)}
-                className={`px-2 py-1 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                  showDataTableDrawer
-                    ? 'bg-sky-600 text-white border-sky-600'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
-                title="Buka / Tutup Tabel Data Elemen (Tiang, Kabel, Jalan)"
-              >
-                <Table2 className="w-3 h-3" />
-                <span className="hidden xl:inline">Tabel Data</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleUndo}
-                disabled={undoStack.length === 0}
-                className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
-                title="Undo Perubahan Terakhir"
-              >
-                <Undo2 className="w-3.5 h-3.5" />
-              </button>
-              {confirmClearCanvas ? (
-                <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800">
-                  <span className="text-[10px] font-bold text-rose-700 dark:text-rose-300">
-                    Kosongkan?
-                  </span>
+                <select
+                  value={snapOffsetPx}
+                  onChange={(e) => setSnapOffsetPx(Number(e.target.value))}
+                  title="Posisi penyelarasan tiang terhadap garis jalan"
+                  className="px-1.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-semibold cursor-pointer"
+                >
+                  <option value={0}>Tepat Garis</option>
+                  <option value={-10}>Bahu Kiri</option>
+                  <option value={10}>Bahu Kanan</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleSnapAllPolesToRoads}
+                  className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
+                  title="Selaraskan semua koordinat tiang ke garis jalan terdekat"
+                >
+                  Selaraskan Tiang
+                </button>
+                {isMapConnected && (
+                  <button
+                    type="button"
+                    onClick={() => void handleComputeRoadFromPolesRoute()}
+                    disabled={isComputingRoadRoute}
+                    className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                    title="Tarik garis jalan abu-abu otomatis mengikuti jalan peta"
+                  >
+                    {isComputingRoadRoute ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Route className="w-3 h-3 text-slate-500" />
+                    )}
+                    <span>Jalan Peta</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleRecalculateAllLineSpans}
+                  className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  title="Hitung otomatis jarak antar tiang (meter)"
+                >
+                  <Ruler className="w-3 h-3 text-emerald-600" />
+                  <span>Jarak (m)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSplitSheetIntoTwoParts}
+                  disabled={activeSheet.nodes.length < 4}
+                  className="px-2 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-[10px] font-bold text-amber-800 dark:text-amber-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-45"
+                  title="Bagi gambar jalur panjang menjadi 2 lembar (Bagian 1 & Bagian 2) dengan zoom dan balon rapi"
+                >
+                  <Scissors className="w-3 h-3" />
+                  <span>Bagi 2 Bagian</span>
+                </button>
+                {scaleInfo && (
                   <button
                     type="button"
                     onClick={() => {
-                      commitSheet({
-                        ...activeSheet,
-                        nodes: [],
-                        lines: [],
-                        roads: [],
-                        stays: [],
-                        annotations: [],
-                      });
-                      setSelectedEntity(null);
-                      setConfirmClearCanvas(false);
-                      flashNotice('Semua item gambar di kanvas dikosongkan');
+                      setInspectorTab('etiket');
+                      inspectorPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                     }}
-                    className="p-0.5 text-rose-600 cursor-pointer"
+                    title="Klik untuk ubah Skala Gambar pada Etiket"
+                    className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[10px] font-mono font-bold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
                   >
-                    <Check className="w-3 h-3" />
+                    Skala {scaleInfo.label}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearCanvas(false)}
-                    className="p-0.5 text-slate-500 cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ) : (
+                )}
+              </div>
+
+              {/* Group 4: View, Koordinat & Undo */}
+              <div className="flex items-center gap-1 ml-auto">
                 <button
                   type="button"
-                  onClick={() => setConfirmClearCanvas(true)}
-                  className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 hover:bg-rose-50 cursor-pointer"
-                  title="Kosongkan Kanvas"
+                  onClick={() => setShowCoordsOnCanvas((s) => !s)}
+                  className={`px-2 py-1 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                    showCoordsOnCanvas
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                  title="Tampilkan / Sembunyikan Label Koordinat GPS pada Gambar Kanvas"
                 >
-                  <Eraser className="w-3.5 h-3.5" />
+                  <MapPin className="w-3 h-3" />
+                  <span>Koordinat</span>
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  disabled={undoStack.length === 0}
+                  className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
+                  title="Undo Perubahan Terakhir"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                {confirmClearCanvas ? (
+                  <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800">
+                    <span className="text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                      Kosongkan?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        commitSheet({
+                          ...activeSheet,
+                          nodes: [],
+                          lines: [],
+                          roads: [],
+                          stays: [],
+                          annotations: [],
+                        });
+                        setSelectedEntity(null);
+                        setConfirmClearCanvas(false);
+                        flashNotice('Semua item gambar di kanvas dikosongkan');
+                      }}
+                      className="p-0.5 text-rose-600 cursor-pointer"
+                    >
+                      <Check className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearCanvas(false)}
+                      className="p-0.5 text-slate-500 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearCanvas(true)}
+                    className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 cursor-pointer"
+                    title="Kosongkan Kanvas"
+                  >
+                    <Eraser className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -6431,137 +6875,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
             </div>
           )}
 
-          {/* Visio Studio Frame */}
+          {/* Full-Width CAD Drawing Sheet Frame */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
-            <div className="flex flex-col lg:flex-row min-h-[680px]">
-              {/* LEFT PANE: Visio Shapes / Stencil Gallery */}
-              {showStencilPane && (
-                <aside className="w-full lg:w-56 shrink-0 bg-slate-50/70 dark:bg-slate-950/60 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 flex flex-col">
-                  <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                      Shapes — Jaringan
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowStencilPane(false)}
-                      className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                      title="Sembunyikan Panel Shapes"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="p-2.5 space-y-3 overflow-y-auto flex-1">
-                    {stencilGroups.map((group) => (
-                      <div key={group.title} className="space-y-1.5">
-                        <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                          {group.title}
-                        </div>
-                        <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-2 gap-1.5">
-                          {group.items.map((tool) => {
-                            const active = toolMode === tool.id;
-                            return (
-                              <button
-                                key={tool.id}
-                                type="button"
-                                onClick={() => {
-                                  setToolMode(tool.id);
-                                  setPendingLineStart(null);
-                                  if (tool.id !== 'add-road') {
-                                    setPendingRoadPoints([]);
-                                  }
-                                }}
-                                title={tool.hint}
-                                className={`flex flex-col items-center justify-center gap-1 px-1.5 py-2 rounded-lg border text-center transition-colors cursor-pointer ${
-                                  active
-                                    ? 'bg-sky-50 dark:bg-sky-950/50 border-sky-500 text-sky-900 dark:text-sky-100 ring-1 ring-sky-500/40'
-                                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/70'
-                                }`}
-                              >
-                                <div className="h-5 flex items-center justify-center">
-                                  {renderToolStencilSvg(tool.id)}
-                                </div>
-                                <span className="text-[10px] font-semibold leading-tight">
-                                  {tool.label}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                        {group.title === 'Tiang, Gardu & Bangunan' && (
-                          <div className="mt-1.5 p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5">
-                            <div className="flex items-center justify-between text-[10px] font-bold text-slate-600 dark:text-slate-300">
-                              <span>Topang Otomatis Tiang</span>
-                              {defaultPoleStay !== 'none' && (
-                                <span className="text-sky-600 dark:text-sky-400">Aktif</span>
-                              )}
-                            </div>
-                            <div className="grid grid-cols-2 gap-1">
-                              {(
-                                [
-                                  { id: 'none', label: 'Tanpa' },
-                                  { id: 'topang-tarik', label: 'Topang Tarik' },
-                                  { id: 'topang-tekan', label: 'Topang Tekan' },
-                                  { id: 'kontramast', label: 'Kontramast' },
-                                ] as const
-                              ).map((opt) => (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  onClick={() => setDefaultPoleStay(opt.id)}
-                                  className={`px-1.5 py-1 rounded text-[10px] font-semibold border cursor-pointer truncate ${
-                                    defaultPoleStay === opt.id
-                                      ? 'bg-sky-600 border-sky-600 text-white'
-                                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              ))}
-                            </div>
-                            {defaultPoleStay !== 'none' && (
-                              <div className="flex items-center justify-between gap-1 pt-0.5">
-                                <span className="text-[9px] text-slate-500 font-medium">Arah:</span>
-                                <div className="flex items-center gap-0.5">
-                                  {[
-                                    { label: '↑', deg: -90, title: 'Atas (-90°)' },
-                                    { label: '↓', deg: 90, title: 'Bawah (90°)' },
-                                    { label: '←', deg: 180, title: 'Kiri (180°)' },
-                                    { label: '→', deg: 0, title: 'Kanan (0°)' },
-                                  ].map((dir) => (
-                                    <button
-                                      key={dir.deg}
-                                      type="button"
-                                      title={dir.title}
-                                      onClick={() => setDefaultPoleStayAngle(dir.deg)}
-                                      className={`w-5 h-5 rounded text-[10px] font-bold border cursor-pointer ${
-                                        defaultPoleStayAngle === dir.deg
-                                          ? 'bg-slate-900 dark:bg-sky-500 text-white border-slate-900 dark:border-sky-500'
-                                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                                      }`}
-                                    >
-                                      {dir.label}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-
-                  {activeStencilHint && (
-                    <div className="px-3 py-2 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
-                      {activeStencilHint}
-                    </div>
-                  )}
-                </aside>
-              )}
-
-              {/* CENTER PANE: Visio Drafting Viewport + Quick Selection Bar + Bottom Status Bar */}
-              <div className="flex-1 min-w-0 flex flex-col bg-slate-200/75 dark:bg-slate-950">
+            <div className="w-full flex flex-col bg-slate-200/75 dark:bg-slate-950">
                 {/* Floating Quick Edit & Delete Bar for Selected Canvas Item */}
                 {(selectedEntity || toolMode === 'delete-item') && (
                   <div className="px-3 py-1.5 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -6802,7 +7118,10 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           <>
                             <button
                               type="button"
-                              onClick={() => setInspectorTab('selected')}
+                              onClick={() => {
+                                setInspectorTab('selected');
+                                inspectorPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                              }}
                               className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold cursor-pointer"
                             >
                               Edit Properti
@@ -6873,14 +7192,14 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 )}
 
                 <div
-                  className="flex-1 p-2 sm:p-4 overflow-auto relative"
+                  className="w-full p-2 sm:p-4 overflow-auto relative"
                   onClick={() => setContextMenu(null)}
                 >
                   <div
                     className="mx-auto bg-white text-black border-[3px] border-black shadow-xl select-none transition-transform origin-top-left"
                     style={{
-                      width: `${Math.max(820, Math.round((1060 * zoomPercent) / 100))}px`,
-                      minHeight: `${Math.round((700 * zoomPercent) / 100)}px`,
+                      width: `${Math.max(880, Math.round((1180 * zoomPercent) / 100))}px`,
+                      minHeight: `${Math.round((720 * zoomPercent) / 100)}px`,
                     }}
                   >
                     <div className="grid grid-cols-12 h-full">
@@ -6892,14 +7211,171 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                           aspectRatio: `${activeSheet.canvasWidth} / ${activeSheet.canvasHeight}`,
                         }}
                       >
+                        {/* Floating Canvas Quick-HUD for effortless panning, fitting & zooming */}
+                        <div
+                          data-export-ignore="true"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute top-2.5 left-2.5 z-20 flex flex-wrap items-center gap-1 px-1.5 py-1 rounded-xl bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200/90 dark:border-slate-700 shadow-lg text-[11px]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setToolMode('select')}
+                            className={`px-2 py-1 rounded-lg font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                              toolMode === 'select' && !isSpacePanning
+                                ? 'bg-sky-600 text-white shadow-xs'
+                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                            title="Pilih & geser tiang/balon/kabel (Shortcut: V · Dobel-klik tiang untuk edit)"
+                          >
+                            <MousePointer2 className="w-3 h-3" />
+                            <span>Pilih</span>
+                          </button>
+
+                          {isMapVisible && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setToolMode((prev) => (prev === 'pan-map' ? 'select' : 'pan-map'))
+                              }
+                              className={`px-2 py-1 rounded-lg font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                toolMode === 'pan-map' || isSpacePanning
+                                  ? 'bg-emerald-600 text-white shadow-xs'
+                                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                              title="Geser & zoom peta di belakang gambar (Shortcut: H atau tahan Spasi + Seret)"
+                            >
+                              <Hand className="w-3 h-3" />
+                              <span>{isSpacePanning ? 'Spasi: Geser' : 'Geser Peta'}</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setToolMode((prev) =>
+                                prev === 'delete-item' ? 'select' : 'delete-item'
+                              )
+                            }
+                            className={`px-2 py-1 rounded-lg font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                              toolMode === 'delete-item'
+                                ? 'bg-rose-600 text-white shadow-xs'
+                                : 'text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                            }`}
+                            title="Klik elemen untuk menghapus (atau tekan tombol Delete)"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+
+                          {isMapConnected && (
+                            <>
+                              <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+                              <button
+                                type="button"
+                                onClick={() => handleFitMapToContent(false)}
+                                className="px-2 py-1 rounded-lg font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 inline-flex items-center gap-1 cursor-pointer"
+                                title="Paskan peta otomatis ke seluruh titik KML / tiang (Shortcut: F)"
+                              >
+                                <Maximize2 className="w-3 h-3" />
+                                <span>Paskan</span>
+                              </button>
+
+                              {isMapVisible && (
+                                <>
+                                  <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 overflow-hidden">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleZoomMapStep(-0.5)}
+                                      className="px-1.5 py-1 hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer font-bold"
+                                      title="Perkecil zoom peta"
+                                    >
+                                      −
+                                    </button>
+                                    <span className="px-1.5 text-[10px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                                      Z{(liveCamera?.zoom ?? activeSheet.mapAnchor?.zoom ?? 17).toFixed(1)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleZoomMapStep(0.5)}
+                                      className="px-1.5 py-1 hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer font-bold"
+                                      title="Perbesar zoom peta"
+                                    >
+                                      +
+                                    </button>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleUpdateMapProps({
+                                        mapTypeId:
+                                          (activeSheet.mapAnchor?.mapTypeId || 'satellite') === 'roadmap'
+                                            ? 'satellite'
+                                            : 'roadmap',
+                                        showMap: true,
+                                      })
+                                    }
+                                    className="px-2 py-1 rounded-lg font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                    title="Ganti tampilan peta Satelit / Peta Jalan"
+                                  >
+                                    {(activeSheet.mapAnchor?.mapTypeId || 'satellite') === 'roadmap'
+                                      ? 'Satelit'
+                                      : 'Peta Jalan'}
+                                  </button>
+                                </>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => handleToggleShowMap(!isMapVisible)}
+                                className="p-1 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                title={isMapVisible ? 'Sembunyikan Peta' : 'Tampilkan Peta'}
+                              >
+                                {isMapVisible ? (
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Eye className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </>
+                          )}
+
+                          <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+                          <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => setZoomPercent((z) => Math.max(60, z - 15))}
+                              className="px-1.5 py-1 hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer font-bold"
+                              title="Perkecil kertas gambar"
+                            >
+                              −
+                            </button>
+                            <span className="px-1.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                              {zoomPercent}%
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setZoomPercent((z) => Math.min(180, z + 15))}
+                              className="px-1.5 py-1 hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer font-bold"
+                              title="Perbesar kertas gambar"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+
                         {/* Layer 0: Google Maps Underlay (Only rendered when connected & showMap is ON) */}
                         {isMapVisible && effectiveAnchor && (
                           <div
                             className={`absolute inset-0 z-0 ${
-                              toolMode === 'pan-map' ? 'pointer-events-auto' : 'pointer-events-none'
+                              toolMode === 'pan-map' || isSpacePanning
+                                ? 'pointer-events-auto cursor-grab active:cursor-grabbing'
+                                : 'pointer-events-none'
                             }`}
                           >
                             <AsbuiltMapCanvasBridge
+                              sheetId={activeSheet.id}
+                              cameraJumpToken={cameraJumpToken}
                               center={{
                                 lat: effectiveAnchor.centerLat,
                                 lng: effectiveAnchor.centerLng,
@@ -6907,7 +7383,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                               zoom={effectiveAnchor.zoom}
                               mapTypeId={activeSheet.mapAnchor?.mapTypeId || 'satellite'}
                               roadOnlyStyle={roadOnlyStyle}
-                              interactive={toolMode === 'pan-map'}
+                              interactive={toolMode === 'pan-map' || isSpacePanning}
                               opacity={activeSheet.mapAnchor?.mapOpacity ?? 0.85}
                               onCameraChange={handleCameraChange}
                               onCameraIdle={handleCameraIdle}
@@ -6940,7 +7416,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                 className={`relative z-10 w-full h-full block touch-none ${
                   isMapVisible ? 'bg-transparent' : 'bg-white'
                 } ${
-                  toolMode === 'pan-map'
+                  toolMode === 'pan-map' || isSpacePanning
                     ? 'pointer-events-none'
                     : toolMode === 'select'
                       ? 'cursor-default'
@@ -7624,6 +8100,15 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   return (
                     <g
                       key={node.id}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedEntity({ type: 'node', id: node.id });
+                        setInspectorTab('selected');
+                        inspectorPanelRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'nearest',
+                        });
+                      }}
                       onClick={(e) => {
                         e.stopPropagation();
                         setContextMenu(null);
@@ -8713,8 +9198,8 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                     transform={`translate(20, ${activeSheet.canvasHeight - 40})`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setShowInspectorPane(true);
                       setInspectorTab('etiket');
+                      inspectorPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                     }}
                     className="cursor-pointer"
                   >
@@ -8924,7 +9409,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                     )}
                   </div>
 
-                {/* Visio Bottom Drafting Status Bar */}
+                {/* Bottom Canvas Status & Zoom Bar */}
                 <div className="px-3 py-1.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="font-mono tabular-nums">
@@ -8984,63 +9469,47 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         <RotateCcw className="w-3 h-3" />
                       </button>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowDataTableDrawer((p) => !p)}
-                      className={`px-2.5 py-1 rounded border text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
-                        showDataTableDrawer
-                          ? 'app-accent-btn border-transparent'
-                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      <Table2 className="w-3 h-3" />
-                      Tabel Data
-                    </button>
                   </div>
                 </div>
               </div>
+          </div>
 
-              {/* RIGHT PANE: Docked Visio Properties / Inspector Pane */}
-              {showInspectorPane && (
-                <aside className="w-full lg:w-80 xl:w-[350px] shrink-0 bg-white dark:bg-slate-900 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 flex flex-col">
-                  <div className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1">
-                      {(
-                        [
-                          { id: 'selected', label: 'Terpilih', icon: <MousePointer2 className="w-3 h-3" /> },
-                          { id: 'etiket', label: 'Etiket', icon: <FileText className="w-3 h-3" /> },
-                          { id: 'legend', label: 'Legenda', icon: <ListChecks className="w-3 h-3" /> },
-                        ] as const
-                      ).map((tab) => (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setRightPaneTab(tab.id)}
-                          className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
-                            rightPaneTab === tab.id
-                              ? 'app-accent-btn'
-                              : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          {tab.icon}
-                          <span>{tab.label}</span>
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowInspectorPane(false)}
-                      className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
-                      title="Tutup Panel Properti"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+          {/* UNIFIED BOTTOM INSPECTOR & DATA TABLES PANEL */}
+          <div
+            ref={inspectorPanelRef}
+            className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs"
+          >
+            <div className="flex flex-wrap items-center gap-1 px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800">
+              {(
+                [
+                  { id: 'selected', label: 'Terpilih', icon: <MousePointer2 className="w-3.5 h-3.5" /> },
+                  { id: 'nodes', label: `Tiang & Gardu (${activeSheet.nodes.length})`, icon: <CircleDot className="w-3.5 h-3.5" /> },
+                  { id: 'lines', label: `Kabel SUTM/SUTR (${activeSheet.lines.length})`, icon: <GitCommitHorizontal className="w-3.5 h-3.5" /> },
+                  { id: 'roads', label: `Garis Jalan (${(activeSheet.roads || []).length})`, icon: <Route className="w-3.5 h-3.5" /> },
+                  { id: 'stays-text', label: `Topang & Teks (${activeSheet.stays.length + activeSheet.annotations.length})`, icon: <Type className="w-3.5 h-3.5" /> },
+                  { id: 'etiket', label: 'Etiket', icon: <FileText className="w-3.5 h-3.5" /> },
+                  { id: 'legend', label: 'Legenda', icon: <ListChecks className="w-3.5 h-3.5" /> },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setInspectorTab(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                    inspectorTab === tab.id
+                      ? 'app-accent-btn'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                </button>
+              ))}
+            </div>
 
-                  <div className="p-3.5 overflow-y-auto lg:max-h-[720px] space-y-3 flex-1">
-                    {/* PANE TAB 1: Selected Element Inspector */}
-                    {rightPaneTab === 'selected' && (
+            <div className="p-4 space-y-3">
+              {/* TAB 1: Selected Element Inspector */}
+              {inspectorTab === 'selected' && (
                       <div>
                         {!selectedEntity && (
                           <div className="py-6 px-3 text-center space-y-3 rounded-lg border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-950/40">
@@ -9056,24 +9525,24 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                             <div className="flex flex-wrap justify-center gap-1.5 pt-1">
                               <button
                                 type="button"
-                                onClick={() => setRightPaneTab('etiket')}
+                                onClick={() => setInspectorTab('nodes')}
+                                className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Lihat Tabel Tiang &amp; Gardu
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setInspectorTab('etiket')}
                                 className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold cursor-pointer"
                               >
                                 Edit Etiket
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setRightPaneTab('legend')}
+                                onClick={() => setInspectorTab('legend')}
                                 className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold cursor-pointer"
                               >
                                 Edit Legenda
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setShowDataTableDrawer(true)}
-                                className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold cursor-pointer"
-                              >
-                                Buka Tabel Data
                               </button>
                             </div>
                           </div>
@@ -10091,9 +10560,9 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                       </div>
                     )}
 
-                    {/* PANE TAB 2: Etiket & Kop Perusahaan */}
-                    {rightPaneTab === 'etiket' && (
-                      <div className="space-y-2.5 text-xs">
+                    {/* TAB: Etiket & Kop Perusahaan */}
+                    {inspectorTab === 'etiket' && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                             Nama Sheet (Menu Pilihan)
@@ -10371,8 +10840,8 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                       </div>
                     )}
 
-                    {/* PANE TAB 3: Legend / Keterangan Gambar */}
-                    {rightPaneTab === 'legend' && (
+                    {/* TAB: Legend / Keterangan Gambar */}
+                    {inspectorTab === 'legend' && (
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
@@ -10397,7 +10866,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                             </button>
                           </div>
                         </div>
-                        <div className="space-y-2">
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
                           {sortedLegend.map((leg) => (
                             <div
                               key={leg.id}
@@ -10448,53 +10917,8 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                         </div>
                       </div>
                     )}
-                  </div>
-                </aside>
-              )}
-            </div>
-          </div>
-
-          {/* COLLAPSIBLE BOTTOM DRAWER: Visio External Data Window (Tabel Data Elemen) */}
-          {showDataTableDrawer && (
-            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800">
-                <div className="flex flex-wrap items-center gap-1">
-                  {(
-                    [
-                      { id: 'nodes', label: `Tiang & Gardu (${activeSheet.nodes.length})`, icon: <CircleDot className="w-3.5 h-3.5" /> },
-                      { id: 'lines', label: `Kabel SUTM/SUTR (${activeSheet.lines.length})`, icon: <GitCommitHorizontal className="w-3.5 h-3.5" /> },
-                      { id: 'roads', label: `Garis Jalan (${(activeSheet.roads || []).length})`, icon: <Route className="w-3.5 h-3.5" /> },
-                      { id: 'stays-text', label: `Topang & Teks (${activeSheet.stays.length + activeSheet.annotations.length})`, icon: <Type className="w-3.5 h-3.5" /> },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setDataDrawerTab(tab.id)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                        dataDrawerTab === tab.id
-                          ? 'app-accent-btn'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {tab.icon}
-                      <span>{tab.label}</span>
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowDataTableDrawer(false)}
-                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  Tutup Tabel
-                </button>
-              </div>
-
-              <div className="p-4">
-                {/* DRAWER TAB 1: Full Nodes Table */}
-                {dataDrawerTab === 'nodes' && (
+                {/* TAB: Full Nodes Table */}
+                {inspectorTab === 'nodes' && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="space-y-1">
@@ -10991,8 +11415,8 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   </div>
                 )}
 
-                {/* DRAWER TAB 2: Full Lines Table */}
-                {dataDrawerTab === 'lines' && (
+                {/* TAB: Full Lines Table */}
+                {inspectorTab === 'lines' && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
@@ -11197,8 +11621,8 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   </div>
                 )}
 
-                {/* DRAWER TAB 3: Bentangan Garis Jalan Abu-Abu Fleksibel */}
-                {dataDrawerTab === 'roads' && (
+                {/* TAB: Bentangan Garis Jalan Abu-Abu Fleksibel */}
+                {inspectorTab === 'roads' && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
@@ -11398,8 +11822,8 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   </div>
                 )}
 
-                {/* DRAWER TAB 4: Stays & Text Annotations */}
-                {dataDrawerTab === 'stays-text' && (
+                {/* TAB: Stays & Text Annotations */}
+                {inspectorTab === 'stays-text' && (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     {/* Topang List */}
                     <div className="space-y-3">
@@ -11605,8 +12029,7 @@ export const AsbuiltDrawingView: React.FC<AsbuiltDrawingViewProps> = ({
                   </div>
                 )}
               </div>
-            </div>
-          )}
+          </div>
 
           {newSheetModal}
           {kmlImportModal}

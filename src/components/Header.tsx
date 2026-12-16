@@ -55,6 +55,8 @@ export const Header: React.FC<HeaderProps> = ({
       case 'boq': return 'Bill of Quantities (BOQ) & RAB Pekerjaan';
       case 'perhitungan-manual': return 'Perhitungan Manual Pekerjaan (Deviasi & Surplus)';
       case 'alokasi-material': return 'Alokasi Material Per Lokasi Pekerjaan';
+      case 'data-hit': return 'Data Hit (Matriks Material KON / REA / SEL)';
+      case 'pembayaran-mandor': return 'Pembayaran Mandor (Harga Satuan Borongan)';
       case 'pengambilan-material': return 'Pengambilan Material PLN (KODE 1-7 / TUG 1-10)';
       case 'file-material': return 'FILE MATERIAL (Import PDF & JPG per SPBJ)';
       case 'presentation': return 'Mode Presentasi & Slide Eksekutif';

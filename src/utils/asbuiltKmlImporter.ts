@@ -40,11 +40,18 @@ export interface ParsedKmlPreview {
   roadCount: number;
   networkLineCount: number;
   totalTrackMeters: number;
+  centerLat: number;
+  centerLng: number;
+  suggestedZoom: number;
+  outlierCount: number;
+  ignoredZeroCount: number;
 }
 
 export interface AsbuiltKmlImportOptions {
   canvasWidth: number;
   canvasHeight: number;
+  boxWidth?: number;
+  boxHeight?: number;
   workStatus: AsbuiltWorkStatus;
   defaultNodeKind: AsbuiltNodeKind;
   defaultLineKind: AsbuiltLineKind;
@@ -68,6 +75,14 @@ export interface ConvertedAsbuiltFromKml {
   mapAnchor?: AsbuiltMapGeoAnchor;
 }
 
+function isValidGeoCoord(lat: number, lng: number): boolean {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -85.05 || lat > 85.05 || lng < -180 || lng > 180) return false;
+  // Reject Null-Island (0,0) placeholder coordinates common in broken KML/GPS exports
+  if (Math.abs(lat) < 1e-4 && Math.abs(lng) < 1e-4) return false;
+  return true;
+}
+
 function haversineMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const R = 6371000;
   const dLat = ((b.lat - a.lat) * Math.PI) / 180;
@@ -80,15 +95,92 @@ function haversineMeters(a: { lat: number; lng: number }, b: { lat: number; lng:
   return 2 * R * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
 }
 
-function parseKmlCoordString(raw: string): Array<{ lat: number; lng: number }> {
+function computeSmartClusterFit(
+  coords: Array<{ lat: number; lng: number }>,
+  viewW: number,
+  viewH: number
+): {
+  centerLat: number;
+  centerLng: number;
+  fitZoom: number;
+  outlierCount: number;
+} {
+  const valid = coords.filter((c) => isValidGeoCoord(c.lat, c.lng));
+  if (valid.length === 0) {
+    return { centerLat: -5.6435, centerLng: 132.7485, fitZoom: 16, outlierCount: 0 };
+  }
+
+  let framingCoords = valid;
+  let outlierCount = 0;
+
+  if (valid.length >= 4) {
+    const sortedLat = [...valid].map((c) => c.lat).sort((a, b) => a - b);
+    const sortedLng = [...valid].map((c) => c.lng).sort((a, b) => a - b);
+    const med = {
+      lat: sortedLat[Math.floor(sortedLat.length / 2)],
+      lng: sortedLng[Math.floor(sortedLng.length / 2)],
+    };
+    const dists = valid.map((c) => haversineMeters(med, c));
+    const sortedDists = [...dists].sort((a, b) => a - b);
+    const q75Dist = sortedDists[Math.floor(sortedDists.length * 0.75)];
+    const outlierRadius = Math.max(15000, q75Dist * 6);
+    const clustered = valid.filter((_, idx) => dists[idx] <= outlierRadius);
+    if (clustered.length >= Math.max(2, Math.ceil(valid.length * 0.6)) && clustered.length < valid.length) {
+      outlierCount = valid.length - clustered.length;
+      framingCoords = clustered;
+    }
+  }
+
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  for (const c of framingCoords) {
+    if (c.lat < minLat) minLat = c.lat;
+    if (c.lat > maxLat) maxLat = c.lat;
+    if (c.lng < minLng) minLng = c.lng;
+    if (c.lng > maxLng) maxLng = c.lng;
+  }
+
+  const centerLat = (minLat + maxLat) / 2;
+  const centerLng = (minLng + maxLng) / 2;
+
+  let fitZoom = 17;
+  if (framingCoords.length >= 2) {
+    const nw0 = latLngToWorldPixel(maxLat, minLng, 0);
+    const se0 = latLngToWorldPixel(minLat, maxLng, 0);
+    const spanX0 = Math.max(1e-7, Math.abs(se0.x - nw0.x));
+    const spanY0 = Math.max(1e-7, Math.abs(se0.y - nw0.y));
+    const zoomX = Math.log2((Math.max(220, viewW) * 0.74) / spanX0);
+    const zoomY = Math.log2((Math.max(180, viewH) * 0.72) / spanY0);
+    const rawFit = Math.min(zoomX, zoomY);
+    if (Number.isFinite(rawFit)) {
+      // Floor to nearest 0.25 step so edge markers always have clear breathing room
+      const stepped = Math.floor(rawFit * 4) / 4;
+      fitZoom = Math.max(5, Math.min(19.5, Number(stepped.toFixed(2))));
+    }
+  }
+
+  return { centerLat, centerLng, fitZoom, outlierCount };
+}
+
+function parseKmlCoordString(
+  raw: string,
+  onIgnoredZero?: () => void
+): Array<{ lat: number; lng: number }> {
   const tokens = (raw || '').trim().split(/\s+/);
   const out: Array<{ lat: number; lng: number }> = [];
   for (const tok of tokens) {
+    if (!tok) continue;
     const parts = tok.split(',').map((p) => Number(p.trim()));
     if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
       const lng = parts[0];
       const lat = parts[1];
-      if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      if (Math.abs(lat) < 1e-4 && Math.abs(lng) < 1e-4) {
+        onIgnoredZero?.();
+        continue;
+      }
+      if (isValidGeoCoord(lat, lng)) {
         out.push({ lat, lng });
       }
     }
@@ -181,6 +273,38 @@ function parsePoleLabelParts(
   };
 }
 
+interface XmlLikeNode {
+  parentNode: XmlLikeNode | null;
+  nodeName?: string;
+  tagName?: string;
+  textContent?: string | null;
+  childNodes?: { length: number; [index: number]: XmlLikeNode };
+}
+
+function getAncestorFolderName(pm: XmlLikeNode): string {
+  const parts: string[] = [];
+  let cur: XmlLikeNode | null = pm.parentNode;
+  let guard = 0;
+  while (cur && guard < 8) {
+    guard++;
+    const tag = cur.tagName || cur.nodeName;
+    if (tag === 'Folder' || tag === 'Document') {
+      const childNodes = cur.childNodes;
+      if (childNodes) {
+        for (let i = 0; i < childNodes.length; i++) {
+          const ch = childNodes[i];
+          if ((ch.tagName || ch.nodeName) === 'name' && ch.textContent) {
+            parts.push(ch.textContent.trim());
+            break;
+          }
+        }
+      }
+    }
+    cur = cur.parentNode;
+  }
+  return parts.join(' ');
+}
+
 export async function parseAsbuiltKmlOrKmzFile(file: File): Promise<ParsedKmlPreview> {
   const lower = file.name.toLowerCase();
   let kmlText = '';
@@ -206,19 +330,25 @@ export async function parseAsbuiltKmlOrKmzFile(file: File): Promise<ParsedKmlPre
 
   const points: ParsedKmlPointFeature[] = [];
   const lines: ParsedKmlLineFeature[] = [];
+  const polygonFallbackLines: ParsedKmlLineFeature[] = [];
+  let ignoredZeroCount = 0;
+  const markZero = () => {
+    ignoredZeroCount++;
+  };
 
   for (let i = 0; i < placemarks.length; i++) {
     const pm = placemarks[i];
     const name = (pm.getElementsByTagName('name')[0]?.textContent || `Titik ${i + 1}`).trim();
     const desc = (pm.getElementsByTagName('description')[0]?.textContent || '').trim();
-    const combinedText = `${name} ${desc}`;
+    const folderContext = getAncestorFolderName(pm);
+    const combinedText = `${name} ${desc} ${folderContext}`;
 
     // Extract ALL <Point> elements (works inside MultiGeometry too)
     const ptNodes = pm.getElementsByTagName('Point');
     for (let p = 0; p < ptNodes.length; p++) {
       const coordEl = ptNodes[p].getElementsByTagName('coordinates')[0];
       if (!coordEl?.textContent) continue;
-      const parsed = parseKmlCoordString(coordEl.textContent);
+      const parsed = parseKmlCoordString(coordEl.textContent, markZero);
       if (parsed.length > 0) {
         points.push({
           name,
@@ -235,7 +365,7 @@ export async function parseAsbuiltKmlOrKmzFile(file: File): Promise<ParsedKmlPre
     for (let l = 0; l < lineNodes.length; l++) {
       const coordEl = lineNodes[l].getElementsByTagName('coordinates')[0];
       if (!coordEl?.textContent) continue;
-      const coords = parseKmlCoordString(coordEl.textContent);
+      const coords = parseKmlCoordString(coordEl.textContent, markZero);
       if (coords.length >= 2) {
         lines.push({
           name,
@@ -255,7 +385,15 @@ export async function parseAsbuiltKmlOrKmzFile(file: File): Promise<ParsedKmlPre
       for (let c = 0; c < gxCoords.length; c++) {
         const parts = (gxCoords[c].textContent || '').trim().split(/\s+/).map(Number);
         if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
-          coords.push({ lng: parts[0], lat: parts[1] });
+          const lng = parts[0];
+          const lat = parts[1];
+          if (Math.abs(lat) < 1e-4 && Math.abs(lng) < 1e-4) {
+            markZero();
+            continue;
+          }
+          if (isValidGeoCoord(lat, lng)) {
+            coords.push({ lng, lat });
+          }
         }
       }
       if (coords.length >= 2) {
@@ -268,10 +406,32 @@ export async function parseAsbuiltKmlOrKmzFile(file: File): Promise<ParsedKmlPre
         });
       }
     }
+
+    // Extract <Polygon> outerBoundaryIs only as fallback if no Points/LineStrings exist
+    const polyNodes = pm.getElementsByTagName('Polygon');
+    for (let p = 0; p < polyNodes.length; p++) {
+      const outer = polyNodes[p].getElementsByTagName('outerBoundaryIs')[0] || polyNodes[p];
+      const coordEl = outer.getElementsByTagName('coordinates')[0];
+      if (!coordEl?.textContent) continue;
+      const coords = parseKmlCoordString(coordEl.textContent, markZero);
+      if (coords.length >= 2) {
+        polygonFallbackLines.push({
+          name,
+          description: desc,
+          coords,
+          isRoad: false,
+          lineKindHint: detectLineKindFromText(combinedText),
+        });
+      }
+    }
+  }
+
+  if (points.length === 0 && lines.length === 0 && polygonFallbackLines.length > 0) {
+    lines.push(...polygonFallbackLines);
   }
 
   if (points.length === 0 && lines.length === 0) {
-    throw new Error('Tidak ada koordinat Point atau LineString yang ditemukan di file KML/KMZ.');
+    throw new Error('Tidak ada koordinat Point atau LineString yang valid di file KML/KMZ.');
   }
 
   let totalTrackMeters = 0;
@@ -287,6 +447,12 @@ export async function parseAsbuiltKmlOrKmzFile(file: File): Promise<ParsedKmlPre
     }
   }
 
+  const allPreviewCoords: Array<{ lat: number; lng: number }> = [
+    ...points.map((p) => ({ lat: p.lat, lng: p.lng })),
+    ...lines.flatMap((l) => l.coords),
+  ];
+  const smartFit = computeSmartClusterFit(allPreviewCoords, 920, 700);
+
   const roadCount = lines.filter((l) => l.isRoad).length;
   const networkLineCount = lines.length - roadCount;
 
@@ -297,6 +463,11 @@ export async function parseAsbuiltKmlOrKmzFile(file: File): Promise<ParsedKmlPre
     roadCount,
     networkLineCount,
     totalTrackMeters: Math.round(totalTrackMeters),
+    centerLat: smartFit.centerLat,
+    centerLng: smartFit.centerLng,
+    suggestedZoom: smartFit.fitZoom,
+    outlierCount: smartFit.outlierCount,
+    ignoredZeroCount,
   };
 }
 
@@ -326,44 +497,39 @@ export function convertKmlPreviewToAsbuilt(
   options: AsbuiltKmlImportOptions
 ): ConvertedAsbuiltFromKml {
   const { canvasWidth, canvasHeight } = options;
+  const viewW = Math.max(240, options.boxWidth || canvasWidth);
+  const viewH = Math.max(180, options.boxHeight || canvasHeight);
 
-  // Gather all coordinates for unified bounding box projection
-  const allCoords: Array<{ lat: number; lng: number }> = [];
-  preview.points.forEach((p) => allCoords.push({ lat: p.lat, lng: p.lng }));
-  preview.lines.forEach((l) => l.coords.forEach((c) => allCoords.push(c)));
-
-  let minLat = Infinity;
-  let maxLat = -Infinity;
-  let minLng = Infinity;
-  let maxLng = -Infinity;
-  for (const c of allCoords) {
-    if (c.lat < minLat) minLat = c.lat;
-    if (c.lat > maxLat) maxLat = c.lat;
-    if (c.lng < minLng) minLng = c.lng;
-    if (c.lng > maxLng) maxLng = c.lng;
+  // Prioritize pole points & network lines for framing if available, falling back to all lines
+  const framingSourceCoords: Array<{ lat: number; lng: number }> = [];
+  preview.points.forEach((p) => framingSourceCoords.push({ lat: p.lat, lng: p.lng }));
+  const netLines = preview.lines.filter((l) => !l.isRoad);
+  if (netLines.length > 0) {
+    netLines.forEach((l) => l.coords.forEach((c) => framingSourceCoords.push(c)));
+  } else {
+    preview.lines.forEach((l) => l.coords.forEach((c) => framingSourceCoords.push(c)));
   }
 
-  const centerLat = allCoords.length > 0 && Number.isFinite(minLat) ? (minLat + maxLat) / 2 : -5.6;
-  const centerLng = allCoords.length > 0 && Number.isFinite(minLng) ? (minLng + maxLng) / 2 : 132.7;
+  const allCoords: Array<{ lat: number; lng: number }> = [
+    ...preview.points.map((p) => ({ lat: p.lat, lng: p.lng })),
+    ...preview.lines.flatMap((l) => l.coords),
+  ];
 
-  let fitZoom = 17;
-  if (allCoords.length > 0 && Number.isFinite(minLat) && Number.isFinite(maxLng)) {
-    const nw0 = latLngToWorldPixel(maxLat, minLng, 0);
-    const se0 = latLngToWorldPixel(minLat, maxLng, 0);
-    const spanX0 = Math.max(1e-7, Math.abs(se0.x - nw0.x));
-    const spanY0 = Math.max(1e-7, Math.abs(se0.y - nw0.y));
-    const zoomX = Math.log2((canvasWidth * 0.78) / spanX0);
-    const zoomY = Math.log2((canvasHeight * 0.78) / spanY0);
-    const rawFit = Math.min(zoomX, zoomY);
-    fitZoom = Number.isFinite(rawFit) ? Math.max(12, Math.min(19.5, Number(rawFit.toFixed(2)))) : 17;
-  }
+  const smartFit = computeSmartClusterFit(
+    framingSourceCoords.length > 0 ? framingSourceCoords : allCoords,
+    viewW,
+    viewH
+  );
+  const { centerLat, centerLng, fitZoom } = smartFit;
 
   const worldCenter = latLngToWorldPixel(centerLat, centerLng, fitZoom);
+  const scaleX = canvasWidth / viewW;
+  const scaleY = canvasHeight / viewH;
   const project = (c: { lat: number; lng: number }): { x: number; y: number } => {
     const wp = latLngToWorldPixel(c.lat, c.lng, fitZoom);
     return {
-      x: Math.round(canvasWidth / 2 + (wp.x - worldCenter.x)),
-      y: Math.round(canvasHeight / 2 + (wp.y - worldCenter.y)),
+      x: Math.round(canvasWidth / 2 + (wp.x - worldCenter.x) * scaleX),
+      y: Math.round(canvasHeight / 2 + (wp.y - worldCenter.y) * scaleY),
     };
   };
 
@@ -522,9 +688,9 @@ export function convertKmlPreviewToAsbuilt(
     }
   }
 
-  // 3c. Auto-Snap Pole Coordinates onto Imported/Generated Road Polylines for Accurate Placement
+  // 3c. Auto-Snap Pole Coordinates onto Imported/Generated Road Polylines (strictly bounded locally)
   if (options.snapPolesToRoad !== false && roads.length > 0 && nodes.length > 0) {
-    const maxSnapDistPx = Math.max(45, Math.min(canvasWidth, canvasHeight) * 0.14);
+    const maxSnapDistPx = 36;
     const snapOffsetPx = options.snapOffsetPx ?? 0;
     for (let i = 0; i < nodes.length; i++) {
       const nd = nodes[i];
@@ -535,6 +701,15 @@ export function convertKmlPreviewToAsbuilt(
         snapOffsetPx
       );
       if (snapped) {
+        if (
+          nd.lat !== undefined &&
+          nd.lng !== undefined &&
+          snapped.lat !== undefined &&
+          snapped.lng !== undefined &&
+          haversineMeters({ lat: nd.lat, lng: nd.lng }, { lat: snapped.lat, lng: snapped.lng }) > 55
+        ) {
+          continue;
+        }
         nd.x = Math.max(20, Math.min(canvasWidth - 20, snapped.x));
         nd.y = Math.max(20, Math.min(canvasHeight - 20, snapped.y));
         if (snapped.lat !== undefined && snapped.lng !== undefined) {
@@ -745,7 +920,7 @@ export function convertKmlPreviewToAsbuilt(
   });
 
   let mapAnchor: AsbuiltMapGeoAnchor | undefined;
-  if (allCoords.length > 0 && Number.isFinite(minLat) && Number.isFinite(maxLng)) {
+  if (allCoords.length > 0 && Number.isFinite(centerLat) && Number.isFinite(centerLng)) {
     mapAnchor = {
       enabled: true,
       showMap: options.showMapAfterImport !== false,

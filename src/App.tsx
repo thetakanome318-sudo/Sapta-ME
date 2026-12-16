@@ -29,7 +29,8 @@ import {
   INITIAL_WAGE_ADVANCES,
   INITIAL_MANDOR_PAYMENTS
 } from './data/mockData';
-import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet, WorkPreparationItem, SCurveProject, WorkRealizationSheet, MaterialFileRecord, WageAdvance, PlanItem, MandorPaymentSheet } from './types';
+import { INITIAL_DATA_HIT_ROWS } from './data/dataHitData';
+import { Project, Worker, TaskAssignment, Equipment, AttendanceRecord, Mandor, SpbjContract, MaterialSummaryItem, UserAccount, BoqItem, MaterialBongkarItem, VehicleCompany, VehicleLease, EmergencyWork, BopItem, LogisticsLaborCost, ManpowerRecord, LocationTag, OperationalPmItem, ManualJobCalculation, MaterialAllocationSheet, MaterialPickupRecord, AsbuiltDrawingSheet, WorkPreparationItem, SCurveProject, WorkRealizationSheet, MaterialFileRecord, WageAdvance, PlanItem, MandorPaymentSheet, DataHitRow } from './types';
 import { testFirestoreConnection } from './firebase';
 import {
   subscribeSpbjContracts,
@@ -96,6 +97,9 @@ import {
   subscribeMandorPayments,
   upsertMandorPayment,
   deleteMandorPayment,
+  subscribeDataHitRows,
+  upsertDataHitRow,
+  deleteDataHitRow,
   subscribePlanItems
 } from './services/firestoreSync';
 
@@ -125,6 +129,7 @@ import { LogisticsLaborCostView } from './components/LogisticsLaborCostView';
 import { BopView } from './components/BopView';
 import { OperationalPmView } from './components/OperationalPmView';
 import { MandorPaymentView } from './components/MandorPaymentView';
+import { DataHitView } from './components/DataHitView';
 import { WarehouseView } from './components/WarehouseView';
 import { WarehouseAmbonView } from './components/WarehouseAmbonView';
 import { WarehouseTualView } from './components/WarehouseTualView';
@@ -368,6 +373,18 @@ export default function App() {
     }
     return INITIAL_MANDOR_PAYMENTS;
   });
+  const [dataHitRows, setDataHitRows] = useState<DataHitRow[]>(() => {
+    try {
+      const cached = localStorage.getItem('sm_data_hit_cache_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+    return INITIAL_DATA_HIT_ROWS;
+  });
   const [locationTags, setLocationTags] = useState<LocationTag[]>([]);
   const [selectedSummarySpbjId, setSelectedSummarySpbjId] = useState<string>('');
   const [selectedSCurveSpbjId, setSelectedSCurveSpbjId] = useState<string>('');
@@ -589,6 +606,17 @@ export default function App() {
       }
     });
 
+    const unsubDataHitRows = subscribeDataHitRows((data) => {
+      if (data) {
+        setDataHitRows(data);
+        try {
+          localStorage.setItem('sm_data_hit_cache_v1', JSON.stringify(data));
+        } catch {
+          // Ignore storage error
+        }
+      }
+    });
+
     const unsubPlanItems = subscribePlanItems((data) => {
       if (data) setPlanItems(data);
     });
@@ -617,6 +645,7 @@ export default function App() {
       unsubWorkRealizations();
       unsubMaterialFiles();
       unsubMandorPayments();
+      unsubDataHitRows();
       unsubPlanItems();
     };
   }, []);
@@ -650,6 +679,7 @@ export default function App() {
         activeTab === 'operasional-pm' ||
         activeTab === 'operasional-pm-laporan' ||
         activeTab === 'pembayaran-mandor' ||
+        activeTab === 'data-hit' ||
         activeTab === 'perhitungan-manual' ||
         activeTab === 'alokasi-material' ||
         activeTab === 'monitoring-alat' ||
@@ -1153,6 +1183,42 @@ export default function App() {
     });
     deleteMandorPayment(id).catch((err) =>
       console.error('Delete MandorPayment error:', err)
+    );
+  };
+
+  // Data Hit Actions (Cloud Synchronized)
+  const syncDataHitCache = (next: DataHitRow[]) => {
+    try {
+      localStorage.setItem('sm_data_hit_cache_v1', JSON.stringify(next));
+      localStorage.setItem('sm_data_hit_seeded_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleUpsertDataHitRow = (row: DataHitRow) => {
+    setDataHitRows((prev) => {
+      const exists = prev.some((r) => r.id === row.id);
+      const next = exists
+        ? prev.map((r) => (r.id === row.id ? row : r))
+        : [...prev, row];
+      next.sort((a, b) => (a.rowNumber || 0) - (b.rowNumber || 0));
+      syncDataHitCache(next);
+      return next;
+    });
+    upsertDataHitRow(row).catch((err) =>
+      console.error('Upsert DataHitRow error:', err)
+    );
+  };
+
+  const handleDeleteDataHitRow = (id: string) => {
+    setDataHitRows((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      syncDataHitCache(next);
+      return next;
+    });
+    deleteDataHitRow(id).catch((err) =>
+      console.error('Delete DataHitRow error:', err)
     );
   };
 
@@ -2088,6 +2154,17 @@ export default function App() {
               currentUser={currentUser}
               onUpsertPayment={handleUpsertMandorPayment}
               onDeletePayment={handleDeleteMandorPayment}
+            />
+          )}
+
+          {activeTab === 'data-hit' && (
+            <DataHitView
+              rows={dataHitRows}
+              spbjList={spbjContracts}
+              mandors={mandors}
+              currentUser={currentUser}
+              onUpsertRow={handleUpsertDataHitRow}
+              onDeleteRow={handleDeleteDataHitRow}
             />
           )}
 

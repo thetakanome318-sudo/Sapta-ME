@@ -33,9 +33,13 @@ export interface MapSearchResult {
 export interface MapBridgeHandle {
   searchPlace: (query: string) => Promise<MapSearchResult[]>;
   computeRoadPathAlongCoords: (waypoints: LatLngPoint[]) => Promise<LatLngPoint[]>;
+  panByPixels: (dx: number, dy: number) => void;
+  stepZoom: (delta: number) => void;
 }
 
 interface InnerMapBridgeProps {
+  sheetId?: string;
+  cameraJumpToken?: number;
   center: LatLngPoint;
   zoom: number;
   mapTypeId: 'roadmap' | 'satellite' | 'hybrid';
@@ -48,6 +52,8 @@ interface InnerMapBridgeProps {
 }
 
 const InnerMapBridge: React.FC<InnerMapBridgeProps> = ({
+  sheetId,
+  cameraJumpToken = 0,
   center,
   zoom,
   mapTypeId,
@@ -66,42 +72,67 @@ const InnerMapBridge: React.FC<InnerMapBridgeProps> = ({
   onErrorRef.current = onQuotaOrError;
   const onIdleRef = useRef(onCameraIdle);
   onIdleRef.current = onCameraIdle;
+  const onCameraChangeRef = useRef(onCameraChange);
+  onCameraChangeRef.current = onCameraChange;
 
-  // Sync camera from React state only when programmatically jumped (avoid fighting user pan)
-  const lastProgrammaticRef = useRef<{ lat: number; lng: number; zoom: number }>({
-    lat: center.lat,
-    lng: center.lng,
-    zoom,
-  });
+  const lastAppliedRef = useRef<{
+    sheetId?: string;
+    token: number;
+    lat: number;
+    lng: number;
+    zoom: number;
+  } | null>(null);
+  const suppressEchoUntilRef = useRef<number>(0);
 
+  // Atomically sync Google Map camera whenever map mounts, sheet changes, or programmatic jump occurs
   useEffect(() => {
     if (!map) return;
-    const prev = lastProgrammaticRef.current;
-    const moved =
+    const prev = lastAppliedRef.current;
+    const sheetChanged = prev?.sheetId !== sheetId;
+    const tokenChanged = prev?.token !== cameraJumpToken;
+    const movedSignificantly =
+      !prev ||
       Math.abs(prev.lat - center.lat) > 1e-6 ||
       Math.abs(prev.lng - center.lng) > 1e-6 ||
       Math.abs(prev.zoom - zoom) > 1e-3;
-    if (!moved) return;
+
+    if (!sheetChanged && !tokenChanged && !movedSignificantly) return;
 
     const mapCenter = map.getCenter();
     const mapZoom = map.getZoom();
     const diffFromMap =
+      sheetChanged ||
+      tokenChanged ||
       !mapCenter ||
-      Math.abs(mapCenter.lat() - center.lat) > 2e-5 ||
-      Math.abs(mapCenter.lng() - center.lng) > 2e-5 ||
+      Math.abs(mapCenter.lat() - center.lat) > 1.5e-5 ||
+      Math.abs(mapCenter.lng() - center.lng) > 1.5e-5 ||
       mapZoom === undefined ||
-      Math.abs(mapZoom - zoom) > 0.05;
+      Math.abs(mapZoom - zoom) > 0.04;
 
-    lastProgrammaticRef.current = { lat: center.lat, lng: center.lng, zoom };
+    lastAppliedRef.current = {
+      sheetId,
+      token: cameraJumpToken,
+      lat: center.lat,
+      lng: center.lng,
+      zoom,
+    };
+
     if (diffFromMap) {
-      map.setCenter({ lat: center.lat, lng: center.lng });
-      map.setZoom(zoom);
+      suppressEchoUntilRef.current = Date.now() + 420;
+      const targetCenter = { lat: center.lat, lng: center.lng };
+      if (typeof map.moveCamera === 'function') {
+        map.moveCamera({ center: targetCenter, zoom });
+      } else {
+        map.setCenter(targetCenter);
+        map.setZoom(zoom);
+      }
     }
-  }, [map, center.lat, center.lng, zoom]);
+  }, [map, sheetId, cameraJumpToken, center.lat, center.lng, zoom]);
 
   useEffect(() => {
     if (!map) return;
     const listener = map.addListener('idle', () => {
+      if (Date.now() < suppressEchoUntilRef.current) return;
       onIdleRef.current?.();
     });
     return () => {
@@ -109,9 +140,21 @@ const InnerMapBridge: React.FC<InnerMapBridgeProps> = ({
     };
   }, [map]);
 
-  // Expose manual on-demand Place search & Routes road extraction to parent
+  // Expose manual on-demand Place search, Routes road extraction, and quick pan/zoom helpers
   useEffect(() => {
     bridgeRef.current = {
+      panByPixels: (dx: number, dy: number) => {
+        if (!map) return;
+        suppressEchoUntilRef.current = 0;
+        map.panBy(dx, dy);
+      },
+      stepZoom: (delta: number) => {
+        if (!map) return;
+        suppressEchoUntilRef.current = 0;
+        const curZoom = map.getZoom() ?? zoom;
+        const nextZoom = Math.max(4, Math.min(21, Number((curZoom + delta).toFixed(2))));
+        map.setZoom(nextZoom);
+      },
       searchPlace: async (query: string): Promise<MapSearchResult[]> => {
         const trimmed = query.trim();
         if (!trimmed) return [];
@@ -215,20 +258,28 @@ const InnerMapBridge: React.FC<InnerMapBridgeProps> = ({
         }
       },
     };
-  }, [bridgeRef, placesLib, routesLib, center.lat, center.lng]);
+  }, [bridgeRef, map, placesLib, routesLib, center.lat, center.lng, zoom]);
 
   const handleCameraChanged = (ev: MapCameraChangedEvent) => {
     const c = ev.detail.center;
     const z = ev.detail.zoom;
     if (!c || !Number.isFinite(z)) return;
-    lastProgrammaticRef.current = { lat: c.lat, lng: c.lng, zoom: z };
-    onCameraChange({ lat: c.lat, lng: c.lng }, z);
+    if (Date.now() < suppressEchoUntilRef.current) return;
+    lastAppliedRef.current = {
+      sheetId,
+      token: cameraJumpToken,
+      lat: c.lat,
+      lng: c.lng,
+      zoom: z,
+    };
+    onCameraChangeRef.current({ lat: c.lat, lng: c.lng }, z);
   };
 
   return (
     <GoogleMap
       defaultCenter={center}
       defaultZoom={zoom}
+      isFractionalZoomEnabled
       mapTypeId={mapTypeId}
       styles={mapTypeId === 'roadmap' && roadOnlyStyle ? ROAD_ONLY_MAP_STYLES : undefined}
       gestureHandling={interactive ? 'greedy' : 'none'}
@@ -243,6 +294,8 @@ const InnerMapBridge: React.FC<InnerMapBridgeProps> = ({
 };
 
 interface AsbuiltMapCanvasBridgeProps {
+  sheetId?: string;
+  cameraJumpToken?: number;
   center: LatLngPoint;
   zoom: number;
   mapTypeId: 'roadmap' | 'satellite' | 'hybrid';
@@ -256,6 +309,8 @@ interface AsbuiltMapCanvasBridgeProps {
 }
 
 export const AsbuiltMapCanvasBridge: React.FC<AsbuiltMapCanvasBridgeProps> = ({
+  sheetId,
+  cameraJumpToken,
   center,
   zoom,
   mapTypeId,
@@ -278,6 +333,8 @@ export const AsbuiltMapCanvasBridge: React.FC<AsbuiltMapCanvasBridgeProps> = ({
     >
       <APIProvider apiKey={API_KEY} language="id" region="ID" libraries={['routes', 'places']}>
         <InnerMapBridge
+          sheetId={sheetId}
+          cameraJumpToken={cameraJumpToken}
           center={center}
           zoom={zoom}
           mapTypeId={mapTypeId}

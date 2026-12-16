@@ -399,6 +399,29 @@ service cloud.firestore {
       allow delete: if isValidId(paymentId);
     }
 
+    function isValidDataHitRow(data) {
+      return data.keys().hasAll(['id', 'rowNumber', 'jobTitle', 'spbjNumber', 'rowHighlight', 'values', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'rowNumber', 'jobTitle', 'spbjId', 'spbjNumber', 'mandorName', 'periodText', 'rowHighlight', 'values', 'notes', 'updatedAt', 'createdBy'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.rowNumber is number && data.rowNumber >= 0 && data.rowNumber <= 10000
+        && data.jobTitle is string && data.jobTitle.size() >= 1 && data.jobTitle.size() <= 600
+        && (!('spbjId' in data) || (data.spbjId is string && data.spbjId.size() <= 128))
+        && data.spbjNumber is string && data.spbjNumber.size() <= 128
+        && (!('mandorName' in data) || (data.mandorName is string && data.mandorName.size() <= 150))
+        && (!('periodText' in data) || (data.periodText is string && data.periodText.size() <= 120))
+        && data.rowHighlight in ['none', 'yellow', 'green']
+        && data.values is map && data.values.size() <= 80
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 32
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128));
+    }
+
+    match /dataHitRows/{rowId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(rowId) && isValidDataHitRow(request.resource.data);
+      allow delete: if isValidId(rowId);
+    }
+
     match /test/{docId} {
       allow read, write: if true;
     }

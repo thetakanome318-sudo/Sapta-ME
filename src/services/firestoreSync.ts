@@ -34,7 +34,8 @@ import {
   SCurveProject,
   WorkRealizationSheet,
   MaterialFileRecord,
-  MandorPaymentSheet
+  MandorPaymentSheet,
+  DataHitRow
 } from '../types';
 import { 
   INITIAL_SPBJ_CONTRACTS, 
@@ -57,6 +58,7 @@ import {
   INITIAL_WORK_REALIZATION_SHEETS,
   INITIAL_MANDOR_PAYMENTS
 } from '../data/mockData';
+import { INITIAL_DATA_HIT_ROWS } from '../data/dataHitData';
 
 // Helper to sanitize Firestore document data (remove undefined)
 function cleanData<T extends Record<string, any>>(obj: T): T {
@@ -1732,3 +1734,121 @@ export async function deleteMandorPayment(id: string) {
     handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
   }
 }
+
+// 27. Data Hit (Matriks Material Kontrak / Realisasi / Selisih per SPBJ)
+const DATA_HIT_SEEDED_KEY = 'sm_data_hit_seeded_v1';
+
+function sanitizeDataHitRow(row: DataHitRow): DataHitRow {
+  const rowHighlight: DataHitRow['rowHighlight'] =
+    row.rowHighlight === 'yellow' || row.rowHighlight === 'green' ? row.rowHighlight : 'none';
+
+  const sanitizedValues: DataHitRow['values'] = {};
+  if (row.values && typeof row.values === 'object') {
+    Object.entries(row.values)
+      .slice(0, 80)
+      .forEach(([matKey, cell]) => {
+        if (!matKey || !cell || typeof cell !== 'object') return;
+        const safeKey = String(matKey).slice(0, 64);
+        const kon = Number(cell.kon) || 0;
+        const rea = Number(cell.rea) || 0;
+        const highlight =
+          cell.highlight === 'yellow' || cell.highlight === 'green' ? cell.highlight : undefined;
+        const note = cell.note ? String(cell.note).slice(0, 300) : undefined;
+        if (kon !== 0 || rea !== 0 || highlight || note) {
+          sanitizedValues[safeKey] = {
+            kon,
+            rea,
+            ...(highlight ? { highlight } : {}),
+            ...(note ? { note } : {}),
+          };
+        }
+      });
+  }
+
+  return {
+    id: (row.id || `DHIT-${Date.now()}`).slice(0, 128),
+    rowNumber: Math.max(0, Math.min(10000, Math.round(Number(row.rowNumber) || 0))),
+    jobTitle: (row.jobTitle || 'Pekerjaan').slice(0, 600),
+    spbjId: row.spbjId ? String(row.spbjId).slice(0, 128) : undefined,
+    spbjNumber: String(row.spbjNumber || '').slice(0, 128),
+    mandorName: row.mandorName ? String(row.mandorName).slice(0, 150) : undefined,
+    periodText: row.periodText ? String(row.periodText).slice(0, 120) : undefined,
+    rowHighlight,
+    values: sanitizedValues,
+    notes: row.notes ? String(row.notes).slice(0, 1000) : undefined,
+    updatedAt: (row.updatedAt || new Date().toISOString().split('T')[0]).slice(0, 32),
+    createdBy: row.createdBy ? String(row.createdBy).slice(0, 128) : undefined,
+  };
+}
+
+export function subscribeDataHitRows(callback: (data: DataHitRow[]) => void) {
+  const path = 'dataHitRows';
+  return onSnapshot(
+    collection(db, path),
+    async (snapshot) => {
+      if (snapshot.empty) {
+        let alreadySeeded = false;
+        try {
+          alreadySeeded = localStorage.getItem(DATA_HIT_SEEDED_KEY) === '1';
+        } catch {
+          alreadySeeded = false;
+        }
+
+        if (!alreadySeeded) {
+          try {
+            const batch = writeBatch(db);
+            INITIAL_DATA_HIT_ROWS.forEach((item) => {
+              batch.set(doc(db, path, item.id), cleanData(sanitizeDataHitRow(item)));
+            });
+            await batch.commit();
+            try {
+              localStorage.setItem(DATA_HIT_SEEDED_KEY, '1');
+            } catch {
+              // Ignore storage error
+            }
+            callback(INITIAL_DATA_HIT_ROWS);
+            return;
+          } catch (err) {
+            console.warn('Seed DataHitRows failed:', err);
+            callback(INITIAL_DATA_HIT_ROWS);
+            return;
+          }
+        }
+
+        callback([]);
+        return;
+      }
+
+      try {
+        localStorage.setItem(DATA_HIT_SEEDED_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
+      const items: DataHitRow[] = [];
+      snapshot.forEach((docSnap) => items.push(docSnap.data() as DataHitRow));
+      items.sort((a, b) => (a.rowNumber || 0) - (b.rowNumber || 0));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function upsertDataHitRow(row: DataHitRow) {
+  const path = 'dataHitRows';
+  const sanitized = sanitizeDataHitRow(row);
+  try {
+    await setDoc(doc(db, path, sanitized.id), cleanData(sanitized));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${sanitized.id}`);
+  }
+}
+
+export async function deleteDataHitRow(id: string) {
+  const path = 'dataHitRows';
+  try {
+    await deleteDoc(doc(db, path, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${path}/${id}`);
+  }
+}
+

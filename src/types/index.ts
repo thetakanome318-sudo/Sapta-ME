@@ -830,3 +830,37 @@ export interface MandorPaymentSheet {
   createdBy?: string;
 }
 
+export type DataHitGroupId = 'JTM' | 'JTR' | 'GARDU';
+
+export type DataHitHighlight = 'none' | 'yellow' | 'green';
+
+export interface DataHitMaterialDef {
+  key: string;
+  label: string;
+  group: DataHitGroupId;
+  unit?: string;
+}
+
+export interface DataHitCellValue {
+  kon: number;
+  rea: number;
+  highlight?: DataHitHighlight;
+  note?: string;
+}
+
+export interface DataHitRow {
+  id: string;
+  rowNumber: number;
+  jobTitle: string;
+  spbjId?: string;
+  spbjNumber: string;
+  mandorName?: string;
+  periodText?: string;
+  rowHighlight: DataHitHighlight;
+  values: Record<string, DataHitCellValue>;
+  notes?: string;
+  updatedAt: string;
+  createdBy?: string;
+}
+
+
